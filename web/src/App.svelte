@@ -170,6 +170,7 @@
     if (h.error !== null) h.error = null;
     if (changed) {
       h.lastRaw = raw; h.savedAt = okAt;
+      now = okAt;
       setHostData(h.name, data);
       saveCachedSessions(h.name, data, okAt);
     }
@@ -410,13 +411,13 @@
     };
     updateWide();
     media.addEventListener('change', updateWide, { signal });
-    const wake = (): void => { hosts.forEach((h) => { void poll(h); void pollMetrics(h); }); void pollQuotas(); };
+    const wake = (): void => { now = Date.now(); scheduleClock(); hosts.forEach((h) => { void poll(h); void pollMetrics(h); }); void pollQuotas(); };
     const visibility = (): void => {
       if (document.hidden) {
         stopClock(); stopQuotaTimer();
         hosts.forEach((h) => { clearTimeout(h.timer); clearTimeout(h.metricsTimer); });
         releaseAllSticky();
-      } else { now = Date.now(); scheduleClock(); wake(); }
+      } else { wake(); }
     };
     const keydown = (e: KeyboardEvent): void => {
       const editing = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement;

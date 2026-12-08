@@ -77,7 +77,7 @@ fn fetch_activity(home: Option<&Path>, id: Option<&str>, show: bool) -> Option<S
 fn build_observation(log: &mut Log, cache: &mut db::DbCache, home: Option<&Path>) -> Observation {
     let db_path = home.map(|p| p.join("conversation_summaries.db"));
     let latest_request = fetch_request_preview(log, cache, home);
-    let state = log.state_cached(db_path.as_deref(), cache);
+    let (state, task) = log.state_and_task_cached(db_path.as_deref(), cache);
     let show_activity = state
         .as_ref()
         .is_some_and(|s| matches!(s.kind, "working" | "needs_you"));
@@ -88,6 +88,7 @@ fn build_observation(log: &mut Log, cache: &mut db::DbCache, home: Option<&Path>
     let activity = fetch_activity(home, log.id.as_deref(), show_activity);
     Observation {
         state,
+        task,
         latest_request,
         latest_response,
         activity,

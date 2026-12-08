@@ -278,10 +278,11 @@ impl Tracker {
         reconcile_codex_title_state(&mut self.codex_titles, *pid, title, found, &mut state);
         let log = found.map(|(_, l)| l);
         let pending_questions = log.map_or(0, |l| l.questions.count());
+        let task = claude_task(log, state.as_ref());
         Observation {
             activity: active_activity(log, state.as_ref(), pending_questions),
             state,
-            task: log.and_then(|l| l.task.clone()),
+            task,
             pending_questions,
             latest_request: log.and_then(|l| l.latest_request.clone()),
             latest_response: log.and_then(|l| l.latest_response.clone()),

@@ -38,15 +38,20 @@ pub(super) fn find_claude_project_log(claude_home: &Path, id: &str) -> Option<Pa
 pub(super) fn claude_task(log: Option<&Log>, state: Option<&State>) -> Option<Task> {
     let mut task = log.and_then(|l| l.task.clone());
     let Some(state) = state else { return task };
-    if state.kind == "working"
-        && task
-            .as_ref()
-            .is_none_or(|t| t.finished_at.is_some_and(|end| state.since > end))
-    {
-        task = Some(Task {
-            started_at: state.since,
-            finished_at: None,
-        });
+    if state.kind == "working" {
+        match &mut task {
+            Some(t) if t.finished_at.is_some_and(|end| state.since <= end) => {
+                t.started_at = t.started_at.min(state.since);
+                t.finished_at = None;
+            }
+            Some(t) if t.finished_at.is_none() => {}
+            _ => {
+                task = Some(Task {
+                    started_at: state.since,
+                    finished_at: None,
+                });
+            }
+        }
     }
     if state.kind == "idle" {
         if let Some(open) = &mut task {

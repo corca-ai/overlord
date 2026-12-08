@@ -1,4 +1,4 @@
-use crate::file_state::State;
+use crate::file_state::{State, Task};
 use crate::fs_util::{FileStat, LineFramer};
 use std::collections::HashMap;
 use std::fs::File;
@@ -66,6 +66,29 @@ pub(super) fn log_time(line: &str, born: u64) -> Option<u64> {
         .ok()?
         .checked_mul(1000)?
         .checked_add(number(15, 18)? as u64)
+}
+
+fn agy_task(sent_at: Option<u64>, summary: Option<&Summary>, state: Option<&State>) -> Option<Task> {
+    let state = state?;
+    let input_at = summary.and_then(|s| s.input_at);
+    let start = match (sent_at, input_at) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    match state.kind {
+        "working" | "needs_you" => Some(Task {
+            started_at: start.unwrap_or(state.since),
+            finished_at: None,
+        }),
+        "idle" if state.source == "agy_summary" => {
+            let started_at = start?;
+            (state.since >= started_at).then_some(Task {
+                started_at,
+                finished_at: Some(state.since),
+            })
+        }
+        _ => None,
+    }
 }
 
 impl Log {
@@ -266,26 +289,30 @@ impl Log {
         Some(self.make_state(kind, summary.changed_at?, "agy_summary"))
     }
 
-    fn resolve_state(&self, found: rusqlite::Result<Option<Summary>>) -> Option<State> {
-        // A locked or unreadable database says nothing about this turn. Only "no
-        // row yet" may be read as "the request has not reached the database".
-        let Ok(summary) = found else { return None };
-        if let Some(pending) = self.pending_state(summary.as_ref()) {
-            return Some(pending);
-        }
-        self.summary_state(summary.as_ref()?)
+    fn resolve_state(&self, summary: Option<&Summary>) -> Option<State> {
+        self.pending_state(summary).or_else(|| self.summary_state(summary?))
     }
 
-    pub(super) fn state_cached(&self, path: Option<&Path>, cache: &mut DbCache) -> Option<State> {
+    pub(super) fn state_and_task_cached(
+        &self,
+        path: Option<&Path>,
+        cache: &mut DbCache,
+    ) -> (Option<State>, Option<Task>) {
         if self.ready && self.id.is_none() {
-            return Some(self.make_state("idle", self.born * 1000, "agy_log"));
+            return (Some(self.make_state("idle", self.born * 1000, "agy_log")), None);
         }
-        let id = self.id.as_deref()?;
-        let found = match path {
+        let Some(id) = self.id.as_deref() else {
+            return (None, None);
+        };
+        let Ok(summary) = (match path {
             Some(p) => cache.summary(p, id),
             None => Ok(None),
+        }) else {
+            return (None, None);
         };
-        self.resolve_state(found)
+        let state = self.resolve_state(summary.as_ref());
+        let task = agy_task(self.sent_at, summary.as_ref(), state.as_ref());
+        (state, task)
     }
 
     #[cfg(test)]
@@ -294,10 +321,12 @@ impl Log {
             return Some(self.make_state("idle", self.born * 1000, "agy_log"));
         }
         let id = self.id.as_deref()?;
-        let found = match path {
+        let Ok(summary) = (match path {
             Some(p) => summary(p, id),
             None => Ok(None),
+        }) else {
+            return None;
         };
-        self.resolve_state(found)
+        self.resolve_state(summary.as_ref())
     }
 }

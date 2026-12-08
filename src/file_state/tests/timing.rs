@@ -225,6 +225,9 @@ fn claude_native_status_closes_a_task_without_counting_idle_time() {
     assert!(claude_task(Some(&unfinished), Some(&claude_state("idle", start - 1))).is_none());
     let still_working = claude_task(Some(&unfinished), Some(&claude_state("working", start - 1))).unwrap();
     assert!(still_working.finished_at.is_none());
+    // An intermediate end_turn while native status remains working must not freeze the timer.
+    let reopened = claude_task(Some(&log), Some(&claude_state("working", start + 10))).unwrap();
+    assert_eq!((reopened.started_at, reopened.finished_at), (start, None));
 }
 
 #[test]

@@ -426,7 +426,7 @@ button:focus-visible {
   }
 }
 .split-handle {
-  position: fixed;
+  position: absolute;
   top: 0;
   bottom: 0;
   left: calc(var(--side-w, 440px) - 5px);
@@ -447,10 +447,14 @@ button:focus-visible {
   background: transparent;
   transition: background 140ms ease;
 }
-.split-handle:hover::after,
+@media (hover: hover) {
+  .split-handle:hover::after,
+  .right-split-handle:hover::after {
+    background: var(--work);
+  }
+}
 .split-handle:focus-visible::after,
 body.split-resizing .split-handle::after,
-.right-split-handle:hover::after,
 .right-split-handle:focus-visible::after,
 body.split-resizing .right-split-handle::after {
   background: var(--work);
