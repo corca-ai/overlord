@@ -217,10 +217,10 @@ impl Tracker {
         self.logs.retain(|p, _| paths.contains(p));
         for path in paths {
             // A log this daemon has read before continues from where it stopped.
-            if !self.logs.contains_key(path) {
-                if let Some(log) = self.checkpoints.remove(path).and_then(Log::restore) {
-                    self.logs.insert(path.clone(), log);
-                }
+            if !self.logs.contains_key(path)
+                && let Some(log) = self.checkpoints.remove(path).and_then(Log::restore)
+            {
+                self.logs.insert(path.clone(), log);
             }
             if self.logs.entry(path.clone()).or_default().refresh(path).is_err() {
                 self.logs.remove(path);

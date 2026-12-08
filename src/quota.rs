@@ -44,10 +44,10 @@ fn poll_peer(http: &mut Option<HttpClient>, shared: &Cache, url: &str) {
     if body.len() > 512 * 1024 {
         return;
     }
-    if let Ok(value) = serde_json::from_slice::<Value>(&body) {
-        if valid(&value) {
-            remember(shared, &value);
-        }
+    if let Ok(value) = serde_json::from_slice::<Value>(&body)
+        && valid(&value)
+    {
+        remember(shared, &value);
     }
 }
 
@@ -116,16 +116,17 @@ fn retain_on_failure(previous: &Value, mut next: Value) -> Value {
     }
     if let Some(accounts) = next["accounts"].as_array_mut() {
         for account in accounts {
-            if account["error"].is_string() && account["windows"].as_array().is_some_and(Vec::is_empty) {
-                if let Some(old) = previous["accounts"].as_array().and_then(|a| {
+            if account["error"].is_string()
+                && account["windows"].as_array().is_some_and(Vec::is_empty)
+                && let Some(old) = previous["accounts"].as_array().and_then(|a| {
                     a.iter().find(|old| {
                         old["id"] == account["id"] && old["windows"].as_array().is_some_and(|w| !w.is_empty())
                     })
-                }) {
-                    let error = account["error"].clone();
-                    *account = old.clone();
-                    account["error"] = error;
-                }
+                })
+            {
+                let error = account["error"].clone();
+                *account = old.clone();
+                account["error"] = error;
             }
         }
     }

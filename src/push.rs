@@ -39,12 +39,12 @@ static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
 
 fn load_or_create_vapid() -> VapidKeys {
     let path = crate::state_file("vapid.json");
-    if let Ok(raw) = std::fs::read_to_string(&path) {
-        if let Ok(keys) = serde_json::from_str::<VapidKeys>(&raw) {
-            if B64.decode(&keys.private_key).is_ok() && B64.decode(&keys.public_key).is_ok() {
-                return keys;
-            }
-        }
+    if let Ok(raw) = std::fs::read_to_string(&path)
+        && let Ok(keys) = serde_json::from_str::<VapidKeys>(&raw)
+        && B64.decode(&keys.private_key).is_ok()
+        && B64.decode(&keys.public_key).is_ok()
+    {
+        return keys;
     }
     let (secret, pub_bytes) = match generate_p256() {
         Ok(pair) => pair,

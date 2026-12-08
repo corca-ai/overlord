@@ -109,10 +109,10 @@ pub fn git_status(cwd: &Path) -> Value {
     for line in out.lines() {
         if let Some(rest) = line.strip_prefix("## ") {
             branch = rest.split("...").next().unwrap_or(rest).to_string();
-        } else if files.len() < MAX_STATUS_ENTRIES {
-            if let Some(entry) = parse_status_line(&root, line) {
-                files.push(entry);
-            }
+        } else if files.len() < MAX_STATUS_ENTRIES
+            && let Some(entry) = parse_status_line(&root, line)
+        {
+            files.push(entry);
         }
     }
     json!({
@@ -259,8 +259,8 @@ fn read_dir_entries(root: &Path, target: &Path) -> Result<Vec<Value>, String> {
             files.push((name, entry.path()));
         }
     }
-    dirs.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
-    files.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    dirs.sort_by_key(|a| a.0.to_ascii_lowercase());
+    files.sort_by_key(|a| a.0.to_ascii_lowercase());
     Ok(dirs
         .into_iter()
         .map(|(_, p)| entry_json(root, &p, true))

@@ -223,10 +223,10 @@ fn detect_cache() -> &'static Mutex<DetectCache> {
 
 pub fn detect(pid: i32) -> Option<Agent> {
     let key = bsd_info(pid).map(|info| (pid, info.start_secs));
-    if let Some(k) = key {
-        if let Some(&cached) = lock(detect_cache()).get(&k) {
-            return Some(cached);
-        }
+    if let Some(k) = key
+        && let Some(&cached) = lock(detect_cache()).get(&k)
+    {
+        return Some(cached);
     }
     let exe = exe_path(pid).unwrap_or_default();
     let args = argv(pid).unwrap_or_default();
@@ -311,15 +311,13 @@ pub fn is_codex_server(pid: i32) -> bool {
     let ok = argv(pid).is_some_and(|a| {
         a.first().is_some_and(|a0| basename(a0) == "codex") && a.iter().skip(1).any(|x| x == "app-server")
     });
-    if ok {
-        if let Some(started) = started {
-            let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-            let mut map = lock(cache);
-            if map.len() >= 32 {
-                map.clear();
-            }
-            map.insert(pid, started);
+    if ok && let Some(started) = started {
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut map = lock(cache);
+        if map.len() >= 32 {
+            map.clear();
         }
+        map.insert(pid, started);
     }
     ok
 }

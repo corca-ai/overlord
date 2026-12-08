@@ -60,10 +60,10 @@ pub(super) fn byte_fields(mut bytes: &[u8], number: u64) -> Option<Vec<&[u8]>> {
 pub(super) fn request_text(payload: &[u8]) -> Option<String> {
     let input = *byte_fields(payload, 19)?.last()?;
     let plain = byte_fields(input, 2)?;
-    if let Some(plain) = plain.last() {
-        if let Some(text) = crate::file_state::request_prefix(std::str::from_utf8(plain).ok()?) {
-            return Some(text);
-        }
+    if let Some(plain) = plain.last()
+        && let Some(text) = crate::file_state::request_prefix(std::str::from_utf8(plain).ok()?)
+    {
+        return Some(text);
     }
     let mut parts = Vec::new();
     for part in byte_fields(input, 3)? {

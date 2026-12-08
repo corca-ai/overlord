@@ -33,12 +33,10 @@ impl Log {
     fn apply_activity_update(&mut self, update: Option<ActivityUpdate>) {
         match update {
             Some(ActivityUpdate::Strong(a)) => self.activity = Some(a),
-            Some(ActivityUpdate::Fallback(a)) => {
-                if self.activity.as_deref().is_none_or(is_generic_activity) {
-                    self.activity = Some(a);
-                }
+            Some(ActivityUpdate::Fallback(a)) if self.activity.as_deref().is_none_or(is_generic_activity) => {
+                self.activity = Some(a);
             }
-            None => {}
+            Some(ActivityUpdate::Fallback(_)) | None => {}
         }
     }
 
@@ -65,13 +63,14 @@ impl Log {
         }
         if v["type"] == "system" && v["subtype"] == "turn_duration" {
             self.activity = None;
-            if let Some((at, duration)) = at.zip(v["durationMs"].as_u64()) {
-                if duration <= at && self.task.as_ref().is_none_or(|t| at >= t.started_at) {
-                    self.task = Some(Task {
-                        started_at: at - duration,
-                        finished_at: Some(at),
-                    });
-                }
+            if let Some((at, duration)) = at.zip(v["durationMs"].as_u64())
+                && duration <= at
+                && self.task.as_ref().is_none_or(|t| at >= t.started_at)
+            {
+                self.task = Some(Task {
+                    started_at: at - duration,
+                    finished_at: Some(at),
+                });
             }
             return;
         }

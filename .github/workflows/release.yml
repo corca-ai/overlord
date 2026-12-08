@@ -9,8 +9,8 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: macos-latest
+  frontend:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -19,42 +19,85 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - uses: Swatinem/rust-cache@v2
-
       - name: Install frontend dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Run tests
+      - name: Test and build frontend
         run: |
           npm test
           npm run build
-          cargo test
 
-      - name: Build and package macOS binaries
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+
+  build:
+    needs: frontend
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Run Rust tests
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: cargo test
+
+      - name: Build and package macOS binary
         env:
           TAG: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
         run: |
+          cargo build --release --target "$TARGET"
           mkdir -p dist
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --target "$target"
-            stage="dist/overlord-${TAG}-${target}"
-            mkdir -p "$stage/scripts"
-            cp "target/${target}/release/overlord" "$stage/overlord"
-            cp scripts/install.sh "$stage/scripts/"
-            cp LICENSE THIRD_PARTY_LICENSES.md README.md "$stage/"
-            tar -C dist -czf "dist/overlord-${TAG}-${target}.tar.gz" "overlord-${TAG}-${target}"
-          done
-          (cd dist && shasum -a 256 overlord-*.tar.gz > SHA256SUMS.txt)
+          stage="dist/overlord-${TAG}-${TARGET}"
+          mkdir -p "$stage/scripts"
+          cp "target/${TARGET}/release/overlord" "$stage/overlord"
+          cp scripts/install.sh "$stage/scripts/"
+          cp LICENSE THIRD_PARTY_LICENSES.md README.md "$stage/"
+          tar -C dist -czf "dist/overlord-${TAG}-${TARGET}.tar.gz" "overlord-${TAG}-${TARGET}"
 
-      - name: Publish GitHub Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/overlord-*.tar.gz
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate checksums and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
+          (cd dist && sha256sum overlord-*.tar.gz > SHA256SUMS.txt)
           gh release create "$TAG" \
             dist/overlord-${TAG}-*.tar.gz \
             dist/SHA256SUMS.txt \

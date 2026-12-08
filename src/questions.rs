@@ -296,10 +296,10 @@ impl Questions {
         let Ok(text) = std::str::from_utf8(line) else {
             return;
         };
-        if MARKERS.iter().any(|s| text.contains(s)) {
-            if let Ok(value) = serde_json::from_slice(line) {
-                self.observe(&value);
-            }
+        if MARKERS.iter().any(|s| text.contains(s))
+            && let Ok(value) = serde_json::from_slice(line)
+        {
+            self.observe(&value);
         }
     }
     /// Restore open questions even if both their call and the user's answer

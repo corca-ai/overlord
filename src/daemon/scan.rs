@@ -165,10 +165,10 @@ impl Http {
 
     fn fresh_cached_scan(&self, ttl: Duration) -> Result<Arc<Vec<Session>>, u64> {
         let cache = lock(&self.scan_cache);
-        if let Some((at, ref cached)) = cache.entry {
-            if at.elapsed() < ttl {
-                return Ok(Arc::clone(cached));
-            }
+        if let Some((at, ref cached)) = cache.entry
+            && at.elapsed() < ttl
+        {
+            return Ok(Arc::clone(cached));
         }
         Err(cache.version)
     }

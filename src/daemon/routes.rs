@@ -322,11 +322,11 @@ impl Http {
     fn mark_seen(&self, pane: String, session: &Session, sessions: &[Session]) -> bool {
         let mut seen = lock(&self.seen);
         let mut changed = sync_seen(&mut seen, sessions);
-        if let Some(fp) = stop_fingerprint(session) {
-            if seen.get(&pane) != Some(&fp) {
-                seen.insert(pane, fp);
-                changed = true;
-            }
+        if let Some(fp) = stop_fingerprint(session)
+            && seen.get(&pane) != Some(&fp)
+        {
+            seen.insert(pane, fp);
+            changed = true;
         }
         changed
     }

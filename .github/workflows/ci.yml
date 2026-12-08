@@ -5,32 +5,32 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
-  test-and-build:
-    runs-on: macos-latest
+  static-checks:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy, llvm-tools-preview
+          components: rustfmt
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete, cargo-deny
 
-      - name: Install frontend dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-
-      - name: Install Rust & security audit tools
+      - name: Install gitleaks
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          brew install shellcheck gitleaks tokei
-          cargo install --locked cargo-machete cargo-deny cargo-llvm-cov
+          gh release download -R gitleaks/gitleaks -p '*_linux_x64.tar.gz' -O - \
+            | sudo tar -xz -C /usr/local/bin gitleaks
 
       - name: Secret & privacy leak scan
         run: gitleaks detect --source . --redact --no-banner
@@ -38,7 +38,39 @@ jobs:
       - name: Shell script lint
         run: shellcheck scripts/*.sh .githooks/*
 
-      - name: Frontend lint, format, OKLCH, size limits, and dead code
+      - name: Rust format, file size, unused deps, and license/advisory audit
+        run: |
+          cargo fmt --check
+          python3 -c '
+          import pathlib, re, sys
+          bad = []
+          for p in sorted(pathlib.Path("src").rglob("*.rs")):
+              text = re.sub(r"/\*.*?\*/", "", p.read_text(), flags=re.S)
+              code = sum(1 for l in text.splitlines() if (s := l.strip()) and not s.startswith("//"))
+              if code > 500:
+                  bad.append((str(p), code))
+          if bad:
+              for f, n in bad:
+                  print(f"{f} has {n} code lines (limit 500)", file=sys.stderr)
+              sys.exit(1)
+          '
+          cargo machete
+          cargo deny check advisories bans licenses sources
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Lint, format, OKLCH, size limits, and dead code
         run: |
           npm run lint
           npm run fmt:check
@@ -57,24 +89,24 @@ jobs:
       - name: Frontend unit tests with coverage
         run: npm run test:coverage
 
-      - name: Rust format, clippy, file size, unused deps, and license/advisory audit
+  rust:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Prepare placeholder web assets for build.rs
         run: |
-          cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
-          tokei --output json src | python3 -c '
-          import json, sys
-          data = json.load(sys.stdin)
-          bad = [(r["name"], r["stats"]["code"]) for r in data.get("Rust", {}).get("reports", []) if r["stats"]["code"] > 500]
-          if bad:
-              for f, n in sorted(bad):
-                  print(f"{f} has {n} code lines (limit 500)", file=sys.stderr)
-              sys.exit(1)
-          '
-          cargo machete
-          cargo deny check advisories bans licenses sources
+          mkdir -p web/dist/assets
+          touch web/dist/index.html
 
-      - name: Rust unit tests with coverage
-        run: cargo llvm-cov --summary-only
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
 
-      - name: Build release binary
-        run: cargo build --release
+      - name: Rust unit tests
+        run: cargo test

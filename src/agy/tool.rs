@@ -88,10 +88,10 @@ fn format_agy_tool(name: &str, args: &serde_json::Value) -> Option<String> {
 
 fn planner_tool_activity(v: &serde_json::Value) -> Option<String> {
     for call in v["tool_calls"].as_array()?.iter().rev() {
-        if let Some(name) = call["name"].as_str() {
-            if let Some(formatted) = format_agy_tool(name, &call["args"]) {
-                return Some(formatted);
-            }
+        if let Some(name) = call["name"].as_str()
+            && let Some(formatted) = format_agy_tool(name, &call["args"])
+        {
+            return Some(formatted);
         }
     }
     None
@@ -121,10 +121,10 @@ fn read_latest_activity(path: &Path, len: u64) -> Option<String> {
         if let Some(activity) = planner_tool_activity(&v) {
             return Some(activity);
         }
-        if fallback.is_none() {
-            if let Some(thinking) = v["thinking"].as_str().filter(|s| !s.trim().is_empty()) {
-                fallback = Some(crate::file_state::format_activity("Thinking", Some(thinking)));
-            }
+        if fallback.is_none()
+            && let Some(thinking) = v["thinking"].as_str().filter(|s| !s.trim().is_empty())
+        {
+            fallback = Some(crate::file_state::format_activity("Thinking", Some(thinking)));
         }
     }
     fallback
@@ -138,10 +138,11 @@ pub(super) fn latest_activity(path: &Path) -> Option<String> {
         let cache = activity_cache()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((m, l, val)) = cache.get(path) {
-            if *m == mtime && *l == len {
-                return val.clone();
-            }
+        if let Some((m, l, val)) = cache.get(path)
+            && *m == mtime
+            && *l == len
+        {
+            return val.clone();
         }
     }
     let val = read_latest_activity(path, len);

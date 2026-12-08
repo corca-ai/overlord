@@ -204,17 +204,18 @@ pub fn run_prefix_command(pane: &str, cmd: &str) -> Option<Result<(), String>> {
             .and_then(|g| suspend_window_lease(&mut r, &g.window))
     };
     let res = tmux::run_prefix_command(pane, cmd)?;
-    if res.is_ok() && cmd != "x" {
-        if let Some(old) = prior.filter(|l| l.pane == pane) {
-            let _ = resize(Resize {
-                viewer: old.owner,
-                cols: Some(old.applied.pane_width),
-                rows: Some(old.applied.pane_height),
-                release_all: false,
-                keep_size: false,
-                close: false,
-            });
-        }
+    if res.is_ok()
+        && cmd != "x"
+        && let Some(old) = prior.filter(|l| l.pane == pane)
+    {
+        let _ = resize(Resize {
+            viewer: old.owner,
+            cols: Some(old.applied.pane_width),
+            rows: Some(old.applied.pane_height),
+            release_all: false,
+            keep_size: false,
+            close: false,
+        });
     }
     Some(res)
 }

@@ -42,12 +42,14 @@ pub struct Slot;
 
 impl Slot {
     pub fn acquire() -> Option<Self> {
-        VIEWERS
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < MAX_VIEWERS).then_some(n + 1)
-            })
-            .ok()
-            .map(|_| Self)
+        let mut n = VIEWERS.load(Ordering::SeqCst);
+        while n < MAX_VIEWERS {
+            match VIEWERS.compare_exchange_weak(n, n + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return Some(Self),
+                Err(cur) => n = cur,
+            }
+        }
+        None
     }
 }
 

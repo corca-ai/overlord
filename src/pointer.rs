@@ -180,18 +180,18 @@ pub fn cleanup_target(viewer: &str, target: Option<live::Target>) {
         if state.copy && info.mode == "copy-mode" {
             let _ = copy_key(&target.pane, "cancel", 1);
         }
-        if let Some((x, y)) = state.down {
-            if info.mouse && info.mode.is_empty() {
-                if let Ok(bytes) = report(
-                    &info,
-                    0,
-                    x.min(info.width.saturating_sub(1)),
-                    y.min(info.height.saturating_sub(1)),
-                    true,
-                ) {
-                    let _ = tmux::send_bytes(&target.pane, &bytes);
-                }
-            }
+        if let Some((x, y)) = state.down
+            && info.mouse
+            && info.mode.is_empty()
+            && let Ok(bytes) = report(
+                &info,
+                0,
+                x.min(info.width.saturating_sub(1)),
+                y.min(info.height.saturating_sub(1)),
+                true,
+            )
+        {
+            let _ = tmux::send_bytes(&target.pane, &bytes);
         }
     }
     live::invalidate(&target.pane);

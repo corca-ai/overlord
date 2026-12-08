@@ -19,10 +19,10 @@ pub(super) fn go(env: &Env) -> Option<Value> {
     let mut windows = Vec::new();
     for (key, label) in [("rolling", "5h"), ("weekly", "7d"), ("monthly", "month")] {
         let item = &usage[key];
-        if item.is_object() {
-            if let Some(w) = window(label, item["percent"].as_f64(), &item["resetsAt"]) {
-                windows.push(w);
-            }
+        if item.is_object()
+            && let Some(w) = window(label, item["percent"].as_f64(), &item["resetsAt"])
+        {
+            windows.push(w);
         }
     }
     out["windows"] = Value::Array(windows);

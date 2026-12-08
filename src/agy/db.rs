@@ -60,10 +60,10 @@ impl DbCache {
     pub(super) fn summary(&mut self, path: &Path, id: &str) -> rusqlite::Result<Option<Summary>> {
         let stamp = db_stamp(path);
         let key = (path.to_path_buf(), id.to_owned());
-        if let Some((cached_stamp, cached)) = self.summaries.get(&key) {
-            if *cached_stamp == stamp {
-                return Ok(cached.clone());
-            }
+        if let Some((cached_stamp, cached)) = self.summaries.get(&key)
+            && *cached_stamp == stamp
+        {
+            return Ok(cached.clone());
         }
         let fresh = summary(path, id)?;
         self.summaries.insert(key, (stamp, fresh.clone()));
@@ -72,10 +72,10 @@ impl DbCache {
 
     pub(super) fn latest_request(&mut self, path: &Path) -> rusqlite::Result<Option<String>> {
         let stamp = db_stamp(path);
-        if let Some((cached_stamp, cached)) = self.requests.get(path) {
-            if *cached_stamp == stamp {
-                return Ok(cached.clone());
-            }
+        if let Some((cached_stamp, cached)) = self.requests.get(path)
+            && *cached_stamp == stamp
+        {
+            return Ok(cached.clone());
         }
         let fresh = latest_request(path)?;
         self.requests.insert(path.to_path_buf(), (stamp, fresh.clone()));
@@ -84,10 +84,10 @@ impl DbCache {
 
     pub(super) fn latest_response(&mut self, path: &Path) -> rusqlite::Result<Option<String>> {
         let stamp = db_stamp(path);
-        if let Some((cached_stamp, cached)) = self.responses.get(path) {
-            if *cached_stamp == stamp {
-                return Ok(cached.clone());
-            }
+        if let Some((cached_stamp, cached)) = self.responses.get(path)
+            && *cached_stamp == stamp
+        {
+            return Ok(cached.clone());
         }
         let fresh = latest_response(path)?;
         self.responses.insert(path.to_path_buf(), (stamp, fresh.clone()));

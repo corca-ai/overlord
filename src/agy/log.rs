@@ -123,10 +123,10 @@ impl Log {
 
     fn handle_tool_confirmation(&mut self, rest: &str) {
         let mut parts = rest.split_whitespace();
-        if let (Some(conv), Some("step"), Some(step)) = (parts.next(), parts.next(), parts.next()) {
-            if let Ok(step) = step.parse::<u64>() {
-                self.clear_waiting(Some(conv), step);
-            }
+        if let (Some(conv), Some("step"), Some(step)) = (parts.next(), parts.next(), parts.next())
+            && let Ok(step) = step.parse::<u64>()
+        {
+            self.clear_waiting(Some(conv), step);
         }
     }
 

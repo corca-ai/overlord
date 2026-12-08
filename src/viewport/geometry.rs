@@ -37,25 +37,24 @@ fn json_layout_slots(v: &serde_json::Value, out: &mut Vec<PaneSlot>) {
         v.get("I").and_then(|s| s.as_str()),
         v.get("x").and_then(|n| n.as_u64()).and_then(|n| u32::try_from(n).ok()),
         v.get("y").and_then(|n| n.as_u64()).and_then(|n| u32::try_from(n).ok()),
-    ) {
-        if crate::live::valid_id(id, '%') {
-            out.push(PaneSlot {
-                pane: id.to_string(),
-                left: x,
-                top: y,
-            });
-        }
+    ) && crate::live::valid_id(id, '%')
+    {
+        out.push(PaneSlot {
+            pane: id.to_string(),
+            left: x,
+            top: y,
+        });
     }
 }
 
 pub(super) fn layout_slots(layout: &str) -> Vec<PaneSlot> {
-    if layout.trim_start().starts_with('{') {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(layout) {
-            let mut slots = Vec::new();
-            json_layout_slots(&v, &mut slots);
-            if !slots.is_empty() {
-                return slots;
-            }
+    if layout.trim_start().starts_with('{')
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(layout)
+    {
+        let mut slots = Vec::new();
+        json_layout_slots(&v, &mut slots);
+        if !slots.is_empty() {
+            return slots;
         }
     }
     let tokens: Vec<_> = layout.split([',', '[', ']', '{', '}']).collect();

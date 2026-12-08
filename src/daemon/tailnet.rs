@@ -77,10 +77,10 @@ impl Http {
             .tailnet_cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((at, v)) = cache.as_ref() {
-            if at.elapsed() < Duration::from_secs(10) {
-                return Ok(v.clone());
-            }
+        if let Some((at, v)) = cache.as_ref()
+            && at.elapsed() < Duration::from_secs(10)
+        {
+            return Ok(v.clone());
         }
         let st = fetch_tailscale_status()?;
         let v = json!({ "observer": self.cfg.name, "hosts": extract_hosts(&st) });

@@ -77,10 +77,10 @@ fn capture_rate_limits(root: &Path, claude_json: &Path, raw: &[u8]) {
     });
     if std::fs::create_dir_all(root).is_ok() {
         let tmp = root.join(format!("claude-quotas-{}.tmp", std::process::id()));
-        if let Ok(text) = serde_json::to_vec(&value) {
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(&tmp, root.join("claude-quotas.json"));
-            }
+        if let Ok(text) = serde_json::to_vec(&value)
+            && std::fs::write(&tmp, text).is_ok()
+        {
+            let _ = std::fs::rename(&tmp, root.join("claude-quotas.json"));
         }
     }
 }

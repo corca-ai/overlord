@@ -161,16 +161,14 @@ pub fn write(
     if bytes.len() as u64 > TEXT_LIMIT {
         return Err(WriteError::TooLarge);
     }
-    if !force {
-        if let Some(expected) = expected_etag {
-            let current_bytes = match read(found).map_err(|e| WriteError::Invalid(e.to_string()))? {
-                Some(b) => b,
-                None => return Err(WriteError::TooLarge),
-            };
-            let current = etag(&current_bytes);
-            if current != expected {
-                return Err(WriteError::Conflict(current));
-            }
+    if !force && let Some(expected) = expected_etag {
+        let current_bytes = match read(found).map_err(|e| WriteError::Invalid(e.to_string()))? {
+            Some(b) => b,
+            None => return Err(WriteError::TooLarge),
+        };
+        let current = etag(&current_bytes);
+        if current != expected {
+            return Err(WriteError::Conflict(current));
         }
     }
     std::fs::write(&found.path, bytes).map_err(|e| WriteError::Invalid(e.to_string()))?;
