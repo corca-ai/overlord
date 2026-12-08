@@ -425,20 +425,6 @@ button:focus-visible {
     left: var(--side-w, 440px);
   }
 }
-@media (min-width: 900px) and (pointer: coarse) {
-  :root {
-    --side: clamp(420px, 42vw, 560px);
-  }
-  #listpane {
-    flex: 0 0 var(--side-w, var(--side));
-  }
-  #terminal-stage {
-    left: var(--side-w, var(--side));
-  }
-  .split-handle {
-    left: calc(var(--side-w, var(--side)) - 5px);
-  }
-}
 .split-handle {
   position: fixed;
   top: 0;
@@ -468,6 +454,52 @@ body.split-resizing .split-handle::after,
 .right-split-handle:focus-visible::after,
 body.split-resizing .right-split-handle::after {
   background: var(--work);
+}
+@media (min-width: 900px) and (pointer: coarse) {
+  :root {
+    --side: clamp(420px, 42vw, 560px);
+  }
+  #listpane {
+    flex: 0 0 var(--side-w, var(--side));
+  }
+  #terminal-stage {
+    left: var(--side-w, var(--side));
+  }
+  .split-handle {
+    left: calc(var(--side-w, var(--side)) - 12px);
+    width: 24px;
+  }
+  .right-split-handle {
+    width: 24px;
+    margin: 0 -12px;
+  }
+  .split-handle::after,
+  .right-split-handle::after {
+    left: 11px;
+    background: var(--line-strong);
+  }
+  .split-handle::before,
+  .right-split-handle::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 8px;
+    height: 56px;
+    transform: translate(-50%, -50%);
+    border-radius: 999px;
+    background: var(--surface-press);
+    border: 1px solid var(--line-strong);
+    box-shadow: 0 2px 8px oklch(0 0 0 / 0.45);
+    transition:
+      background 140ms ease,
+      border-color 140ms ease;
+  }
+  body.split-resizing .split-handle::before,
+  body.split-resizing .right-split-handle::before {
+    background: var(--work);
+    border-color: var(--work);
+  }
 }
 body.split-resizing,
 body.split-resizing * {
