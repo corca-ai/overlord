@@ -1,0 +1,29 @@
+Overlord consists of a single macOS Rust daemon binary that embeds a Vite-built Svelte 5 frontend and communicates directly with peer hosts from the browser.
+
+## Core design decisions
+
+- **Peer-to-peer, no central hub**: Every Mac runs the same daemon on `127.0.0.1:7378`, exposed over Tailscale HTTPS (`7377`). Opening the UI on any host polls all configured peers directly from the browser.
+- **Read-only native agent detection**: Instead of installing agent hooks, [`src/procs.rs`](../src/procs.rs) walks `tmux` pane process trees using macOS `libproc`/`sysctl` (no `ps` subprocesses) and reads each agent's native session files.
+- **Demand-only live terminals**: [`src/live/mod.rs`](../src/live/mod.rs) attaches `tmux -C` control mode only while a browser SSE stream is open, with zero background polling when idle.
+- **Single self-contained binary**: [`build.rs`](../build.rs) reads `web/dist/` and generates `WEB_ASSETS` included by [`src/daemon/assets.rs`](../src/daemon/assets.rs), so deployed hosts need neither Node.js nor Rust.
+- **Tailnet-only trust boundary**: The daemon has no built-in login and relies on Tailscale ACLs plus origin/host checks; see [SECURITY.md](../SECURITY.md) for the full threat model and mitigations.
+
+## Backend modules
+
+- [`src/daemon/`](../src/daemon/mod.rs): 16-worker `tiny_http` API server, origin/CORS guards, static/embedded asset serving, pane scan caching, and persisted `seen.json` state.
+- [`src/procs.rs`](../src/procs.rs) and [`src/tmux.rs`](../src/tmux.rs): macOS process-tree inspection, agent classification, and `tmux` pane listing, capture, and input dispatch.
+- [`src/file_state/`](../src/file_state/mod.rs), [`src/agy/`](../src/agy/mod.rs), and [`src/questions.rs`](../src/questions.rs): Bounded, checkpointed readers for Claude Code, Codex, Pi, and Antigravity (`agy`) transcripts, SQLite summaries, and pending approval/question prompts.
+- [`src/live/`](../src/live/mod.rs) and [`src/viewport/`](../src/viewport/mod.rs): `tmux -C` SSE streaming, viewer-owned PTY sizing, layout restoration, and pane move/swap operations.
+- [`src/files.rs`](../src/files.rs) and [`src/project.rs`](../src/project.rs): Canonical-path-validated file reading/editing, sandboxed `/view/` HTML previews, and Git working-tree diff listing.
+- [`src/push.rs`](../src/push.rs), [`src/push_crypto.rs`](../src/push_crypto.rs), [`src/quota.rs`](../src/quota.rs), and [`src/settings.rs`](../src/settings.rs): RFC 8291 Web Push (VAPID), provider quota collection, and last-write-wins synced typography settings.
+
+## Frontend modules
+
+- [`web/src/App.svelte`](../web/src/App.svelte) and [`web/src/Detail.svelte`](../web/src/Detail.svelte): Responsive multi-host dashboard, 3-stage desktop sidebar, mobile icon rail with cube transitions, and History API routing.
+- [`web/src/terminal.ts`](../web/src/terminal.ts) and [`web/src/VirtualKeyboard.svelte`](../web/src/VirtualKeyboard.svelte): `ghostty-web` terminal rendering, touch/swipe gesture handling, Hangul 2-bulsik composer, and spacebar arc menu.
+- [`web/src/FileDrawer.svelte`](../web/src/FileDrawer.svelte) and [`web/src/Preview.svelte`](../web/src/Preview.svelte): Project file browser, Git diff view, CodeMirror 6 editor, Markdown/MathJax/Mermaid preview, and sandboxed HTML element picker.
+- [`web/vendor/`](../web/vendor/): Vendored runtime assets (`ghostty-web`, fonts, icons) updated via `scripts/vendor-*.sh`.
+
+## Build and deployment
+
+Vite builds [`web/src/`](../web/src/) into `web/dist/` (checked against the bundle budget in [Coding standard.md](<Coding standard.md>)), and `cargo build --release` embeds it into the binary. [`scripts/install.sh`](../scripts/install.sh) installs `~/.local/bin/overlord`, registers the `dev.overlord.daemon` LaunchAgent, and configures `tailscale serve`; [`scripts/deploy.sh`](../scripts/deploy.sh) deploys to all hosts in `~/.config/overlord/hosts.env`. See [Testing.md](Testing.md) for verification workflows.

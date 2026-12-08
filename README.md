@@ -188,6 +188,7 @@ cargo run -- scan
 
 ## Contributing & Security
 
+- See [AGENTS.md](AGENTS.md) for the engineering and AI-agent documentation index (architecture, coding standards, testing, and documentation guide).
 - See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, code quality gates, and pull request guidelines.
 - See [SECURITY.md](SECURITY.md) for the threat model, trust boundaries, and vulnerability reporting process.
 - Licensed under the [MIT License](LICENSE).
