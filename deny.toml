@@ -5,7 +5,10 @@ targets = [
 ]
 
 [advisories]
-ignore = []
+ignore = [
+  # p256 0.13 depends on crypto-bigint ^0.5; no patched 0.5.x release exists
+  "RUSTSEC-2026-0387",
+]
 
 [licenses]
 allow = [
