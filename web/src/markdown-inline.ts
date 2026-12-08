@@ -1,0 +1,335 @@
+// Inline Markdown parser for file previews. Produces an Inline[] AST (never HTML).
+import { webUrl } from './links';
+
+export type Inline =
+  | { t: 'text'; v: string }
+  | { t: 'code'; v: string }
+  | { t: 'math'; v: string; display?: boolean }
+  | { t: 'strong' | 'em' | 'del'; c: Inline[] }
+  | { t: 'link'; href: string; c: Inline[] }
+  | { t: 'br' };
+
+const text = (v: string): Inline => ({ t: 'text', v });
+const WORD = /[\p{L}\p{N}]/u;
+const BARE_URL = /^https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/;
+
+// Both parsing work and the tree the panel renders are bounded. Malformed marks
+// must not rescan a suffix indefinitely, nor can a small file build thousands of
+// nested components. On exhaustion the complete source is still readable/copyable.
+export const LIMIT = Symbol('Markdown complexity limit');
+
+export class Budget {
+  private work: number;
+  private nodes = 10_000;
+  constructor(length: number) {
+    this.work = Math.max(1024, length * 12);
+  }
+  spend(amount: number): void {
+    if ((this.work -= amount) < 0) throw LIMIT;
+  }
+  enter(depth: number): void {
+    if (depth > 32 || --this.nodes < 0) throw LIMIT;
+  }
+  node(): void {
+    this.enter(0);
+  }
+  find(source: string, needle: string, from: number): number {
+    const at = source.indexOf(needle, from);
+    this.spend((at < 0 ? source.length : at + needle.length) - from);
+    return at;
+  }
+}
+
+const PLAIN = /[^\\`[!*_~<h$\n]+/y;
+const trimSpaces = (value: string): string => {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === ' ') end--;
+  return value.slice(0, end);
+};
+
+interface InlineCtx {
+  source: string;
+  out: Inline[];
+  budget: Budget;
+  depth: number;
+  push: (node: Inline) => void;
+}
+
+/** `source[at]` opens a bracket: the index of the one that closes it, skipping nested pairs and code. */
+function closing(source: string, at: number, [open, close]: readonly [string, string], budget: Budget): number {
+  let depth = 0;
+  for (let i = at; i < source.length; i++) {
+    budget.spend(1);
+    const char = source[i]!;
+    if (char === '\\') i++;
+    else if (char === '`') {
+      const end = budget.find(source, '`', i + 1);
+      if (end < 0) return -1;
+      i = end;
+    } else if (char === open) depth++;
+    else if (char === close && --depth === 0) return i;
+  }
+  return -1;
+}
+
+export function parseInline(source: string): Inline[] {
+  try {
+    return readInline(source, new Budget(source.length), 0);
+  } catch (e) {
+    if (e !== LIMIT) throw e;
+    return source.trimEnd() ? [text(source.trimEnd())] : [];
+  }
+}
+
+function countRun(source: string, at: number, budget: Budget): number {
+  let n = 1;
+  while (source[at + n] === source[at]) n++;
+  budget.spend(n);
+  return n;
+}
+
+function tryLatexMath(source: string, i: number, budget: Budget, push: (node: Inline) => void): number {
+  if (source[i + 1] !== '(') return -1;
+  const end = budget.find(source, '\\)', i + 2);
+  if (end < 0) return -1;
+  const body = source.slice(i + 2, end);
+  if (!body.trim() || body.includes('\n\n')) return -1;
+  push({ t: 'math', v: body.trim() });
+  return end + 2;
+}
+
+function findClosingDollar(source: string, from: number, budget: Budget): number {
+  for (let j = from; j < source.length; j++) {
+    budget.spend(1);
+    const ch = source[j]!;
+    if (ch === '\\') {
+      j++;
+      continue;
+    }
+    if (ch === '\n' && source[j + 1] === '\n') return -1;
+    if (ch === '$' && !/\s/.test(source[j - 1] ?? ' ') && !/\d/.test(source[j + 1] ?? '')) return j;
+  }
+  return -1;
+}
+
+function tryDollarMath(source: string, i: number, budget: Budget, push: (node: Inline) => void): number {
+  if (source.startsWith('$$', i)) {
+    const end = budget.find(source, '$$', i + 2);
+    if (end < 0) return -1;
+    const body = source.slice(i + 2, end);
+    if (!body.trim() || body.includes('\n\n')) return -1;
+    push({ t: 'math', v: body.trim(), display: true });
+    return end + 2;
+  }
+  const after = source[i + 1] ?? ' ';
+  if (/\s/.test(after)) return -1;
+  const end = findClosingDollar(source, i + 1, budget);
+  if (end <= i + 1) return -1;
+  push({ t: 'math', v: source.slice(i + 1, end) });
+  return end + 1;
+}
+
+function tryEscape(source: string, i: number, budget: Budget, push: (node: Inline) => void): number {
+  if (i + 1 >= source.length) return -1;
+  const latex = tryLatexMath(source, i, budget, push);
+  if (latex >= 0) return latex;
+  const next = source[i + 1]!;
+  if (next === '\n') {
+    push({ t: 'br' });
+    return i + 2;
+  }
+  if (/[!-/:-@[-`{-~]/.test(next)) {
+    push(text(next));
+    return i + 2;
+  }
+  return -1;
+}
+
+function readCodeSpan(source: string, i: number, budget: Budget, push: (node: Inline) => void): number {
+  const ticks = '`'.repeat(countRun(source, i, budget));
+  let end = budget.find(source, ticks, i + ticks.length);
+  // The closing run must be exactly as long as the opening one.
+  while (end >= 0 && source[end + ticks.length] === '`') {
+    end += countRun(source, end, budget);
+    end = budget.find(source, ticks, end);
+  }
+  if (end < 0) {
+    push(text(ticks));
+    return i + ticks.length;
+  }
+  const body = source.slice(i + ticks.length, end).replace(/\n/g, ' ');
+  const trimmed = body.length > 2 && body.startsWith(' ') && body.endsWith(' ') ? body.slice(1, -1) : body;
+  push({ t: 'code', v: trimmed });
+  return end + ticks.length;
+}
+
+function pushLinkOrImage(ctx: InlineCtx, item: { image: boolean; label: string; target: string }): void {
+  const { image, label, target } = item;
+  const href = webUrl(target);
+  // An image is not fetched: its description stands in for it. A link that
+  // is not a web address keeps its text only.
+  if (image) ctx.push(text(label ? `[${label}]` : '[image]'));
+  else if (href) ctx.push({ t: 'link', href, c: readInline(label, ctx.budget, ctx.depth + 1) });
+  else for (const node of readInline(label, ctx.budget, ctx.depth + 1)) ctx.push(node);
+}
+
+function tryLinkOrImage(ctx: InlineCtx, i: number): number {
+  const { source, budget } = ctx;
+  const image = source[i] === '!';
+  if (image && source[i + 1] !== '[') return -1;
+  const open = i + (image ? 1 : 0);
+  const close = closing(source, open, ['[', ']'], budget);
+  if (close <= 0 || source[close + 1] !== '(') return -1;
+  const end = closing(source, close + 1, ['(', ')'], budget);
+  if (end <= 0) return -1;
+  const label = source.slice(open + 1, close),
+    target = /^\s*<?([^\s>]*)>?/.exec(source.slice(close + 2, end))?.[1] ?? '';
+  pushLinkOrImage(ctx, { image, label, target });
+  return end + 1;
+}
+
+function tryAutolink(source: string, i: number, push: (node: Inline) => void): number {
+  if (!source.startsWith('<http', i)) return -1;
+  const auto = /^<(https?:\/\/[^\s<>]+)>/.exec(source.slice(i, i + 2100)),
+    href = auto && webUrl(auto[1]!);
+  if (!auto || !href) return -1;
+  push({ t: 'link', href, c: [text(auto[1]!)] });
+  return i + auto[0].length;
+}
+
+function tryBareUrl(source: string, i: number, push: (node: Inline) => void): number {
+  if (!source.startsWith('http', i) || WORD.test(source[i - 1] ?? '')) return -1;
+  const found = BARE_URL.exec(source.slice(i, i + 2100)),
+    url = found?.[0].replace(/[.,;:!?'")\]]+$/, ''),
+    href = url ? webUrl(url) : null;
+  if (!url || !href) return -1;
+  push({ t: 'link', href, c: [text(url)] });
+  return i + url.length;
+}
+
+function isEmphasisCloser(source: string, end: number, char: string, size: number): boolean {
+  if (/\s/.test(source[end - 1] ?? ' ')) return false;
+  if (char === '_' && WORD.test(source[end + size] ?? '')) return false;
+  // A lone marker, not half of a longer run.
+  return size !== 1 || (source[end - 1] !== char && source[end + 1] !== char);
+}
+
+function findClosingEmphasis(
+  source: string,
+  from: number,
+  { char, size }: { char: string; size: number },
+  budget: Budget,
+): number {
+  const mark = char.repeat(size);
+  // The closing marker is looked for in text, not inside code or behind a backslash.
+  for (let at = from; at < source.length; at++) {
+    budget.spend(1);
+    if (source[at] === '\\') at++;
+    else if (source[at] === '`') {
+      const ticks = countRun(source, at, budget),
+        close = budget.find(source, '`'.repeat(ticks), at + ticks);
+      at = close < 0 ? at + ticks - 1 : close + ticks - 1;
+    } else if (source.startsWith(mark, at) && isEmphasisCloser(source, at, char, size)) return at;
+  }
+  return -1;
+}
+
+function wrapEmphasis(char: string, size: number, inner: Inline[]): Inline {
+  if (char === '~') return { t: 'del', c: inner };
+  if (size === 1) return { t: 'em', c: inner };
+  if (size === 2) return { t: 'strong', c: inner };
+  return { t: 'strong', c: [{ t: 'em', c: inner }] };
+}
+
+function readEmphasis(ctx: InlineCtx, i: number): number {
+  const { source, budget, depth, push } = ctx;
+  const char = source[i]!,
+    length = countRun(source, i, budget),
+    before = source[i - 1] ?? ' ',
+    after = source[i + length] ?? ' ';
+  // One marker is emphasis, two strong, three both; a tilde strikes only doubled.
+  const size = char === '~' ? (length >= 2 ? 2 : 0) : Math.min(length, 3);
+  // Opens only against text, and an underscore never inside a word (snake_case).
+  const canOpen = size > 0 && !/\s/.test(after) && !(char === '_' && WORD.test(before));
+  const end = canOpen ? findClosingEmphasis(source, i + size, { char, size }, budget) : -1;
+  if (end > i + size && !source.slice(i + size, end).includes('\n\n')) {
+    const inner = readInline(source.slice(i + size, end), budget, depth + 1);
+    push(wrapEmphasis(char, size, inner));
+    return end + size;
+  }
+  push(text(char.repeat(length)));
+  return i + length;
+}
+
+function readNewline(out: Inline[], push: (node: Inline) => void): void {
+  // Two trailing spaces break the line; otherwise a line end is a space.
+  const last = out.at(-1),
+    hard = last?.t === 'text' && last.v.endsWith('  ');
+  if (last?.t === 'text') last.v = trimSpaces(last.v);
+  push(hard ? { t: 'br' } : text(' '));
+}
+
+function tryInlineToken(ctx: InlineCtx, i: number, char: string): number {
+  const { source, budget, push } = ctx;
+  if (char === '\\') return tryEscape(source, i, budget, push);
+  if (char === '$') return tryDollarMath(source, i, budget, push);
+  if (char === '!' || char === '[') return tryLinkOrImage(ctx, i);
+  if (char === '<') return tryAutolink(source, i, push);
+  if (char === 'h') return tryBareUrl(source, i, push);
+  return -1;
+}
+
+function stepInline(ctx: InlineCtx, i: number): number {
+  const { source, out, budget, push } = ctx;
+  const char = source[i]!;
+  if (char === '`') return readCodeSpan(source, i, budget, push);
+  if (char === '*' || char === '_' || char === '~') return readEmphasis(ctx, i);
+  if (char === '\n') {
+    readNewline(out, push);
+    return i + 1;
+  }
+  const next = tryInlineToken(ctx, i, char);
+  if (next >= 0) return next;
+  push(text(char));
+  return i + 1;
+}
+
+function makeInlinePusher(out: Inline[], budget: Budget): (node: Inline) => void {
+  // Count emitted nodes, not characters appended to the same text node.
+  return (node: Inline): void => {
+    const last = out.at(-1);
+    if (node.t === 'text' && !node.v) return;
+    if (node.t === 'text' && last?.t === 'text') last.v += node.v;
+    else {
+      budget.node();
+      out.push(node);
+    }
+  };
+}
+
+export function readInline(source: string, budget: Budget, depth: number): Inline[] {
+  budget.enter(depth);
+  budget.spend(source.length);
+  const out: Inline[] = [];
+  const push = makeInlinePusher(out, budget);
+  const ctx: InlineCtx = { source, out, budget, depth, push };
+  let i = 0;
+  while (i < source.length) {
+    // A paragraph's ordinary text is one slice, rather than one allocation and
+    // concatenation per UTF-16 unit (especially costly near the 2 MiB file limit).
+    PLAIN.lastIndex = i;
+    const plain = PLAIN.exec(source);
+    if (plain) {
+      push(text(plain[0]));
+      i = PLAIN.lastIndex;
+      continue;
+    }
+    i = stepInline(ctx, i);
+  }
+  const last = out.at(-1);
+  if (last?.t === 'text') {
+    last.v = last.v.trimEnd();
+    if (!last.v) out.pop();
+  }
+  return out;
+}

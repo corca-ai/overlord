@@ -1,0 +1,19 @@
+#!/bin/sh
+# Pre-push hook: run full unit test suites and dead-code checks before pushing.
+set -eu
+
+echo "pre-push: running Rust tests..." >&2
+cargo test --quiet
+
+echo "pre-push: running frontend tests..." >&2
+./node_modules/.bin/tsx --test tests/*.test.ts
+
+if [ -x ./node_modules/.bin/knip ]; then
+  echo "pre-push: running knip..." >&2
+  ./node_modules/.bin/knip
+fi
+
+if command -v cargo-machete >/dev/null 2>&1; then
+  echo "pre-push: running cargo-machete..." >&2
+  cargo machete
+fi

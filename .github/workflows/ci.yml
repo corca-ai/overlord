@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install Rust & security audit tools
+        run: |
+          brew install shellcheck gitleaks tokei
+          cargo install --locked cargo-machete cargo-deny cargo-llvm-cov
+
+      - name: Secret & privacy leak scan
+        run: gitleaks detect --source . --redact --no-banner
+
+      - name: Shell script lint
+        run: shellcheck scripts/*.sh .githooks/*
+
+      - name: Frontend lint, format, OKLCH, size limits, and dead code
+        run: |
+          npm run lint
+          npm run fmt:check
+          npm run deadcode
+          for sf in web/src/*.svelte; do
+            lines=$(wc -l < "$sf")
+            if [ "$lines" -gt 600 ]; then
+              echo "$sf has $lines lines (limit 600)" >&2
+              exit 1
+            fi
+          done
+
+      - name: Type-check and build frontend (svelte-check + tsrs + Vite)
+        run: npm run build
+
+      - name: Frontend unit tests with coverage
+        run: npm run test:coverage
+
+      - name: Rust format, clippy, file size, unused deps, and license/advisory audit
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          tokei --output json src | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          bad = [(r["name"], r["stats"]["code"]) for r in data.get("Rust", {}).get("reports", []) if r["stats"]["code"] > 500]
+          if bad:
+              for f, n in sorted(bad):
+                  print(f"{f} has {n} code lines (limit 500)", file=sys.stderr)
+              sys.exit(1)
+          '
+          cargo machete
+          cargo deny check advisories bans licenses sources
+
+      - name: Rust unit tests with coverage
+        run: cargo llvm-cov --summary-only
+
+      - name: Build release binary
+        run: cargo build --release

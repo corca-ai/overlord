@@ -1,0 +1,276 @@
+// Every network/storage boundary starts at unknown, never at an asserted API type.
+export interface Snapshot {
+  pane: string;
+  text: string;
+  width: number;
+  height: number;
+  mouse: boolean;
+  mode: string;
+  cursor?: Cell & { visible: boolean };
+}
+export interface Size {
+  cols: number;
+  rows: number;
+}
+export interface Cell {
+  x: number;
+  y: number;
+}
+type PointerAction = 'tap' | 'down' | 'move' | 'up' | 'wheel' | 'follow' | 'reset';
+export interface Gesture extends Cell {
+  action: PointerAction;
+  delta: number;
+  width: number;
+  height: number;
+}
+export interface Peer {
+  name: string;
+  url: string;
+}
+export interface Task {
+  started_at: number;
+  finished_at: number | null;
+}
+export interface Session {
+  pane: string;
+  target: string;
+  tmuxSession: string;
+  windowIndex: string;
+  windowName: string;
+  paneIndex: string;
+  agent: string;
+  cwd: string;
+  branch: string;
+  position: { top: number; left: number };
+  task: Task | null;
+  state: string;
+  state_at: number;
+  state_approx: boolean;
+  pendingQuestions: number;
+  unseen: boolean;
+  latestRequest: string;
+  latestResponse: string;
+  activity: string;
+  tool: string;
+  message: string;
+}
+export interface Sessions {
+  sessions: Session[];
+}
+export interface TailPeer {
+  online: boolean | null;
+  last_seen: string;
+}
+export type StreamStatus = '' | 'connecting' | 'live' | 'polling';
+export function record(v: unknown): Record<string, unknown> {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('invalid object');
+  return v as Record<string, unknown>;
+}
+export function text(v: unknown): string {
+  if (typeof v !== 'string') throw new Error('invalid string');
+  return v;
+}
+export function number(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error('invalid number');
+  return v;
+}
+function optionalText(v: unknown): string {
+  return v == null ? '' : text(v);
+}
+function requestPreview(value: unknown): string {
+  const text = optionalText(value),
+    open = '<send_user_message_question_reply>',
+    close = '</send_user_message_question_reply>';
+  if (!text.trim().startsWith(open)) return text;
+  // Cached metadata and older peers can still contain a raw or truncated envelope.
+  try {
+    const body = text.trim().slice(open.length).split(close)[0]!;
+    if (!text.includes(close)) return '';
+    const answers = array(JSON.parse(body))
+      .map((item) => optionalText(record(item)['answer']))
+      .join(' · ')
+      .replace(/\s+/gu, ' ')
+      .trim();
+    const chars = Array.from(answers);
+    return chars.slice(0, 240).join('') + (chars.length > 240 ? '…' : '');
+  } catch {
+    return '';
+  }
+}
+function array(v: unknown): unknown[] {
+  if (!Array.isArray(v)) throw new Error('invalid array');
+  return v;
+}
+export function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+function parseSnapshotSize(r: Record<string, unknown>): { width: number; height: number } {
+  const width = number(r['width']),
+    height = number(r['height']);
+  if (
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < 1 ||
+    height < 1 ||
+    width > 4096 ||
+    width * height > 2_000_000
+  )
+    throw new Error('invalid screen size');
+  return { width, height };
+}
+function parseSnapshotCursor(
+  raw: unknown,
+  width: number,
+  height: number,
+  mode: string,
+): (Cell & { visible: boolean }) | undefined {
+  if (raw == null) return undefined;
+  const c = record(raw),
+    x = number(c['x']),
+    y = number(c['y']);
+  if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0 || x >= width || y >= height)
+    throw new Error('invalid cursor');
+  return { x, y, visible: c['visible'] === true && !mode };
+}
+export function parseSnapshot(v: unknown): Snapshot {
+  const r = record(v);
+  const { width, height } = parseSnapshotSize(r);
+  const body = text(r['text']);
+  if (body.length > 2_000_000) throw new Error('screen too large');
+  const mode = optionalText(r['mode']);
+  const snapshot: Snapshot = {
+    pane: text(r['pane']),
+    text: body,
+    width,
+    height,
+    mouse: r['mouse'] === true,
+    mode,
+  };
+  const cursor = parseSnapshotCursor(r['cursor'], width, height, mode);
+  if (cursor) snapshot.cursor = cursor;
+  return snapshot;
+}
+function field(r: Record<string, unknown>, snake: string, camel: string): unknown {
+  return r[snake] ?? r[camel];
+}
+function parsePanePosition(raw: unknown, paneIndex: string): { top: number; left: number } {
+  const rawPosition = raw == null ? null : record(raw);
+  const position = rawPosition
+    ? { top: number(rawPosition['top']), left: number(rawPosition['left']) }
+    : { top: Number(paneIndex) || 0, left: 0 };
+  if (
+    !Number.isSafeInteger(position.top) ||
+    !Number.isSafeInteger(position.left) ||
+    position.top < 0 ||
+    position.left < 0
+  )
+    throw new Error('invalid pane position');
+  return position;
+}
+function parseSessionTask(raw: unknown): Task | null {
+  if (raw == null) return null;
+  const rawTask = record(raw);
+  const task: Task = {
+    started_at: number(rawTask['started_at']),
+    finished_at: rawTask['finished_at'] == null ? null : number(rawTask['finished_at']),
+  };
+  const invalidStart = !Number.isSafeInteger(task.started_at) || task.started_at < 0;
+  const invalidFinish =
+    task.finished_at !== null && (!Number.isSafeInteger(task.finished_at) || task.finished_at < task.started_at);
+  if (invalidStart || invalidFinish) throw new Error('invalid task timing');
+  return task;
+}
+function parsePendingQuestions(r: Record<string, unknown>): number {
+  const pendingQuestions = number(field(r, 'pending_questions', 'pendingQuestions') ?? 0);
+  if (!Number.isSafeInteger(pendingQuestions) || pendingQuestions < 0)
+    throw new Error('invalid pending question count');
+  return pendingQuestions;
+}
+function parseSession(item: unknown): Session {
+  const r = record(item);
+  const target = text(r['target']);
+  const paneIndex = optionalText(field(r, 'pane_index', 'paneIndex')) || (target.split('.').at(-1) ?? '');
+  return {
+    position: parsePanePosition(r['position'], paneIndex),
+    task: parseSessionTask(r['task']),
+    pendingQuestions: parsePendingQuestions(r),
+    pane: text(r['pane']),
+    target,
+    agent: text(r['agent']),
+    cwd: text(r['cwd']),
+    tmuxSession: optionalText(field(r, 'tmux_session', 'tmuxSession')) || target.replace(/:[^:]*$/, ''),
+    windowIndex:
+      optionalText(field(r, 'window_index', 'windowIndex')) || (target.split(':').at(-1)?.split('.')[0] ?? ''),
+    windowName: optionalText(field(r, 'window_name', 'windowName')),
+    paneIndex,
+    branch: optionalText(r['branch']),
+    state: text(r['state']),
+    state_at: r['state_at'] == null ? 0 : number(r['state_at']),
+    state_approx: r['state_approx'] === true,
+    unseen: r['unseen'] === true,
+    latestRequest: requestPreview(field(r, 'latest_request', 'latestRequest')),
+    latestResponse: optionalText(field(r, 'latest_response', 'latestResponse')),
+    activity: optionalText(r['activity']),
+    tool: optionalText(r['tool']),
+    message: optionalText(r['message']),
+  };
+}
+export function parseSessions(v: unknown): Sessions {
+  return { sessions: array(record(v)['sessions']).map(parseSession) };
+}
+export function parsePeers(v: unknown): Peer[] {
+  const r = record(v);
+  const peers = array(r['peers']).map((p): Peer => {
+    const r = record(p);
+    return { name: text(r['name']), url: text(r['url']) };
+  });
+  return peers.length ? peers : [{ name: text(r['self']), url: '' }];
+}
+export function parseTailnet(v: unknown): Record<string, TailPeer> {
+  return Object.fromEntries(
+    Object.entries(record(record(v)['hosts'])).map(([name, item]) => {
+      const r = record(item);
+      return [
+        name,
+        { online: typeof r['online'] === 'boolean' ? r['online'] : null, last_seen: optionalText(r['last_seen']) },
+      ];
+    }),
+  );
+}
+class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+export function isTransientError(e: unknown): boolean {
+  if (e instanceof ApiError) return e.status === 408 || e.status === 429 || e.status >= 500;
+  return true;
+}
+export async function responseJSON(r: Response): Promise<unknown> {
+  if (r.ok) return (await r.json()) as unknown;
+  // An error may not be ours (a proxy's HTML 502): report the status, not a JSON syntax error.
+  let message = '';
+  try {
+    message = optionalText(record(await r.json())['error']);
+  } catch {
+    /* not a daemon error body */
+  }
+  throw new ApiError(r.status, message || `HTTP ${r.status}`);
+}
+export async function api(url: string, path: string, options: RequestInit = {}): Promise<unknown> {
+  const ctl = new AbortController(),
+    timer = setTimeout(() => {
+      ctl.abort();
+    }, 6000);
+  try {
+    return await responseJSON(await fetch(url + path, { ...options, signal: ctl.signal }));
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new Error(e instanceof Error && e.name === 'AbortError' ? 'timeout' : errorMessage(e));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export const headers = { 'content-type': 'application/json', 'x-overlord': '1' };

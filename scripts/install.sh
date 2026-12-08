@@ -1,0 +1,134 @@
+#!/bin/sh
+# Build and install overlord on this Mac as a user LaunchAgent, exposed tailnet-only via `tailscale serve`.
+#
+#   scripts/install.sh                  # binary + LaunchAgent + tailscale serve
+#   scripts/install.sh --no-statusline  # skip configuring Claude Code quota statusline
+#   scripts/install.sh --hooks          # legacy alias; hooks are no longer needed
+#   scripts/install.sh --uninstall
+#
+# Env: OVERLORD_HOSTS (default: current host, or from ~/.config/overlord/hosts.env),
+#      OVERLORD_PORT (public, default 7377), OVERLORD_LOCAL_PORT (default 7378),
+#      OVERLORD_LABEL (default dev.overlord.daemon),
+#      OVERLORD_SKIP_BUILD=1 (use existing target/release/overlord)
+set -eu
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+
+_env_hosts=${OVERLORD_HOSTS:-}
+_env_port=${OVERLORD_PORT:-}
+_env_local_port=${OVERLORD_LOCAL_PORT:-}
+_env_label=${OVERLORD_LABEL:-}
+# shellcheck source=/dev/null
+[ -f "$HOME/.config/overlord/hosts.env" ] && . "$HOME/.config/overlord/hosts.env"
+[ -n "$_env_hosts" ] && OVERLORD_HOSTS=$_env_hosts
+[ -n "$_env_port" ] && OVERLORD_PORT=$_env_port
+[ -n "$_env_local_port" ] && OVERLORD_LOCAL_PORT=$_env_local_port
+[ -n "$_env_label" ] && OVERLORD_LABEL=$_env_label
+
+TS=$(command -v tailscale || true)
+for c in /opt/homebrew/bin/tailscale /usr/local/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
+  [ -n "$TS" ] && break
+  [ -x "$c" ] && TS=$c
+done
+tailscale() { "$TS" "$@"; }
+
+cd "$(dirname "$0")/.."
+HOSTS=${OVERLORD_HOSTS:-"$(hostname -s)"}
+PORT=${OVERLORD_PORT:-7377}
+LOCAL_PORT=${OVERLORD_LOCAL_PORT:-7378}
+BIN="$HOME/.local/bin/overlord"
+LABEL=${OVERLORD_LABEL:-dev.overlord.daemon}
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+DOMAIN_TARGET="gui/$(id -u)"
+
+if [ "${1:-}" = "--uninstall" ]; then
+  # A status line that cannot be restored must not leave the daemon installed.
+  if [ -x "$BIN" ]; then
+    "$BIN" install-quota-statusline --uninstall ||
+      echo "overlord: Claude status line not restored; check ~/.claude/settings.json" >&2
+  fi
+  launchctl bootout "$DOMAIN_TARGET/$LABEL" 2>/dev/null || true
+  rm -f "$PLIST"
+  [ -n "$TS" ] && tailscale serve --https="$PORT" off 2>/dev/null || true
+  [ -x "$BIN" ] && "$BIN" install-hooks --uninstall || true
+  [ -x "$BIN" ] && "$BIN" install-pi-link --uninstall || true
+  rm -f "$BIN"
+  echo "uninstalled"
+  exit 0
+fi
+
+[ -n "$TS" ] || { echo "tailscale CLI not found" >&2; exit 1; }
+
+BIN_SRC="target/release/overlord"
+if [ -x "./overlord" ] && [ ! -d "src" ]; then
+  BIN_SRC="./overlord"
+  OVERLORD_SKIP_BUILD=1
+fi
+
+if [ "${OVERLORD_SKIP_BUILD:-}" != 1 ]; then
+  command -v tmux >/dev/null 2>&1 || [ -x /opt/homebrew/bin/tmux ] || [ -x /usr/local/bin/tmux ] || { echo "tmux not found (install with: brew install tmux)" >&2; exit 1; }
+  command -v npm >/dev/null 2>&1 || { echo "npm not found (install Node.js, e.g.: brew install node)" >&2; exit 1; }
+  command -v cargo >/dev/null 2>&1 || { echo "cargo not found (install Rust via https://rustup.rs)" >&2; exit 1; }
+  # UI: Svelte + strict TypeScript, bundled by Vite and embedded into the binary.
+  # Node is a build-time dependency only; hosts receiving a copied binary need none.
+  npm ci --ignore-scripts --no-audit --no-fund
+  npm run build
+  cargo build --release
+fi
+NO_STATUSLINE=0
+for arg in "$@"; do
+  [ "$arg" = "--no-statusline" ] && NO_STATUSLINE=1
+done
+
+mkdir -p "$(dirname "$BIN")" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+install -m 755 "$BIN_SRC" "$BIN"
+if [ "$NO_STATUSLINE" != 1 ]; then
+  "$BIN" install-quota-statusline
+fi
+
+SUFFIX=$(tailscale status --json 2>/dev/null | sed -n 's/.*"MagicDNSSuffix": *"\([^"]*\)".*/\1/p' | head -1)
+[ -n "$SUFFIX" ] || { echo "cannot determine tailnet MagicDNS suffix" >&2; exit 1; }
+
+PEER_ARGS=""
+for h in $HOSTS; do
+  PEER_ARGS="$PEER_ARGS
+    <string>--peer</string><string>$h=https://$h.$SUFFIX:$PORT</string>"
+done
+
+cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$BIN</string><string>daemon</string>
+    <string>--listen</string><string>127.0.0.1:$LOCAL_PORT</string>$PEER_ARGS
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Standard</string>
+  <key>AbandonProcessGroup</key><true/>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/overlord.log</string>
+</dict>
+</plist>
+EOF
+
+launchctl bootout "$DOMAIN_TARGET/$LABEL" 2>/dev/null || true
+launchctl bootstrap "$DOMAIN_TARGET" "$PLIST"
+
+# tailnet-only HTTPS (port 7377 cannot be used for Funnel)
+tailscale serve --bg --https="$PORT" "http://127.0.0.1:$LOCAL_PORT" || {
+  echo "tailscale serve failed — ensure MagicDNS and HTTPS Certificates are enabled in your Tailscale admin console" >&2
+  exit 1
+}
+
+# Remove only our old hooks; other agent configuration is preserved and backed up.
+"$BIN" install-hooks --uninstall
+"$BIN" install-pi-link
+
+echo "overlord: https://$(hostname -s).$SUFFIX:$PORT"

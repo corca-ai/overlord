@@ -1,0 +1,413 @@
+use super::checkpoint::Checkpoint;
+use super::codex::{codex_log, reconcile_codex_title_state};
+use super::log::Log;
+use super::sessions::{
+    PiBridge, active_activity, claude, claude_task, collect_codex_daemon_files, collect_direct_open_files,
+    find_claude_project_log, home, is_valid_claude_session_id, pi_request, pi_transcript,
+};
+use super::{CHECKPOINT_VERSION, KEEP_UNUSED, Observation, SAVE_EVERY, State};
+use crate::fs_util::write_atomic_private;
+use crate::procs::{self, Agent};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+struct MatchedLog<'a> {
+    path: &'a Path,
+    log: &'a Log,
+    linked: bool,
+}
+
+#[derive(Default)]
+pub struct Tracker {
+    pub(super) logs: HashMap<PathBuf, Log>,
+    claude_paths: HashMap<String, PathBuf>,
+    pi_paths: HashMap<String, PathBuf>,
+    codex_titles: HashMap<i32, (u64, String, State)>,
+    agy: crate::agy::Tracker,
+    /// Where checkpoints are kept; `None` keeps nothing between runs.
+    store: Option<PathBuf>,
+    loaded: bool,
+    /// The last checkpoint of each log, including logs that are not open right now.
+    pub(super) checkpoints: HashMap<PathBuf, Checkpoint>,
+    saved_at: u64,
+    written: Vec<u8>,
+    checkpoints_dirty: bool,
+}
+
+fn transcript_state(log: &Log, source: &'static str, approx: bool) -> Option<State> {
+    log.task.as_ref().map(|task| State {
+        kind: if task.finished_at.is_some() { "idle" } else { "working" },
+        since: task.finished_at.unwrap_or(task.started_at),
+        approx,
+        source,
+        session_id: log.session_id.clone(),
+    })
+}
+
+fn sync_checkpoint(checkpoints: &mut HashMap<PathBuf, Checkpoint>, path: &Path, log: &Log, now: u64) -> bool {
+    if let Some(known) = checkpoints.get_mut(path) {
+        let same = (known.inode, known.offset, known.partial, known.modified)
+            == (
+                log.inode,
+                log.offset,
+                log.framer.partial_len() as u64,
+                log.modified as i64,
+            );
+        if same {
+            if now.saturating_sub(known.used_at) > 60 * 60 * 1000 {
+                known.used_at = now;
+                return true;
+            }
+            return false;
+        }
+    }
+    match log.checkpoint(path, now) {
+        Some(cp) => {
+            checkpoints.insert(path.to_path_buf(), cp);
+            true
+        }
+        None => checkpoints.remove(path).is_some(),
+    }
+}
+
+impl Tracker {
+    pub fn persistent(store: PathBuf) -> Self {
+        Self {
+            store: Some(store),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn load(&mut self) {
+        if std::mem::replace(&mut self.loaded, true) {
+            return;
+        }
+        let Some(store) = &self.store else { return };
+        let mut bytes = Vec::new();
+        if File::open(store)
+            .and_then(|f| f.take(16 * 1024 * 1024).read_to_end(&mut bytes))
+            .is_err()
+        {
+            return;
+        }
+        let Ok(mut saved) = serde_json::from_slice::<Value>(&bytes) else {
+            return;
+        };
+        if saved["version"] != CHECKPOINT_VERSION {
+            return;
+        }
+        let Ok(logs) = serde_json::from_value::<Vec<Checkpoint>>(saved["logs"].take()) else {
+            return;
+        };
+        self.checkpoints = logs.into_iter().map(|c| (c.path.clone(), c)).collect();
+        self.written = bytes;
+    }
+
+    fn refresh_checkpoints(&mut self, now: u64) {
+        let mut dirty = false;
+        for (path, log) in &self.logs {
+            dirty |= sync_checkpoint(&mut self.checkpoints, path, log, now);
+        }
+        let before = self.checkpoints.len();
+        let logs = &self.logs;
+        self.checkpoints.retain(|path, c| {
+            logs.contains_key(path) || (now.saturating_sub(c.used_at) < KEEP_UNUSED && path.is_file())
+        });
+        if dirty || self.checkpoints.len() != before {
+            self.checkpoints_dirty = true;
+        }
+    }
+
+    pub(super) fn save(&mut self, now: u64) {
+        let Some(store) = self.store.clone() else { return };
+        if now.saturating_sub(self.saved_at) < SAVE_EVERY {
+            return;
+        }
+        self.saved_at = now;
+        self.refresh_checkpoints(now);
+        if !self.checkpoints_dirty {
+            return;
+        }
+        let mut all = self.checkpoints.values().collect::<Vec<_>>();
+        all.sort_by(|a, b| a.path.cmp(&b.path));
+        let Ok(bytes) = serde_json::to_vec(&serde_json::json!({ "version": CHECKPOINT_VERSION, "logs": all })) else {
+            return;
+        };
+        if bytes == self.written {
+            self.checkpoints_dirty = false;
+            return;
+        }
+        match write_atomic_private(&store, &bytes) {
+            Ok(()) => {
+                self.written = bytes;
+                self.checkpoints_dirty = false;
+            }
+            Err(e) => eprintln!("overlord: transcript checkpoints: {e}"),
+        }
+    }
+
+    fn collect_pi_bridges(
+        &mut self,
+        agents: &[(i32, Agent, String, String)],
+        pi_home: &Path,
+        paths: &mut HashSet<PathBuf>,
+    ) -> HashMap<i32, PiBridge> {
+        let bridges: HashMap<_, _> = agents
+            .iter()
+            .filter(|(_, a, _, _)| *a == Agent::Pi)
+            .filter_map(|(pid, _, _, _)| pi_request(*pid).map(|b| (*pid, b)))
+            .collect();
+        let mut pi_keys = HashSet::new();
+        for (pid, bridge) in &bridges {
+            let Some(id) = bridge.session_id.as_deref() else {
+                continue;
+            };
+            let key = format!("{pid}:{}:{id}", bridge.born);
+            pi_keys.insert(key.clone());
+            let cached = self.pi_paths.get(&key).filter(|p| p.is_file()).cloned();
+            if let Some(path) = cached.or_else(|| pi_transcript(&pi_home.join("sessions"), id)) {
+                self.pi_paths.insert(key, path.clone());
+                paths.insert(path);
+            }
+        }
+        self.pi_paths.retain(|k, _| pi_keys.contains(k));
+        bridges
+    }
+
+    fn resolve_claude_log(&mut self, key: String, claude_home: &Path, id: &str) -> Option<PathBuf> {
+        let cached = self.claude_paths.get(&key).filter(|p| p.is_file()).cloned();
+        let path = cached.or_else(|| find_claude_project_log(claude_home, id))?;
+        self.claude_paths.insert(key, path.clone());
+        Some(path)
+    }
+
+    fn collect_claude_sessions(
+        &mut self,
+        agents: &[(i32, Agent, String, String)],
+        claude_home: &Path,
+        paths: &mut HashSet<PathBuf>,
+    ) -> (HashMap<i32, Option<State>>, HashMap<i32, PathBuf>) {
+        let (mut native, mut claude_logs, mut live_keys) = (HashMap::new(), HashMap::new(), HashSet::new());
+        for (pid, _, cwd, _) in agents.iter().filter(|(_, a, _, _)| *a == Agent::Claude) {
+            let Some(info) = procs::bsd_info(*pid) else { continue };
+            let session_file = claude_home.join(format!("sessions/{pid}.json"));
+            let Some((state, id)) = claude(&session_file, *pid, info.start_secs, cwd) else {
+                continue;
+            };
+            native.insert(*pid, state);
+            let Some(id) = id.filter(|id| is_valid_claude_session_id(id)) else {
+                continue;
+            };
+            let key = format!("{pid}:{}:{id}", info.start_secs);
+            live_keys.insert(key.clone());
+            if let Some(path) = self.resolve_claude_log(key, claude_home, &id) {
+                paths.insert(path.clone());
+                claude_logs.insert(*pid, path);
+            }
+        }
+        self.claude_paths.retain(|k, _| live_keys.contains(k));
+        (native, claude_logs)
+    }
+
+    fn refresh_tracked_logs(&mut self, paths: &HashSet<PathBuf>) {
+        self.load();
+        self.logs.retain(|p, _| paths.contains(p));
+        for path in paths {
+            // A log this daemon has read before continues from where it stopped.
+            if !self.logs.contains_key(path) {
+                if let Some(log) = self.checkpoints.remove(path).and_then(Log::restore) {
+                    self.logs.insert(path.clone(), log);
+                }
+            }
+            if self.logs.entry(path.clone()).or_default().refresh(path).is_err() {
+                self.logs.remove(path);
+            }
+        }
+        self.save(crate::now_ms());
+    }
+
+    fn observe_claude(
+        &self,
+        pid: i32,
+        exact: Option<&HashSet<PathBuf>>,
+        native: &HashMap<i32, Option<State>>,
+        claude_logs: &HashMap<i32, PathBuf>,
+    ) -> Observation {
+        let path = claude_logs
+            .get(&pid)
+            .or_else(|| exact.filter(|s| s.len() == 1).and_then(|s| s.iter().next()));
+        let log = path.and_then(|p| self.logs.get(p));
+        let state = native
+            .get(&pid)
+            .cloned()
+            .flatten()
+            .or_else(|| log.and_then(|l| transcript_state(l, "claude_transcript", true)));
+        let task = claude_task(log, state.as_ref());
+        let pending_questions = log.map_or(0, |l| l.questions.count());
+        let activity = active_activity(log, state.as_ref(), pending_questions);
+        Observation {
+            state,
+            task,
+            pending_questions,
+            latest_request: log.and_then(|l| l.latest_request.clone()),
+            latest_response: log.and_then(|l| l.latest_response.clone()),
+            activity,
+        }
+    }
+
+    fn observe_codex(
+        &mut self,
+        pane: &(i32, Agent, String, String),
+        agents: &[(i32, Agent, String, String)],
+        exact: Option<&HashSet<PathBuf>>,
+    ) -> Observation {
+        let (pid, _, cwd, title) = pane;
+        let unique = agents
+            .iter()
+            .filter(|(_, a, c, _)| *a == Agent::Codex && c == cwd)
+            .count()
+            == 1;
+        let found = codex_log(&self.logs, cwd, exact, title, unique);
+        let mut state = found.and_then(|(_, log)| log.state.clone());
+        if let Some(state) = &mut state {
+            state.approx = !found.is_some_and(|(path, _)| exact.is_some_and(|s| s.contains(path)));
+        }
+        reconcile_codex_title_state(&mut self.codex_titles, *pid, title, found, &mut state);
+        let log = found.map(|(_, l)| l);
+        let pending_questions = log.map_or(0, |l| l.questions.count());
+        Observation {
+            activity: active_activity(log, state.as_ref(), pending_questions),
+            state,
+            task: log.and_then(|l| l.task.clone()),
+            pending_questions,
+            latest_request: log.and_then(|l| l.latest_request.clone()),
+            latest_response: log.and_then(|l| l.latest_response.clone()),
+        }
+    }
+
+    fn match_other_log(
+        &self,
+        agent: Agent,
+        cwd: &str,
+        exact: Option<&HashSet<PathBuf>>,
+        bridge_id: Option<&str>,
+    ) -> Option<MatchedLog<'_>> {
+        let candidates: Vec<_> = self
+            .logs
+            .iter()
+            .filter(|(p, l)| {
+                let linked = bridge_id.is_some() && l.session_id.as_deref() == bridge_id;
+                l.agent == Some(agent)
+                    && l.user
+                    && (l.cwd == cwd || exact.is_some_and(|s| s.contains(*p)) || linked)
+                    && (exact.is_none_or(HashSet::is_empty) || exact.is_some_and(|s| s.contains(*p)) || linked)
+                    && bridge_id.is_none_or(|id| l.session_id.as_deref() == Some(id))
+            })
+            .collect();
+        if candidates.len() != 1 {
+            return None;
+        }
+        let (path, log) = candidates[0];
+        let linked = bridge_id.is_some() && log.session_id.as_deref() == bridge_id;
+        Some(MatchedLog { path, log, linked })
+    }
+
+    fn build_other_observation(
+        agent: Agent,
+        matched: MatchedLog<'_>,
+        exact: Option<&HashSet<PathBuf>>,
+        bridge: Option<&PiBridge>,
+    ) -> Observation {
+        let MatchedLog { path, log, linked } = matched;
+        let mut state = match agent {
+            Agent::Pi => transcript_state(log, "pi_transcript", false),
+            _ => log.state.clone(),
+        };
+        if let Some(state) = &mut state {
+            state.approx = !linked && !exact.is_some_and(|s| s.contains(path));
+        }
+        let latest_response = bridge
+            .is_none_or(|b| b.request == log.latest_request)
+            .then(|| log.latest_response.clone())
+            .flatten();
+        let pending_questions = log.questions.count();
+        Observation {
+            activity: active_activity(Some(log), state.as_ref(), pending_questions),
+            state,
+            task: log.task.clone(),
+            pending_questions,
+            latest_request: bridge.map_or_else(|| log.latest_request.clone(), |b| b.request.clone()),
+            latest_response,
+        }
+    }
+
+    fn observe_other(
+        &self,
+        pane: &(i32, Agent, String, String),
+        agents: &[(i32, Agent, String, String)],
+        exact: Option<&HashSet<PathBuf>>,
+        bridge: Option<&PiBridge>,
+    ) -> Observation {
+        let (_, agent, cwd, _) = pane;
+        let bridge_id = bridge.and_then(|b| b.session_id.as_deref());
+        let unique_pane = agents.iter().filter(|(_, a, c, _)| a == agent && c == cwd).count() == 1;
+        let fallback = || Observation {
+            latest_request: bridge.and_then(|b| b.request.clone()),
+            ..Observation::default()
+        };
+        let Some(matched) = self.match_other_log(*agent, cwd, exact, bridge_id) else {
+            return fallback();
+        };
+        if exact.is_none_or(HashSet::is_empty) && !matched.linked && (!unique_pane || *agent != Agent::Codex) {
+            return fallback();
+        }
+        Self::build_other_observation(*agent, matched, exact, bridge)
+    }
+
+    fn retain_active(&mut self, agents: &[(i32, Agent, String, String)]) {
+        self.agy.retain(
+            agents
+                .iter()
+                .filter(|(_, a, _, _)| *a == Agent::Agy)
+                .map(|(p, _, _, _)| *p),
+        );
+        self.codex_titles
+            .retain(|pid, _| agents.iter().any(|(p, a, _, _)| p == pid && *a == Agent::Codex));
+    }
+
+    /// Input contains every visible pane, so cwd fallback can reject ambiguous matches.
+    pub fn scan(&mut self, agents: &[(i32, Agent, String, String)]) -> Vec<Observation> {
+        self.retain_active(agents);
+        let claude_home = home("CLAUDE_CONFIG_DIR", ".claude");
+        let pi_home = home("PI_CODING_AGENT_DIR", ".pi/agent");
+        let mut paths = HashSet::new();
+        let bridges = self.collect_pi_bridges(agents, &pi_home, &mut paths);
+        let (native, claude_logs) = self.collect_claude_sessions(agents, &claude_home, &mut paths);
+        let mut skip_open_files: HashSet<i32> = claude_logs.keys().copied().collect();
+        for (&pid, b) in &bridges {
+            if b.session_id.is_some() {
+                skip_open_files.insert(pid);
+            }
+        }
+        let direct = collect_direct_open_files(agents, &claude_home, &pi_home, &skip_open_files, &mut paths);
+        if agents.iter().any(|(_, a, _, _)| *a == Agent::Codex) {
+            collect_codex_daemon_files(&mut paths);
+        }
+        self.refresh_tracked_logs(&paths);
+        agents
+            .iter()
+            .map(|pane| {
+                let (pid, agent, _, _) = pane;
+                match agent {
+                    Agent::Agy => self.agy.observe(*pid),
+                    Agent::Claude => self.observe_claude(*pid, direct.get(pid), &native, &claude_logs),
+                    Agent::Codex => self.observe_codex(pane, agents, direct.get(pid)),
+                    _ => self.observe_other(pane, agents, direct.get(pid), bridges.get(pid)),
+                }
+            })
+            .collect()
+    }
+}

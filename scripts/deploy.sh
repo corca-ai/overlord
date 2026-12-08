@@ -1,0 +1,54 @@
+#!/bin/sh
+# Fast parallel build + deploy to all hosts (from args, OVERLORD_HOSTS, or ~/.config/overlord/hosts.env; default: current host).
+# Streams compressed binary over a single SSH connection and restarts LaunchAgent via kickstart.
+#
+#   scripts/deploy.sh                 # build UI + release binary, then deploy in parallel
+#   OVERLORD_SKIP_BUILD=1 scripts/deploy.sh
+#   scripts/deploy.sh host-a host-b   # deploy to specific hosts
+set -eu
+
+_env_hosts=${OVERLORD_HOSTS:-}
+_env_label=${OVERLORD_LABEL:-}
+# shellcheck source=/dev/null
+[ -f "$HOME/.config/overlord/hosts.env" ] && . "$HOME/.config/overlord/hosts.env"
+[ -n "$_env_hosts" ] && OVERLORD_HOSTS=$_env_hosts
+[ -n "$_env_label" ] && OVERLORD_LABEL=$_env_label
+
+cd "$(dirname "$0")/.."
+LOCAL_HOST=$(hostname -s)
+HOSTS=${*:-${OVERLORD_HOSTS:-"$LOCAL_HOST"}}
+BIN_SRC="target/release/overlord"
+LABEL=${OVERLORD_LABEL:-dev.overlord.daemon}
+
+if [ "${OVERLORD_SKIP_BUILD:-}" != 1 ]; then
+  npm run build
+  cargo build --release
+fi
+
+[ -x "$BIN_SRC" ] || { echo "missing $BIN_SRC" >&2; exit 1; }
+
+deploy_one() {
+  host=$1
+  if [ "$host" = "$LOCAL_HOST" ]; then
+    mkdir -p "$HOME/.local/bin"
+    install -m 755 "$BIN_SRC" "$HOME/.local/bin/overlord"
+    launchctl kickstart -k "gui/$(id -u)/$LABEL"
+    echo "[$host] deployed (local)"
+  else
+    gzip -1 < "$BIN_SRC" | ssh -o ConnectTimeout=5 -o BatchMode=yes "$host" \
+      "/bin/sh -eu -c 'mkdir -p \"\$HOME/.local/bin\" && tmp=\$(mktemp \"\$HOME/.local/bin/overlord.XXXXXX\") && { gunzip > \"\$tmp\" && chmod 755 \"\$tmp\" && mv -f \"\$tmp\" \"\$HOME/.local/bin/overlord\" || { rm -f \"\$tmp\"; exit 1; }; } && launchctl kickstart -k \"gui/\$(id -u)/\$1\"' _ '$LABEL'"
+    echo "[$host] deployed"
+  fi
+}
+
+pids=""
+for h in $HOSTS; do
+  deploy_one "$h" &
+  pids="$pids $!"
+done
+
+fail=0
+for pid in $pids; do
+  wait "$pid" || fail=1
+done
+exit "$fail"

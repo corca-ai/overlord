@@ -1,0 +1,126 @@
+use super::feed_json;
+use crate::file_state::codex::title_run_state;
+use crate::file_state::log::Log;
+use serde_json::json;
+
+#[test]
+fn live_activity_tracks_codex_tools_and_exec_wrappers() {
+    let mut codex = Log::default();
+    feed_json(
+        &mut codex,
+        json!({"type":"event_msg","timestamp":"2026-12-04T01:00:00Z","payload":{"type":"task_started","turn_id":"t1"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Thinking…"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"function_call","name":"wait_agent","arguments":"{\"timeout_ms\":60000}"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Waiting for subagent…"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(await tools.apply_patch(\"*** Begin Patch\\n*** Update File: /repo/src/live.rs\\n\"))"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Edit live.rs"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(await tools.exec_command({cmd:\"cd /repo && cargo test --release\"}))"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Run: cargo test --release"));
+}
+
+#[test]
+fn live_activity_preserves_codex_commentary_and_clears_on_turn_end() {
+    let mut codex = Log::default();
+    let msg = "테스트 통과 확인 후 배포 준비 중입니다.";
+    for v in [
+        json!({"type":"event_msg","timestamp":"2026-12-04T01:00:00Z","payload":{"type":"task_started","turn_id":"t1"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":msg}]}}),
+    ] {
+        feed_json(&mut codex, v);
+    }
+    assert_eq!(codex.activity.as_deref(), Some(msg));
+    for v in [
+        json!({"type":"response_item","payload":{"type":"reasoning","summary":[]}}),
+        json!({"type":"response_item","payload":{"type":"function_call","name":"wait_agent","arguments":"{\"timeout_ms\":30000}"}}),
+        json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(await tools.write_stdin({session_id:1,chars:\"\"}))"}}),
+    ] {
+        feed_json(&mut codex, v);
+    }
+    assert_eq!(codex.activity.as_deref(), Some(msg));
+    feed_json(
+        &mut codex,
+        json!({"type":"event_msg","timestamp":"2026-12-04T01:00:10Z","payload":{"type":"task_complete","turn_id":"t1"}}),
+    );
+    assert_eq!(codex.activity, None);
+}
+
+#[test]
+fn live_activity_formats_codex_namespaced_and_messaging_tools() {
+    let mut codex = Log::default();
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"function_call","name":"send_message","arguments":"{\"target\":\"/root/issue303_review\",\"message\":\"gAAAAABr...\"}"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Message → issue303_review"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"function_call","name":"functions.followup_task","arguments":"{\"target\":\"/root/worker_1\"}"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Task → worker_1"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"function_call","name":"mcp__fs__edit","arguments":"{\"file_path\":\"/repo/src/main.rs\"}"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Edit main.rs"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"function_call","name":"tools:Write","arguments":"{\"path\":\"/repo/README.md\"}"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Write README.md"));
+}
+
+#[test]
+fn live_activity_tracks_claude_tools_and_clears_on_turn_end() {
+    let mut claude = Log::default();
+    feed_json(
+        &mut claude,
+        json!({"type":"user","timestamp":"2026-12-04T01:00:00Z","message":{"role":"user","content":"fix it"}}),
+    );
+    assert_eq!(claude.activity.as_deref(), Some("Thinking…"));
+    feed_json(
+        &mut claude,
+        json!({"type":"assistant","timestamp":"2026-12-04T01:00:02Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/repo/web/src/PaneTree.svelte"}}]}}),
+    );
+    assert_eq!(claude.activity.as_deref(), Some("Edit PaneTree.svelte"));
+    feed_json(
+        &mut claude,
+        json!({"type":"assistant","timestamp":"2026-12-04T01:00:03Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":"리베이스 완료 후 타입 오류를 고치는 중입니다."},{"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}]}}),
+    );
+    assert_eq!(
+        claude.activity.as_deref(),
+        Some("리베이스 완료 후 타입 오류를 고치는 중입니다.")
+    );
+    feed_json(
+        &mut claude,
+        json!({"type":"assistant","timestamp":"2026-12-04T01:00:05Z","message":{"role":"assistant","stop_reason":"max_tokens","content":[{"type":"text","text":"truncated"}]}}),
+    );
+    assert_eq!(claude.activity, None);
+    assert!(claude.task.as_ref().unwrap().finished_at.is_some());
+}
+
+#[test]
+fn title_run_state_parses_codex_status_titles() {
+    assert_eq!(
+        title_run_state("Working | fix bug | 01a236f4-cb45-7670-9ad8-8ee12..."),
+        Some("working")
+    );
+    assert_eq!(
+        title_run_state("Ready | 01a236f4-cb45-7670-9ad8-8ee12..."),
+        Some("idle")
+    );
+    assert_eq!(
+        title_run_state("Waiting | 01a236f4-cb45-7670-9ad8-8ee12..."),
+        Some("needs_you")
+    );
+    assert_eq!(title_run_state("Working | no-uuid-here"), None);
+}

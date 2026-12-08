@@ -1,0 +1,264 @@
+//! Pane scanning, git branch detection, and session JSON serialization.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use super::seen::stop_fingerprint;
+use super::{Http, States};
+use crate::fs_util::lock;
+use crate::{live, procs, tmux};
+
+#[derive(Default)]
+pub(super) struct ScanCache {
+    version: u64,
+    entry: Option<(Instant, Arc<Vec<Session>>)>,
+}
+
+fn git_branch(dir: &str) -> Option<String> {
+    let mut p = std::path::PathBuf::from(dir);
+    loop {
+        let dotgit = p.join(".git");
+        if dotgit.is_dir() {
+            return read_head(&dotgit);
+        }
+        if dotgit.is_file() {
+            let s = std::fs::read_to_string(&dotgit).ok()?;
+            let gitdir = s.strip_prefix("gitdir:")?.trim();
+            return read_head(&p.join(gitdir));
+        }
+        if !p.pop() {
+            return None;
+        }
+    }
+}
+
+fn read_head(gitdir: &std::path::Path) -> Option<String> {
+    let s = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    let s = s.trim();
+    Some(match s.strip_prefix("ref: refs/heads/") {
+        Some(b) => b.to_string(),
+        None => s.chars().take(8).collect(),
+    })
+}
+
+pub(super) struct Session {
+    pub(super) pane: tmux::Pane,
+    pub(super) pid: i32,
+    pub(super) agent: Option<procs::Agent>,
+    pub(super) cwd: String,
+    pub(super) branch: Option<String>,
+    pub(super) started: Option<u64>,
+    /// Read-only state derived from the live agent’s own files.
+    pub(super) state: Option<crate::file_state::State>,
+    pub(super) latest_request: Option<String>,
+    pub(super) latest_response: Option<String>,
+    pub(super) activity: Option<String>,
+    pub(super) task: Option<crate::file_state::Task>,
+    pub(super) pending_questions: usize,
+    pub(super) bell: u64,
+}
+
+fn build_session(pane: tmux::Pane) -> Session {
+    let found = procs::find_agent(pane.pid, 3);
+    let pid = found.map_or(pane.pid, |(pid, _)| pid);
+    let agent = found.map(|(_, agent)| agent);
+    let cwd = procs::cwd(pid).unwrap_or_else(|| pane.path.clone());
+    let started = procs::bsd_info(pid).map(|i| i.start_secs);
+    Session {
+        pane,
+        pid,
+        agent,
+        cwd,
+        branch: None,
+        started,
+        state: None,
+        latest_request: None,
+        latest_response: None,
+        activity: None,
+        task: None,
+        pending_questions: 0,
+        bell: 0,
+    }
+}
+
+fn assign_bells(sessions: &mut [Session]) {
+    let mut win_counts: HashMap<(&str, &str), usize> = HashMap::new();
+    for s in sessions.iter() {
+        *win_counts.entry((&s.pane.session_id, &s.pane.window)).or_insert(0) += 1;
+    }
+    let solo_flags: Vec<bool> = sessions
+        .iter()
+        .map(|s| win_counts.get(&(&s.pane.session_id, &s.pane.window)).copied() == Some(1))
+        .collect();
+    for (s, solo) in sessions.iter_mut().zip(solo_flags) {
+        // tmux alert-bell is window-scoped; only attribute it when the window has a single pane
+        // so a bell in one pane cannot falsely trigger unseen/push on sibling panes.
+        s.bell = if solo { s.pane.bell } else { 0 };
+    }
+}
+
+fn populate_branches(sessions: &mut [Session]) {
+    let mut cache: HashMap<String, Option<String>> = HashMap::new();
+    for s in sessions {
+        let branch = cache.entry(s.cwd.clone()).or_insert_with(|| git_branch(&s.cwd)).clone();
+        s.branch = branch;
+    }
+}
+
+pub(super) fn scan(states: &States) -> Vec<Session> {
+    let mut sessions: Vec<Session> = tmux::list_panes().into_iter().map(build_session).collect();
+    assign_bells(&mut sessions);
+    populate_branches(&mut sessions);
+    let agents: Vec<_> = sessions
+        .iter()
+        .filter_map(|s| s.agent.map(|agent| (s.pid, agent, s.cwd.clone(), s.pane.title.clone())))
+        .collect();
+    let found = lock(states).scan(&agents);
+    for (s, observed) in sessions.iter_mut().filter(|s| s.agent.is_some()).zip(found) {
+        s.state = observed.state;
+        s.latest_request = observed.latest_request;
+        s.latest_response = observed.latest_response;
+        s.activity = observed.activity;
+        s.task = observed.task;
+        s.pending_questions = observed.pending_questions;
+    }
+    sessions
+}
+
+/// A pane ID is authorized by membership in this host's tmux server, regardless
+/// of whether it currently runs an agent, a shell or another terminal program.
+pub(super) fn requested_panes(ids: &[&str]) -> Vec<tmux::Pane> {
+    tmux::list_panes()
+        .into_iter()
+        .filter(|pane| ids.contains(&pane.id.as_str()))
+        .collect()
+}
+
+pub(super) fn is_pane(pane: &str) -> bool {
+    !requested_panes(&[pane]).is_empty()
+}
+
+impl Http {
+    pub(super) fn is_known_pane(&self, pane: &str) -> bool {
+        const PANE_TTL: Duration = Duration::from_secs(5);
+        if !live::valid_id(pane, '%') {
+            return false;
+        }
+        let in_cache = {
+            let cache = lock(&self.scan_cache);
+            cache
+                .entry
+                .as_ref()
+                .is_some_and(|(at, sessions)| at.elapsed() < PANE_TTL && sessions.iter().any(|s| s.pane.id == pane))
+        };
+        in_cache || is_pane(pane)
+    }
+
+    pub(super) fn invalidate_scan(&self) {
+        let mut cache = lock(&self.scan_cache);
+        cache.version = cache.version.wrapping_add(1);
+        cache.entry = None;
+    }
+
+    fn fresh_cached_scan(&self, ttl: Duration) -> Result<Arc<Vec<Session>>, u64> {
+        let cache = lock(&self.scan_cache);
+        if let Some((at, ref cached)) = cache.entry {
+            if at.elapsed() < ttl {
+                return Ok(Arc::clone(cached));
+            }
+        }
+        Err(cache.version)
+    }
+
+    pub(super) fn cached_scan(&self) -> Arc<Vec<Session>> {
+        const TTL: Duration = Duration::from_millis(800);
+        if let Ok(cached) = self.fresh_cached_scan(TTL) {
+            return cached;
+        }
+        let _flight = lock(&self.scan_flight);
+        let version = match self.fresh_cached_scan(TTL) {
+            Ok(cached) => return cached,
+            Err(v) => v,
+        };
+        let fresh = Arc::new(scan(&self.states));
+        let mut cache = lock(&self.scan_cache);
+        if cache.version == version {
+            cache.version = cache.version.wrapping_add(1);
+            cache.entry = Some((Instant::now(), Arc::clone(&fresh)));
+        }
+        fresh
+    }
+}
+
+fn insert_state_fields(
+    obj: &mut Map<String, Value>,
+    s: &Session,
+    seen: &HashMap<String, String>,
+    settling: &HashSet<String>,
+) {
+    let st = s.state.as_ref();
+    let approx = st.is_some_and(|x| x.approx);
+    let unseen =
+        !settling.contains(&s.pane.id) && stop_fingerprint(s).is_some_and(|fp| seen.get(&s.pane.id) != Some(&fp));
+    let extras = json!({
+        "state": st.map(|x| x.kind).unwrap_or("running"),
+        "state_at": st.map(|x| x.since),
+        "task": s.task,
+        "state_approx": approx,
+        "state_source": st.map(|x| x.source),
+        "latest_request": s.latest_request,
+        "latest_response": s.latest_response,
+        "activity": s.activity,
+        "pending_questions": s.pending_questions,
+        "bell": s.bell,
+        "unseen": unseen,
+        "event": null,
+        "tool": null,
+        "message": null,
+        "session_id": st.and_then(|x| x.session_id.clone()),
+    });
+    if let Value::Object(map) = extras {
+        obj.extend(map);
+    }
+}
+
+pub(super) fn session_json(s: &Session, seen: &HashMap<String, String>, settling: &HashSet<String>) -> Value {
+    let mut base = json!({
+        "pane": s.pane.id,
+        "target": format!("{}:{}.{}", s.pane.session, s.pane.window, s.pane.pane),
+        "window_name": s.pane.window_name,
+        "tmux_session": s.pane.session,
+        "window_index": s.pane.window,
+        "pane_index": s.pane.pane,
+        "position": { "top": s.pane.top, "left": s.pane.left },
+        "agent": s.agent.map_or("shell", procs::Agent::as_str),
+        "pid": s.pid,
+        "cwd": &s.cwd,
+        "branch": &s.branch,
+        "started": s.started,
+    });
+    if let Value::Object(ref mut obj) = base {
+        insert_state_fields(obj, s, seen, settling);
+    }
+    base
+}
+
+/// `overlord scan`: print detected sessions (debugging aid).
+pub fn print_scan() {
+    let panes = tmux::list_panes();
+    println!("{} tmux panes", panes.len());
+    for p in panes {
+        let found = procs::find_agent(p.pid, 3);
+        println!(
+            "{} pid={} argv={:?} exe={:?} -> {:?}",
+            p.id,
+            p.pid,
+            procs::argv(p.pid),
+            procs::exe_path(p.pid),
+            found.map(|(pid, a)| (pid, a.as_str()))
+        );
+    }
+}

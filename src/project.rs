@@ -1,0 +1,285 @@
+//! Read-only Git status/diff and bounded project file listing scoped to a pane's cwd.
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    ".next",
+    ".nuxt",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".cache",
+    ".turbo",
+    "build",
+];
+const MAX_DIFF_BYTES: usize = 512 * 1024;
+const MAX_STATUS_ENTRIES: usize = 300;
+const MAX_SEARCH_VISITS: usize = 4000;
+const MAX_SEARCH_RESULTS: usize = 80;
+
+fn run_git(dir: &Path, args: &[&str]) -> Option<(bool, String)> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    Some((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned()))
+}
+
+fn git_root(cwd: &Path) -> Option<PathBuf> {
+    let (ok, out) = run_git(cwd, &["rev-parse", "--show-toplevel"])?;
+    if !ok {
+        return None;
+    }
+    std::fs::canonicalize(out.trim()).ok()
+}
+
+fn safe_rel_path(rel: &str) -> Option<PathBuf> {
+    if rel.is_empty() || rel.contains('\0') {
+        return None;
+    }
+    let path = Path::new(rel);
+    if path.is_absolute() {
+        return None;
+    }
+    let mut clean = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Normal(p) => clean.push(p),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (!clean.as_os_str().is_empty()).then_some(clean)
+}
+
+fn status_code(x: char, y: char) -> &'static str {
+    match (x, y) {
+        ('?', '?') => "?",
+        ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => "U",
+        ('A', _) => "A",
+        ('D', _) | (_, 'D') => "D",
+        ('R', _) => "R",
+        _ => "M",
+    }
+}
+
+fn parse_status_line(root: &Path, line: &str) -> Option<Value> {
+    let bytes = line.as_bytes();
+    if bytes.len() < 4 || line.starts_with("## ") {
+        return None;
+    }
+    let x = bytes[0] as char;
+    let y = bytes[1] as char;
+    let raw = line[3..].trim();
+    let rel = raw.rsplit_once(" -> ").map_or(raw, |(_, dest)| dest);
+    let rel = rel.trim_matches('"');
+    let abs = root.join(rel);
+    let previewable = abs.is_file() && crate::files::kind(&abs).is_some();
+    Some(json!({
+        "path": rel,
+        "abs": abs.to_string_lossy(),
+        "status": status_code(x, y),
+        "staged": x != ' ' && x != '?',
+        "unstaged": y != ' ',
+        "previewable": previewable,
+    }))
+}
+
+pub fn git_status(cwd: &Path) -> Value {
+    let Some(root) = git_root(cwd) else {
+        return json!({ "is_repo": false, "root": "", "branch": "", "files": [] });
+    };
+    let Some((ok, out)) = run_git(&root, &["status", "--porcelain=v1", "-uall", "--branch"]) else {
+        return json!({ "is_repo": true, "root": root.to_string_lossy(), "branch": "", "files": [] });
+    };
+    if !ok {
+        return json!({ "is_repo": true, "root": root.to_string_lossy(), "branch": "", "files": [] });
+    }
+    let mut branch = String::new();
+    let mut files = Vec::new();
+    for line in out.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            branch = rest.split("...").next().unwrap_or(rest).to_string();
+        } else if files.len() < MAX_STATUS_ENTRIES {
+            if let Some(entry) = parse_status_line(&root, line) {
+                files.push(entry);
+            }
+        }
+    }
+    json!({
+        "is_repo": true,
+        "root": root.to_string_lossy(),
+        "branch": branch,
+        "files": files,
+    })
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> (&str, bool) {
+    if s.len() <= max_bytes {
+        return (s, false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&s[..end], true)
+}
+
+fn is_untracked_previewable(root: &Path, clean: &Path, rel_str: &str) -> bool {
+    let abs = root.join(clean);
+    let Ok(meta) = std::fs::symlink_metadata(&abs) else {
+        return false;
+    };
+    if !meta.file_type().is_file() || crate::files::kind(&abs).is_none() {
+        return false;
+    }
+    let Ok(canon_root) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    let Ok(canon_abs) = std::fs::canonicalize(&abs) else {
+        return false;
+    };
+    if !canon_abs.starts_with(&canon_root) {
+        return false;
+    }
+    run_git(root, &["status", "--porcelain", "--", rel_str])
+        .is_some_and(|(_, s)| s.lines().any(|line| line.starts_with("?? ")))
+}
+
+pub fn git_diff(cwd: &Path, rel: &str) -> Result<Value, String> {
+    let root = git_root(cwd).ok_or_else(|| "not a git repository".to_string())?;
+    let clean = safe_rel_path(rel).ok_or_else(|| "invalid file path".to_string())?;
+    if clean.components().any(|c| c.as_os_str() == ".git") {
+        return Err("invalid file path".to_string());
+    }
+    let rel_str = clean.to_string_lossy();
+    let mut diff = run_git(&root, &["diff", "HEAD", "--", &rel_str])
+        .map(|(_, s)| s)
+        .unwrap_or_default();
+    if diff.is_empty() && is_untracked_previewable(&root, &clean, &rel_str) {
+        diff = run_git(&root, &["diff", "--no-index", "--", "/dev/null", &rel_str])
+            .map(|(_, s)| s)
+            .unwrap_or_default();
+    }
+    let (body, truncated) = truncate_utf8(&diff, MAX_DIFF_BYTES);
+    Ok(json!({ "path": rel_str, "diff": body, "truncated": truncated }))
+}
+
+fn entry_json(root: &Path, path: &Path, is_dir: bool) -> Value {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+    let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
+    let previewable = !is_dir && crate::files::kind(path).is_some();
+    json!({
+        "name": name,
+        "rel": rel,
+        "path": path.to_string_lossy(),
+        "is_dir": is_dir,
+        "previewable": previewable,
+    })
+}
+
+struct SearchState {
+    queue: VecDeque<PathBuf>,
+    results: Vec<Value>,
+    visited: usize,
+}
+
+fn search_dir(root: &Path, dir: &Path, needle: &str, state: &mut SearchState) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        state.visited += 1;
+        if state.visited > MAX_SEARCH_VISITS || state.results.len() >= MAX_SEARCH_RESULTS {
+            break;
+        }
+        let path = entry.path();
+        let name = entry.file_name();
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if is_dir {
+            if !SKIP_DIRS.contains(&name.to_string_lossy().as_ref()) {
+                state.queue.push_back(path);
+            }
+            continue;
+        }
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
+        if rel.to_ascii_lowercase().contains(needle) {
+            state.results.push(entry_json(root, &path, false));
+        }
+    }
+}
+
+fn search_files(root: &Path, query: &str) -> Value {
+    let needle = query.to_ascii_lowercase();
+    let mut state = SearchState {
+        queue: VecDeque::from([root.to_path_buf()]),
+        results: Vec::new(),
+        visited: 0,
+    };
+    while let Some(dir) = state.queue.pop_front() {
+        if state.visited >= MAX_SEARCH_VISITS || state.results.len() >= MAX_SEARCH_RESULTS {
+            break;
+        }
+        search_dir(root, &dir, &needle, &mut state);
+    }
+    json!({ "root": root.to_string_lossy(), "dir": "", "entries": state.results })
+}
+
+fn resolve_target_dir(root: &Path, dir: &str) -> Result<PathBuf, String> {
+    if dir.is_empty() {
+        return Ok(root.to_path_buf());
+    }
+    let clean = safe_rel_path(dir).ok_or_else(|| "invalid directory".to_string())?;
+    let joined = std::fs::canonicalize(root.join(clean)).map_err(|e| e.to_string())?;
+    if !joined.starts_with(root) || !joined.is_dir() {
+        return Err("directory outside project".into());
+    }
+    Ok(joined)
+}
+
+fn read_dir_entries(root: &Path, target: &Path) -> Result<Vec<Value>, String> {
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(target).map_err(|e| e.to_string())?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if is_dir && name == ".git" {
+            continue;
+        }
+        if is_dir {
+            dirs.push((name, entry.path()));
+        } else {
+            files.push((name, entry.path()));
+        }
+    }
+    dirs.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    files.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    Ok(dirs
+        .into_iter()
+        .map(|(_, p)| entry_json(root, &p, true))
+        .chain(files.into_iter().map(|(_, p)| entry_json(root, &p, false)))
+        .collect())
+}
+
+pub fn list_files(cwd: &Path, dir: &str, query: &str) -> Result<Value, String> {
+    let root = std::fs::canonicalize(cwd).map_err(|e| e.to_string())?;
+    let trimmed_q = query.trim();
+    if !trimmed_q.is_empty() {
+        return Ok(search_files(&root, trimmed_q));
+    }
+    let target = resolve_target_dir(&root, dir)?;
+    let entries = read_dir_entries(&root, &target)?;
+    let rel_dir = target
+        .strip_prefix(&root)
+        .unwrap_or(&target)
+        .to_string_lossy()
+        .into_owned();
+    Ok(json!({ "root": root.to_string_lossy(), "dir": rel_dir, "entries": entries }))
+}

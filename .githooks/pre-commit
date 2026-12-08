@@ -1,0 +1,91 @@
+#!/bin/sh
+# Pre-commit hook: fast type, lint, format, OKLCH, shellcheck, and secret checks on staged changes.
+set -eu
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$staged" ] || exit 0
+
+need_ts=0
+need_css=0
+need_rs=0
+need_sh=0
+for f in $staged; do
+  case "$f" in
+    *.ts|*.svelte|tsconfig.json|package.json|package-lock.json|.oxlintrc.json|.oxfmtrc.json)
+      need_ts=1
+      ;;
+  esac
+  case "$f" in
+    web/src/*.css|web/src/*.svelte)
+      need_css=1
+      ;;
+  esac
+  case "$f" in
+    *.rs|Cargo.toml|Cargo.lock|rustfmt.toml|clippy.toml)
+      need_rs=1
+      ;;
+  esac
+  case "$f" in
+    scripts/*.sh|.githooks/*)
+      need_sh=1
+      ;;
+  esac
+done
+
+if [ "$need_ts" = 1 ]; then
+  for bin in svelte-check tsrs oxlint oxfmt tsx knip; do
+    if [ ! -x "./node_modules/.bin/$bin" ]; then
+      echo "pre-commit: ./node_modules/.bin/$bin missing; run 'npm ci' first" >&2
+      exit 1
+    fi
+  done
+  echo "pre-commit: running svelte-check, tsrs, oxlint, cognitive complexity, knip, oxfmt, svelte size..." >&2
+  ./node_modules/.bin/svelte-check --tsconfig ./tsconfig.json --fail-on-warnings
+  ./node_modules/.bin/tsrs --noEmit
+  ./node_modules/.bin/oxlint --type-aware --deny-warnings web/src tests vite.config.ts
+  ./node_modules/.bin/tsx scripts/check-cognitive-complexity.ts web/src
+  ./node_modules/.bin/knip
+  ./node_modules/.bin/oxfmt --check web/src tests vite.config.ts
+  for sf in web/src/*.svelte; do
+    lines=$(wc -l < "$sf")
+    if [ "$lines" -gt 600 ]; then
+      echo "pre-commit: $sf has $lines lines (limit 600)" >&2
+      exit 1
+    fi
+  done
+fi
+
+if [ "$need_css" = 1 ]; then
+  echo "pre-commit: checking OKLCH-only CSS colors..." >&2
+  ./scripts/check-oklch.sh
+fi
+
+if [ "$need_rs" = 1 ]; then
+  echo "pre-commit: running cargo fmt --check, clippy, and Rust file-size check..." >&2
+  cargo fmt --check
+  cargo clippy --all-targets -- -D warnings
+  if command -v tokei >/dev/null 2>&1; then
+    tokei --output json src | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+bad = [(r["name"], r["stats"]["code"]) for r in data.get("Rust", {}).get("reports", []) if r["stats"]["code"] > 500]
+if bad:
+    for f, n in sorted(bad):
+        print(f"pre-commit: {f} has {n} code lines (limit 500)", file=sys.stderr)
+    sys.exit(1)
+'
+  fi
+  if command -v cargo-deny >/dev/null 2>&1; then
+    cargo deny check licenses bans sources
+  fi
+fi
+
+if [ "$need_sh" = 1 ] && command -v shellcheck >/dev/null 2>&1; then
+  echo "pre-commit: running shellcheck..." >&2
+  shellcheck scripts/*.sh .githooks/*
+fi
+
+if command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: scanning staged changes with gitleaks..." >&2
+  gitleaks protect --staged --redact --no-banner
+fi

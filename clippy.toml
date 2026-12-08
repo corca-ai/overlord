@@ -1,0 +1,5 @@
+cognitive-complexity-threshold = 12
+too-many-lines-threshold = 30
+too-many-arguments-threshold = 5
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

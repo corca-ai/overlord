@@ -1,0 +1,198 @@
+import { record, text, number } from './protocol';
+type Provider = 'codex' | 'claude' | 'google' | 'go';
+export interface QuotaWindow {
+  label: string;
+  remaining: number;
+  resetsAt: number | null;
+}
+export interface QuotaAccount {
+  id: string;
+  provider: Provider;
+  windows: QuotaWindow[];
+  banked: number | null;
+  bankedExpiresAt: number | null;
+  bankedExpiries: (number | null)[];
+  updatedAt: number;
+  error: string;
+}
+export interface Quotas {
+  accounts: QuotaAccount[];
+  sharedAccounts: QuotaAccount[];
+  updatedAt: number;
+}
+const providers: readonly string[] = ['codex', 'claude', 'google', 'go'];
+function nullableTime(v: unknown): number | null {
+  if (v == null) return null;
+  const n = number(v);
+  if (n < 0) throw Error('invalid quota time');
+  return n;
+}
+function parseQuotaAccounts(value: unknown): QuotaAccount[] {
+  if (!Array.isArray(value) || value.length > 32) throw Error('invalid quota accounts');
+  return value.map((value): QuotaAccount => {
+    const a = record(value),
+      provider = text(a['provider']);
+    if (!providers.includes(provider)) throw Error('invalid quota provider');
+    if (!Array.isArray(a['windows']) || a['windows'].length > 32) throw Error('invalid quota windows');
+    const banked = nullableTime(a['banked']);
+    if (banked !== null && !Number.isSafeInteger(banked)) throw Error('invalid banked resets');
+    const bankedExpiresAt = nullableTime(a['banked_expires_at'] ?? a['bankedExpiresAt']);
+    const expiries = a['banked_expiries'] ?? a['bankedExpiries'] ?? (bankedExpiresAt === null ? [] : [bankedExpiresAt]);
+    if (!Array.isArray(expiries) || expiries.length > 1000) throw Error('invalid banked expiries');
+    return {
+      id: text(a['id']),
+      provider: provider as Provider,
+      banked,
+      bankedExpiresAt,
+      bankedExpiries: expiries.map(nullableTime),
+      updatedAt: number(a['updated_at'] ?? a['updatedAt']),
+      error: a['error'] == null ? '' : text(a['error']),
+      windows: a['windows'].map((value): QuotaWindow => {
+        const w = record(value),
+          remaining = number(w['remaining']);
+        if (remaining < 0 || remaining > 100) throw Error('invalid quota remaining');
+        return { label: text(w['label']), remaining, resetsAt: nullableTime(w['resets_at'] ?? w['resetsAt']) };
+      }),
+    };
+  });
+}
+export function parseQuotas(value: unknown): Quotas {
+  const r = record(value);
+  return {
+    updatedAt: number(r['updated_at'] ?? r['updatedAt']),
+    accounts: parseQuotaAccounts(r['accounts']),
+    sharedAccounts: parseQuotaAccounts(r['shared_accounts'] ?? r['sharedAccounts'] ?? []),
+  };
+}
+export interface QuotaRow {
+  key: string;
+  label: string;
+  account: QuotaAccount | null;
+}
+export function codexAccountNumbers(
+  snapshots: Readonly<Record<string, Quotas>>,
+  now = Date.now(),
+): Record<string, number> {
+  const numbers = new Map<string, number>();
+  for (const row of quotaRows(Object.values(snapshots), now))
+    if (row.key.startsWith('codex:') && row.account) numbers.set(row.account.id, Number(row.key.split(':')[1]) + 1);
+  const hosts: Record<string, number> = {};
+  for (const [host, snapshot] of Object.entries(snapshots)) {
+    const accounts = snapshot.accounts.filter((a) => a.provider === 'codex');
+    if (accounts.length !== 1) continue;
+    const account = numbers.get(accounts[0]!.id);
+    if (account !== undefined) hosts[host] = account;
+  }
+  return hosts;
+}
+const QUOTA_PROVIDERS = [
+  ['codex', 'Codex', 2],
+  ['claude', 'Claude', 1],
+  ['google', 'Google', 1],
+  ['go', 'Go', 1],
+] as const;
+
+function collectLatestAccounts(
+  snapshots: readonly Quotas[],
+  compare: (a: QuotaAccount, b: QuotaAccount) => number,
+): QuotaAccount[] {
+  const accounts = new Map<string, QuotaAccount>();
+  for (const snapshot of snapshots)
+    for (const a of [...snapshot.accounts, ...snapshot.sharedAccounts]) {
+      const old = accounts.get(a.id);
+      if (!old || compare(a, old) < 0) accounts.set(a.id, a);
+    }
+  return [...accounts.values()];
+}
+
+function providerQuotaRows(
+  accounts: readonly QuotaAccount[],
+  [provider, label, count]: (typeof QUOTA_PROVIDERS)[number],
+  compare: (a: QuotaAccount, b: QuotaAccount) => number,
+): QuotaRow[] {
+  const found = accounts
+    .filter((a) => a.provider === provider)
+    .sort(provider === 'codex' ? (a, b) => a.id.localeCompare(b.id) : compare);
+  const rows: QuotaRow[] = [];
+  for (let i = 0; i < count; i++)
+    rows.push({
+      key: provider + ':' + i,
+      label: label + (count > 1 ? ' ' + (i + 1) : ''),
+      account: found[i] ?? null,
+    });
+  return rows;
+}
+
+export function quotaRows(snapshots: readonly Quotas[], now = Date.now()): QuotaRow[] {
+  const usable = (a: QuotaAccount): boolean => a.windows.some((w) => w.resetsAt === null || w.resetsAt * 1000 > now);
+  const compare = (a: QuotaAccount, b: QuotaAccount): number =>
+    Number(usable(b)) - Number(usable(a)) || Number(!!a.error) - Number(!!b.error) || b.updatedAt - a.updatedAt;
+  const accounts = collectLatestAccounts(snapshots, compare);
+  // The configured subscriptions are two Codex accounts and one of each other provider.
+  // Prefer fresh successful readings when the same subscription is logged in on several hosts.
+  return QUOTA_PROVIDERS.flatMap((spec) => providerQuotaRows(accounts, spec, compare));
+}
+export function resetIn(seconds: number | null, now: number): string {
+  if (seconds === null) return '–';
+  const hours = Math.max(0, (seconds * 1000 - now) / 3600000);
+  return hours <= 2
+    ? `${Math.ceil(hours * 60)}m`
+    : hours <= 48
+      ? `${Math.floor(hours)}h`
+      : `${Math.floor(hours / 24)}d`;
+}
+export function quotaSummary(a: QuotaAccount | null, now: number): string {
+  if (!a) return 'not connected';
+  const available = a.windows.filter((w) => w.resetsAt === null || w.resetsAt * 1000 > now);
+  if (!available.length) return a.error === 'login required' ? 'login required' : a.error || 'refresh pending';
+  return available.map((w) => `${w.label} ${Math.floor(w.remaining)}% ↻ ${resetIn(w.resetsAt, now)}`).join(' · ');
+}
+export function expiresIn(seconds: number | null, now: number): string {
+  if (seconds === null) return '–';
+  const hours = Math.max(0, (seconds * 1000 - now) / 3600000);
+  return hours <= 72 ? `${Math.ceil(hours)}h` : `${Math.floor(hours / 24)}d`;
+}
+export function quotaWindow(a: QuotaAccount | null, label: string, now: number): QuotaWindow | null {
+  return (
+    a?.windows
+      .filter((w) => w.label === label && (w.resetsAt === null || w.resetsAt * 1000 > now))
+      .reduce<QuotaWindow | null>((best, w) => (!best || w.remaining < best.remaining ? w : best), null) ?? null
+  );
+}
+export function bankedText(a: QuotaAccount | null, now: number): string {
+  if (a?.banked == null) return '–';
+  if (a.banked === 0) return '–';
+  const dates = a.bankedExpiries.slice(0, a.banked).map((t) => expiresIn(t, now));
+  if (dates.length < a.banked) dates.push('–');
+  return dates.join(', ');
+}
+// Compare remaining allowance with the fraction of its quota period still ahead.
+// Equal amounts over a shorter wait are more plentiful. A month follows the
+// reset's calendar/billing anniversary instead of treating every month as 30 days.
+export function quotaHeadroom(window: QuotaWindow, now: number): number | null {
+  if (window.resetsAt === null || window.resetsAt * 1000 <= now) return null;
+  let period = window.label === '5h' ? 5 * 3600000 : window.label === '7d' ? 7 * 86400000 : 0;
+  if (window.label === 'month') {
+    const end = new Date(window.resetsAt * 1000),
+      start = new Date(end),
+      day = end.getUTCDate();
+    start.setUTCDate(1);
+    start.setUTCMonth(start.getUTCMonth() - 1);
+    const last = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+    start.setUTCDate(Math.min(day, last));
+    period = end.getTime() - start.getTime();
+  }
+  if (!period) return null;
+  return ((window.remaining / 100) * period) / Math.max(60000, window.resetsAt * 1000 - now);
+}
+// Three-step diverging pace indicator (constant-L OKLCH RdBu) centered at headroom = 1.0:
+// burning fast (< 0.8), on pace (0.8..1.25), under-using (> 1.25).
+export function quotaColors(_windows: readonly QuotaWindow[], now: number): (window: QuotaWindow) => string {
+  return (window) => {
+    const score = quotaHeadroom(window, now);
+    if (score === null) return 'var(--dim)';
+    if (score < 0.8) return 'oklch(0.60 0.085 28)';
+    if (score > 1.25) return 'oklch(0.60 0.085 225)';
+    return 'oklch(0.56 0.008 250)';
+  };
+}

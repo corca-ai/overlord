@@ -1,0 +1,45 @@
+[package]
+name = "overlord"
+version = "0.1.0"
+edition = "2024"
+description = "Mobile-first web dashboard for monitoring and controlling terminal coding agents (Claude Code, Codex, Antigravity, Pi) over tmux and Tailscale"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/akngs/overlord"
+homepage = "https://github.com/akngs/overlord"
+keywords = ["tmux", "terminal", "agent", "dashboard", "tailscale"]
+categories = ["command-line-utilities", "web-programming"]
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+hkdf = "0.12"
+libc = "0.2.191"
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+sha2 = "0.10"
+tiny_http = "0.12.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
+strip = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_lines = "deny"
+too_many_arguments = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+exit = "allow"

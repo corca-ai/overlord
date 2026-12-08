@@ -1,0 +1,50 @@
+<script lang="ts">
+ import AgentIcon from './AgentIcon.svelte';
+ import {quotaRows,quotaWindow,resetIn,bankedText,quotaColors} from './quotas';
+ import type {Quotas,QuotaAccount} from './quotas';
+ // `columns`: a grid template that aligns the label column to the message column edge
+ // and splits the message column into 4 equal tracks (5h, 7d, month, banked).
+ let {snapshots,now,columns=''}:{snapshots:readonly Quotas[];now:number;columns?:string}=$props();
+ const rows=$derived(quotaRows(snapshots,now));
+ const periods=['5h','7d','month'] as const;
+ const DISPLAY_LABELS:Readonly<Record<string,string>>={codex:'codex',claude:'claude',google:'antigravity',go:'opencode'};
+ function displayName(key:string):string {const p=key.split(':')[0]??'';return DISPLAY_LABELS[p]??p;}
+ const color=$derived(quotaColors(rows.flatMap(row=>periods.flatMap(period=>{const window=quotaWindow(row.account,period,now);return window?[window]:[];})),now));
+ // The daemon collects every 10 minutes and the page asks every 10: healthy data is up to 20 minutes old.
+ function stale(a:QuotaAccount|null):boolean {return a!==null&&(!!a.error||now-a.updatedAt>25*60*1000);}
+ function details(a:QuotaAccount|null):string {
+  if(!a)return 'Account data has not arrived yet';
+  return [a.windows.map(w=>`${w.label}: ${w.remaining}% remaining; reset ${w.resetsAt===null?'unknown':new Date(w.resetsAt*1000).toLocaleString()}`).join('\n'),a.banked===null?'':`Banked resets: ${bankedText(a,now)}\n${a.bankedExpiries.map((t,i)=>`${i+1}: ${t===null?'expiry unknown':new Date(t*1000).toLocaleString()}`).join('\n')}`,`Updated ${new Date(a.updatedAt).toLocaleString()}`,a.error].filter(Boolean).join('\n');
+ }
+</script>
+<div class="quotas" style:--quota-columns={columns||null} aria-label="Subscription quotas: remaining percent and time until reset; individual banked reset expiry times">
+ <div class="quota headings" aria-hidden="true"><span></span><span>5h</span><span>7d</span><span>month</span><span class="banked">banked</span></div>
+ {#each rows as row (row.key)}
+  <div class="quota" class:stale={stale(row.account)} title={details(row.account)}>
+   <span class="label" title={row.label}><AgentIcon agent={row.key.startsWith('google:')?'agy':row.key.split(':')[0]??''} account={row.key.startsWith('codex:')?Number(row.key.split(':')[1])+1:undefined} /><span class="name">{displayName(row.key)}</span></span>
+   {#if row.account?.windows.some(w=>w.resetsAt===null||w.resetsAt*1000>now)}
+    {#each periods as period}
+     {@const window=quotaWindow(row.account,period,now)}
+     <span class="window">{#if window}<span class="pie" style:--remaining={`${window.remaining}%`} style:color={color(window)} role="img" aria-label={`${Math.floor(window.remaining)}% remaining`}></span><span class="reset">{resetIn(window.resetsAt,now)}</span>{:else}–{/if}</span>
+    {/each}
+   {:else}
+    <span class="unavailable">{row.account?.error==='login required'?'login required':row.account?'unavailable':'not connected'}</span>
+   {/if}
+   <span class="banked">{bankedText(row.account,now)}</span>
+  </div>
+ {/each}
+</div>
+<style>
+ .quotas { flex:none; padding:6px calc(var(--sr) + 7px) 8px calc(var(--sl) + 8px); color:var(--dim); font-family:var(--mono); font-size:calc(12px * var(--ui-scale, 1)); line-height:calc(20px * var(--ui-scale, 1)); }
+ /* Label spans host+dirname; 5h, 7d, month, banked divide the message column into 4 equal tracks. */
+ .quota { display:grid; grid-template-columns:var(--quota-columns,110px repeat(4,minmax(0,1fr))); min-width:0; white-space:nowrap; }
+ .headings { font-size:calc(11px * var(--ui-scale, 1)); }
+ .label { display:flex; align-items:center; gap:6px; min-width:0; padding-right:9px; color:var(--fg); }
+ .name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:calc(11px * var(--ui-scale, 1)); color:var(--fg-muted); }
+ .window { display:flex; gap:3px; min-width:0; padding-right:4px; align-items:baseline; overflow:hidden; font-size:calc(12px * var(--ui-scale, 1)); }
+ .pie { display:inline-block; flex:0 0 calc(11px * var(--ui-scale, 1)); width:calc(11px * var(--ui-scale, 1)); height:calc(11px * var(--ui-scale, 1)); border-radius:50%; align-self:center; background:conic-gradient(currentColor var(--remaining),oklch(0.57 0.010 250 / 0.19) 0); box-shadow:inset 0 0 0 .5px currentColor; transition:color .3s linear; }
+ .reset { margin-left:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+ .quota > .unavailable { grid-column:2 / 5; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+ .quota > .banked { grid-column:5; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+ .stale .window,.stale .banked { opacity:.65; }
+</style>

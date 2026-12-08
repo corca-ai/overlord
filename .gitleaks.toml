@@ -1,0 +1,24 @@
+title = "Overlord gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "overlord-local-user-path"
+description = "Disallow hardcoded macOS/Linux home directory paths"
+regex = '''(/Users/[a-zA-Z0-9._-]+/|/home/[a-zA-Z0-9._-]+/)'''
+tags = ["privacy", "local-path"]
+  [rules.allowlist]
+  regexes = [
+    '''^/(Users|home)/(alice|bob|user|test|me|dev|example|foo|bar|someone|you)/''',
+  ]
+
+[allowlist]
+paths = [
+  '''^web/vendor/''',
+  '''^web/dist/''',
+  '''^target/''',
+  '''^node_modules/''',
+  '''^package-lock\.json$''',
+  '''^Cargo\.lock$''',
+]

@@ -1,0 +1,368 @@
+//! Thin wrappers around the tmux CLI. Called only on demand (a browser request).
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+pub struct Pane {
+    pub id: String,
+    pub session: String,
+    pub session_id: String,
+    pub window: String,
+    pub pane: String,
+    pub top: u32,
+    pub left: u32,
+    pub pid: i32,
+    pub path: String,
+    pub window_name: String,
+    pub title: String,
+    pub bell: u64,
+}
+
+pub(crate) fn tmux_bin() -> &'static str {
+    static BIN: OnceLock<String> = OnceLock::new();
+    BIN.get_or_init(|| {
+        if let Ok(p) = std::env::var("OVERLORD_TMUX") {
+            return p;
+        }
+        for c in ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"] {
+            if std::path::Path::new(c).exists() {
+                return c.to_string();
+            }
+        }
+        "tmux".to_string()
+    })
+}
+
+pub(crate) fn run(args: &[&str]) -> Result<String, String> {
+    // -u: launchd has no UTF-8 locale; without it tmux rewrites tabs/non-ASCII to '_'.
+    let out = Command::new(tmux_bin())
+        .arg("-u")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("tmux: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn ensure_bell_hook(server_pid: u64) {
+    static HOOKED_PID: AtomicU64 = AtomicU64::new(0);
+    if server_pid == 0 || HOOKED_PID.load(Ordering::Relaxed) == server_pid {
+        return;
+    }
+    // Mark attempted even on error (e.g. tmux < 3.2 without indexed hooks) so we never
+    // respawn a failing subprocess on every 2s poll.
+    HOOKED_PID.store(server_pid, Ordering::Relaxed);
+    if let Err(e) = run(&[
+        "set-hook",
+        "-g",
+        "alert-bell[99]",
+        "set-option -wqF @overlord_bell \"#{e|+:#{@overlord_bell},1}\"",
+    ]) {
+        eprintln!("overlord: tmux bell hook: {e}");
+    }
+}
+
+pub fn list_panes() -> Vec<Pane> {
+    let fmt = "#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_name}\t#{session_id}\t#{pane_top}\t#{pane_left}\t#{@overlord_bell}\t#{pid}\t#{pane_title}";
+    // Polled every two seconds per dashboard: report a failure (e.g. no server
+    // running) when it starts or changes, not on every poll into an unrotated log.
+    static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
+    let out = run(&["list-panes", "-a", "-F", fmt]);
+    let raw = {
+        let mut last = LAST_ERROR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match out {
+            Ok(out) => {
+                last.clear();
+                out
+            }
+            Err(e) => {
+                if *last != e {
+                    eprintln!("overlord: tmux list-panes: {e}");
+                    *last = e;
+                }
+                return Vec::new();
+            }
+        }
+    };
+    let (panes, server_pid) = parse_panes(&raw);
+    if let Some(pid) = server_pid {
+        ensure_bell_hook(pid);
+    }
+    panes
+}
+
+fn parse_panes(out: &str) -> (Vec<Pane>, Option<u64>) {
+    // Sessions in one group share their windows, so `-a` repeats those panes once
+    // per session. A pane id names one PTY: keep its first listing.
+    let mut seen = std::collections::HashSet::new();
+    let mut server_pid = None;
+    let panes = out
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            if f.len() < 13 {
+                return None;
+            }
+            if server_pid.is_none() {
+                server_pid = f[11].parse::<u64>().ok();
+            }
+            Some(Pane {
+                id: f[0].into(),
+                session: f[1].into(),
+                session_id: f[7].into(),
+                window: f[2].into(),
+                pane: f[3].into(),
+                top: f[8].parse().ok()?,
+                left: f[9].parse().ok()?,
+                pid: f[4].parse().ok()?,
+                path: f[5].into(),
+                window_name: f[6].into(),
+                title: f[12..].join("\t"),
+                bell: f[10].parse().unwrap_or(0),
+            })
+        })
+        .filter(|pane| seen.insert(pane.id.clone()))
+        .collect();
+    (panes, server_pid)
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Cursor {
+    pub x: u32,
+    pub y: u32,
+    pub visible: bool,
+}
+
+#[derive(serde::Serialize)]
+pub struct Screen {
+    pub cursor: Cursor,
+    pub text: String,
+    pub width: u32,
+    pub height: u32,
+    pub mouse: bool,
+    pub mode: String,
+}
+
+pub const SCREEN_FORMAT: &str = "#{pane_width}|#{pane_height}|#{mouse_any_flag}|#{mouse_sgr_flag}|#{mouse_utf8_flag}|#{mouse_button_flag}|#{mouse_all_flag}|#{pane_mode}|#{scroll_position}|#{cursor_x}|#{cursor_y}|#{cursor_flag}";
+#[derive(Default)]
+pub struct ScreenInfo {
+    pub cursor: Cursor,
+    pub width: u32,
+    pub height: u32,
+    pub mouse: bool,
+    pub sgr: bool,
+    pub utf8: bool,
+    pub motion: bool,
+    pub mode: String,
+    pub scroll: u32,
+}
+impl ScreenInfo {
+    /// First and last capture-pane rows actually shown, including copy-mode history.
+    /// tmux 3.8's -M does not return the copy-mode view; offset by scroll_position.
+    fn range(&self) -> (i64, i64) {
+        (-(self.scroll as i64), self.height as i64 - 1 - self.scroll as i64)
+    }
+    /// capture-pane arguments for those rows.
+    pub fn rows(&self) -> String {
+        let (start, end) = self.range();
+        format!("-S {start} -E {end}")
+    }
+    pub fn parse(s: &str) -> Result<Self, String> {
+        let f: Vec<_> = s.trim_end().split('|').collect();
+        if f.len() != 12 {
+            return Err("invalid screen info".into());
+        }
+        let width: u32 = f[0].parse().map_err(|_| "invalid width")?;
+        let height: u32 = f[1].parse().map_err(|_| "invalid height")?;
+        let cx: u32 = f[9].parse().map_err(|_| "invalid cursor x")?;
+        let cy: u32 = f[10].parse().map_err(|_| "invalid cursor y")?;
+        Ok(Self {
+            // VT100 pending-wrap leaves tmux cursor_x == pane_width; clamp into the grid.
+            cursor: Cursor {
+                x: cx.min(width.saturating_sub(1)),
+                y: cy.min(height.saturating_sub(1)),
+                visible: f[11] == "1" && f[7].is_empty(),
+            },
+            width,
+            height,
+            mouse: f[2] == "1",
+            sgr: f[3] == "1",
+            utf8: f[4] == "1",
+            motion: f[5] == "1" || f[6] == "1",
+            mode: f[7].into(),
+            scroll: f[8].parse().unwrap_or(0),
+        })
+    }
+}
+pub fn screen_info(pane: &str) -> Result<ScreenInfo, String> {
+    ScreenInfo::parse(&run(&["display-message", "-p", "-t", pane, SCREEN_FORMAT])?)
+}
+pub fn send_bytes(pane: &str, bytes: &[u8]) -> Result<(), String> {
+    let hex: Vec<_> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let mut args = vec!["send-keys", "-H", "-t", pane];
+    args.extend(hex.iter().map(String::as_str));
+    run(&args).map(|_| ())
+}
+
+fn capture_ansi(pane: &str, info: &ScreenInfo) -> Result<String, String> {
+    let (start, end) = info.range();
+    let out = run(&[
+        "capture-pane",
+        "-p",
+        "-e",
+        "-N",
+        "-S",
+        &start.to_string(),
+        "-E",
+        &end.to_string(),
+        "-t",
+        pane,
+    ])?;
+    Ok(out.strip_suffix('\n').unwrap_or(&out).to_string())
+}
+
+fn capture_plain(pane: &str, lines: usize) -> Result<String, String> {
+    let out = run(&["capture-pane", "-p", "-J", "-t", pane])?;
+    let mut v: Vec<&str> = out.lines().map(|l| l.trim_end()).collect();
+    while v.last().is_some_and(|l| l.is_empty()) {
+        v.pop();
+    }
+    Ok(v[v.len().saturating_sub(lines)..].join("\n"))
+}
+
+/// ANSI snapshots preserve SGR, trailing spaces/backgrounds and physical pane rows:
+/// always every row, the same view the live stream sends, because `height` and the
+/// cursor describe the whole pane. `lines` limits only the plain-text form, which
+/// retains the old joined/trimmed behavior (0 asks for no text at all).
+pub fn capture(pane: &str, lines: usize, ansi: bool) -> Result<Screen, String> {
+    let info = screen_info(pane)?;
+    let text = if lines == 0 {
+        String::new()
+    } else if ansi {
+        capture_ansi(pane, &info)?
+    } else {
+        capture_plain(pane, lines)?
+    };
+    Ok(Screen {
+        text,
+        width: info.width,
+        height: info.height,
+        cursor: info.cursor,
+        mouse: info.mouse,
+        mode: info.mode,
+    })
+}
+
+/// Paste text (bracketed paste when the app enabled it) into a pane.
+pub fn paste(pane: &str, text: &str) -> Result<(), String> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let buf = format!(
+        "overlord-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    let mut child = Command::new(tmux_bin())
+        .args(["-u", "load-buffer", "-b", &buf, "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("tmux: {e}"))?;
+    // Reap the child even when it exited before reading everything; its stderr explains why.
+    let written = child
+        .stdin
+        .take()
+        .ok_or_else(|| "tmux: missing stdin".to_string())?
+        .write_all(text.as_bytes());
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    written.map_err(|e| e.to_string())?;
+    let pasted = run(&["paste-buffer", "-p", "-d", "-b", &buf, "-t", pane]).map(|_| ());
+    // `-d` deletes only after a successful paste; never leave the text in a named buffer.
+    if pasted.is_err() {
+        let _ = run(&["delete-buffer", "-b", &buf]);
+    }
+    pasted
+}
+
+pub fn send_key(pane: &str, key: &str) -> Result<(), String> {
+    run(&["send-keys", "-t", pane, key]).map(|_| ())
+}
+
+fn prefix_args<'a>(pane: &'a str, cmd: &str) -> Option<Vec<&'a str>> {
+    Some(match cmd {
+        "%" => vec!["split-window", "-h", "-t", pane, "-c", "#{pane_current_path}"],
+        "\"" => vec!["split-window", "-v", "-t", pane, "-c", "#{pane_current_path}"],
+        "c" => vec!["new-window", "-a", "-t", pane, "-c", "#{pane_current_path}"],
+        "z" => vec!["resize-pane", "-Z", "-t", pane],
+        "x" => vec!["kill-pane", "-t", pane],
+        "[" => vec!["copy-mode", "-t", pane],
+        "n" => vec!["next-window", "-t", pane],
+        "p" => vec!["previous-window", "-t", pane],
+        "o" => vec!["select-pane", "-t", ":.+"],
+        "!" => vec!["break-pane", "-t", pane],
+        "Up" => vec!["select-pane", "-t", pane, "-U"],
+        "Down" => vec!["select-pane", "-t", pane, "-D"],
+        "Left" => vec!["select-pane", "-t", pane, "-L"],
+        "Right" => vec!["select-pane", "-t", pane, "-R"],
+        _ => return None,
+    })
+}
+
+/// Runs a standard tmux `Ctrl+B` prefix command against `pane`, returning `None`
+/// for keys that are not recognized tmux commands.
+pub fn run_prefix_command(pane: &str, cmd: &str) -> Option<Result<(), String>> {
+    let args = prefix_args(pane, cmd)?;
+    Some(run(&args).map(|_| ()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn panes_parse_titles_with_tabs_and_list_grouped_sessions_once() {
+        let out = "%0\ta\t0\t0\t100\t/x\tzsh\t$0\t0\t0\t3\t4200\tReady | one\ttwo\n\
+                   %1\ta\t0\t1\t101\t/y\tzsh\t$0\t0\t40\t\t4200\t\n\
+                   %0\tb\t0\t0\t100\t/x\tzsh\t$1\t0\t0\t3\t4200\tReady | one\ttwo\n\
+                   %2\tb\tbad\n\
+                   %3\tb\t1\t0\tnot-a-pid\t/z\tzsh\t$1\t0\t0\t0\t4200\t\n";
+        let (panes, server_pid) = parse_panes(out);
+        assert_eq!(server_pid, Some(4200));
+        assert_eq!(
+            panes
+                .iter()
+                .map(|p| (p.id.as_str(), p.session.as_str(), p.left, p.bell))
+                .collect::<Vec<_>>(),
+            vec![("%0", "a", 0, 3), ("%1", "a", 40, 0)]
+        );
+        assert_eq!(panes[0].title, "Ready | one\ttwo");
+        assert_eq!((panes[0].pid, panes[0].session_id.as_str()), (100, "$0"));
+    }
+
+    #[test]
+    fn prefix_args_maps_standard_tmux_bindings() {
+        assert_eq!(
+            prefix_args("%3", "%"),
+            Some(vec!["split-window", "-h", "-t", "%3", "-c", "#{pane_current_path}"])
+        );
+        assert_eq!(
+            prefix_args("%3", "\""),
+            Some(vec!["split-window", "-v", "-t", "%3", "-c", "#{pane_current_path}"])
+        );
+        assert_eq!(prefix_args("%3", "z"), Some(vec!["resize-pane", "-Z", "-t", "%3"]));
+        assert_eq!(prefix_args("%3", "Up"), Some(vec!["select-pane", "-t", "%3", "-U"]));
+        assert_eq!(prefix_args("%3", "a"), None);
+    }
+    #[test]
+    fn screen_info_clamps_pending_wrap_cursor() {
+        let info = ScreenInfo::parse("80|24|0|0|0|0|0|||80|23|1\n").unwrap();
+        assert_eq!((info.cursor.x, info.cursor.y, info.cursor.visible), (79, 23, true));
+    }
+}

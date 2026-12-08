@@ -1,0 +1,70 @@
+import type { Peer, Session } from './protocol';
+function paneOrder(a: Session, b: Session): number {
+  return (
+    a.position.top - b.position.top || a.position.left - b.position.left || Number(a.paneIndex) - Number(b.paneIndex)
+  );
+}
+export function treeOrder<T extends { h: Peer; s: Session }>(rows: readonly T[], peers: readonly Peer[]): T[] {
+  const machines = new Map(peers.map((peer, index) => [peer.name, index]));
+  return [...rows].sort(
+    (a, b) =>
+      (machines.get(a.h.name) ?? 0) - (machines.get(b.h.name) ?? 0) ||
+      (a.s.tmuxSession < b.s.tmuxSession ? -1 : a.s.tmuxSession > b.s.tmuxSession ? 1 : 0) ||
+      Number(a.s.windowIndex) - Number(b.s.windowIndex) ||
+      paneOrder(a.s, b.s),
+  );
+}
+
+export function loopNeighbor<T>(items: readonly T[], index: number, direction: -1 | 1): T | undefined {
+  if (items.length < 2 || index < 0 || index >= items.length) return undefined;
+  return items[(index + direction + items.length) % items.length];
+}
+export function selectionDirection(current: number, target: number): -1 | 0 | 1 {
+  return current < 0 || target < 0 || current === target ? 0 : target > current ? 1 : -1;
+}
+
+export interface MachineGroup<T> {
+  host: Peer;
+  hasLive: boolean;
+  sessions: { name: string; windows: { index: string; name: string; children: T[] }[] }[];
+}
+
+function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {
+  let val = map.get(key);
+  if (val === undefined) {
+    val = create();
+    map.set(key, val);
+  }
+  return val;
+}
+
+export function groupMachines<T extends { h: Peer; s: Session; live: boolean }>(
+  peers: readonly Peer[],
+  rows: readonly T[],
+): MachineGroup<T>[] {
+  const byHost = new Map<string, Map<string, Map<string, T[]>>>();
+  const liveHosts = new Set<string>();
+  for (const r of rows) {
+    if (r.live) liveHosts.add(r.h.name);
+    const sessMap = getOrCreate(byHost, r.h.name, () => new Map());
+    const winMap = getOrCreate(sessMap, r.s.tmuxSession, () => new Map());
+    getOrCreate(winMap, r.s.windowIndex, () => [] as T[]).push(r);
+  }
+  return peers.map((host) => {
+    const sessMap = byHost.get(host.name);
+    const sessions = sessMap
+      ? [...sessMap.entries()]
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([name, winMap]) => ({
+            name,
+            windows: [...winMap.entries()]
+              .sort(([a], [b]) => Number(a) - Number(b))
+              .map(([index, children]) => {
+                children.sort((a, b) => paneOrder(a.s, b.s));
+                return { index, name: children[0]!.s.windowName, children };
+              }),
+          }))
+      : [];
+    return { host, hasLive: liveHosts.has(host.name), sessions };
+  });
+}

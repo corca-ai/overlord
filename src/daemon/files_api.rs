@@ -1,0 +1,300 @@
+//! File preview/write and project git/file-listing HTTP handlers.
+
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use tiny_http::{Request, Response};
+
+use super::Http;
+use super::http_util::{Resp, err, json_resp, percent_decode, query, with_headers, with_mutation};
+use super::scan::requested_panes;
+use crate::procs;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriteReq {
+    pane: String,
+    path: String,
+    content: String,
+    #[serde(default)]
+    expected_etag: Option<String>,
+    #[serde(default)]
+    force: bool,
+}
+
+fn pane_cwd(pane_id: &str) -> Result<String, Resp> {
+    let Some(pane) = requested_panes(&[pane_id]).pop() else {
+        return Err(err(404, "unknown pane"));
+    };
+    let pid = procs::find_agent(pane.pid, 3).map_or(pane.pid, |(pid, _)| pid);
+    Ok(procs::cwd(pid).unwrap_or(pane.path))
+}
+
+fn locate_pane_file(pane_id: &str, name: &str) -> Result<Option<crate::files::Found>, Resp> {
+    let cwd = pane_cwd(pane_id)?;
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    Ok(crate::files::locate(std::path::Path::new(&cwd), home.as_deref(), name))
+}
+
+fn file_meta_resp(found: &Option<crate::files::Found>) -> Resp {
+    json_resp(
+        200,
+        &match found {
+            Some(f) => {
+                json!({ "exists": true, "path": f.path.to_string_lossy(), "size": f.size, "kind": f.kind.name, "mime": f.kind.mime, "previewable": f.previewable() })
+            }
+            None => json!({ "exists": false }),
+        },
+    )
+}
+
+fn file_bytes_resp(found: &crate::files::Found) -> Resp {
+    match crate::files::read(found) {
+        Ok(Some(bytes)) => {
+            let tag = crate::files::etag(&bytes);
+            // An SVG opened directly is a document: it gets no scripts and no origin.
+            with_headers(
+                Response::from_data(bytes),
+                &[
+                    ("Content-Type", found.kind.mime),
+                    ("ETag", &tag),
+                    ("Access-Control-Expose-Headers", "ETag"),
+                    ("X-Content-Type-Options", "nosniff"),
+                    (
+                        "Content-Security-Policy",
+                        "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+                    ),
+                ],
+            )
+        }
+        Ok(None) => err(413, "file too large to preview"),
+        Err(e) => err(
+            if e.kind() == std::io::ErrorKind::NotFound {
+                404
+            } else {
+                500
+            },
+            &e.to_string(),
+        ),
+    }
+}
+
+fn view_mime(path: &std::path::Path, fallback: &'static str) -> &'static str {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("js" | "mjs" | "cjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("xml") => "application/xml; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        _ => fallback,
+    }
+}
+
+fn parse_view_route(path: &str) -> Option<(String, String)> {
+    let rest = path.strip_prefix("/view/")?;
+    let (raw_pane, raw_file) = rest.split_once('/')?;
+    if raw_pane.is_empty() || raw_file.is_empty() {
+        return None;
+    }
+    let decode_seg = |s: &str| percent_decode(&s.replace('+', "%2B"));
+    let pane = if raw_pane.starts_with('%') {
+        decode_seg(raw_pane)
+    } else {
+        format!("%{}", decode_seg(raw_pane))
+    };
+    let abs = format!("/{}", raw_file.split('/').map(decode_seg).collect::<Vec<_>>().join("/"));
+    Some((pane, abs))
+}
+
+const SANDBOX_STORAGE_SHIM: &str = concat!(
+    "<script>(()=>{const m=()=>{const s=new Map();return{",
+    "getItem:k=>s.has(String(k))?s.get(String(k)):null,",
+    "setItem:(k,v)=>{s.set(String(k),String(v));},",
+    "removeItem:k=>{s.delete(String(k));},",
+    "clear:()=>{s.clear();},",
+    "key:i=>[...s.keys()][i]??null,",
+    "get length(){return s.size;}};};",
+    "for(const k of['localStorage','sessionStorage']){",
+    "try{void window[k];}catch{Object.defineProperty(window,k,{value:m(),configurable:true});}",
+    "}",
+    "if(parent!==window){let last=false,lastY=-1,raf=0,curY=0;",
+    "const send=()=>{raf=0;const h=curY>8,y=Math.round(curY);if(h!==last||Math.abs(y-lastY)>=4){last=h;lastY=y;parent.postMessage({overlordScroll:h,overlordScrollY:y},'*');}};",
+    "addEventListener('scroll',e=>{const t=e.target;",
+    "curY=t===document||t===window?scrollY:(t&&typeof t.scrollTop==='number'?t.scrollTop:scrollY);",
+    "if(!raf)raf=requestAnimationFrame(send);},{capture:true,passive:true});",
+    "addEventListener('message',e=>{const d=e.data;if(d&&typeof d==='object'&&typeof d.overlordRestoreScroll==='number'){const y=d.overlordRestoreScroll;scrollTo({top:y,left:0,behavior:'instant'});last=y>8;lastY=Math.round(y);requestAnimationFrame(()=>{scrollTo({top:y,left:0,behavior:'instant'});parent.postMessage({overlordScrollRestored:true},'*');});}});",
+    "let on=false,cur=null,box=null,tip=null;",
+    "const esc=s=>CSS&&CSS.escape?CSS.escape(s):s.replace(/[^a-zA-Z0-9_-]/g,'\\\\$&');",
+    "const seg=el=>{const t=el.tagName.toLowerCase();if(el.id)return'#'+esc(el.id);",
+    "const cls=[...el.classList].filter(Boolean).slice(0,2).map(c=>'.'+esc(c)).join('');",
+    "let s=t+cls;const p=el.parentElement;if(!p)return s;",
+    "const sib=[...p.children].filter(c=>c.tagName===el.tagName);",
+    "return sib.length>1?s+':nth-of-type('+(sib.indexOf(el)+1)+')':s;};",
+    "const sel=el=>{const parts=[];let n=el;while(n&&n.nodeType===1&&n!==document.body&&n!==document.documentElement&&parts.length<5){const p=seg(n);parts.unshift(p);if(p.startsWith('#'))break;n=n.parentElement;}return parts.join(' > ')||el.tagName.toLowerCase();};",
+    "const place=el=>{if(!box||!tip||!el)return;const r=el.getBoundingClientRect();",
+    "box.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;border:2px solid #5b9cf6;background:rgba(91,156,246,0.16);border-radius:3px;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px';",
+    "tip.textContent=seg(el);const top=r.top>26?r.top-24:Math.min(innerHeight-24,r.bottom+4);",
+    "tip.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;padding:2px 6px;border-radius:4px;background:#161b24;color:#e6edf3;border:1px solid #5b9cf6;font:600 11px/1.3 ui-monospace,monospace;white-space:nowrap;max-width:80vw;overflow:hidden;text-overflow:ellipsis;left:'+Math.max(4,Math.min(innerWidth-160,r.left))+'px;top:'+top+'px';};",
+    "const stop=()=>{if(!on)return;on=false;cur=null;document.documentElement.style.cursor='';box&&box.remove();tip&&tip.remove();box=tip=null;};",
+    "const start=()=>{if(on)return;on=true;document.documentElement.style.cursor='crosshair';box=document.createElement('div');tip=document.createElement('div');document.documentElement.append(box,tip);};",
+    "addEventListener('pointermove',e=>{if(!on)return;const t=e.target;if(t instanceof Element&&t!==box&&t!==tip){cur=t;place(t);}},true);",
+    "addEventListener('scroll',()=>{if(on&&cur)place(cur);},{capture:true,passive:true});",
+    "addEventListener('click',e=>{if(!on)return;e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();",
+    "const t=e.target instanceof Element?e.target:cur;stop();if(!t)return;",
+    "const text=(t instanceof HTMLElement?t.innerText:t.textContent)||'';",
+    "parent.postMessage({overlordInspectPick:{selector:sel(t),tag:t.tagName.toLowerCase(),text:text.slice(0,200)}},'*');},true);",
+    "addEventListener('keydown',e=>{if(e.metaKey&&e.shiftKey&&!e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='i'){e.preventDefault();e.stopPropagation();parent.postMessage({overlordInspectToggle:true},'*');return;}",
+    "if(on&&e.key==='Escape'){e.preventDefault();e.stopPropagation();stop();parent.postMessage({overlordInspect:false},'*');}},true);",
+    "addEventListener('message',e=>{const d=e.data;if(d&&typeof d==='object'&&typeof d.overlordInspect==='boolean'){if(d.overlordInspect)start();else stop();}});}",
+    "})();</script>"
+);
+
+fn inject_storage_shim(bytes: Vec<u8>) -> Vec<u8> {
+    let html = match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => return e.into_bytes(),
+    };
+    let lower = html.to_ascii_lowercase();
+    let pos = lower
+        .find("<head")
+        .and_then(|i| lower[i..].find('>').map(|j| i + j + 1))
+        .unwrap_or(0);
+    let mut out = String::with_capacity(html.len() + SANDBOX_STORAGE_SHIM.len());
+    out.push_str(&html[..pos]);
+    out.push_str(SANDBOX_STORAGE_SHIM);
+    out.push_str(&html[pos..]);
+    out.into_bytes()
+}
+
+fn view_csp(mime: &str, frame_ancestors: &str) -> Option<String> {
+    if mime.starts_with("text/html") {
+        Some(format!(
+            "sandbox allow-scripts allow-forms allow-popups allow-downloads; frame-ancestors 'self' {frame_ancestors}"
+        ))
+    } else if mime == "image/svg+xml" || mime.starts_with("application/xml") || mime.starts_with("text/xml") {
+        Some("sandbox; default-src 'none'; style-src 'unsafe-inline'".into())
+    } else {
+        None
+    }
+}
+
+fn view_bytes_resp(found: &crate::files::Found, frame_ancestors: &str) -> Resp {
+    let mut bytes = match crate::files::read(found) {
+        Ok(Some(b)) => b,
+        Ok(None) => return err(413, "file too large to preview"),
+        Err(e) => {
+            let status = if e.kind() == std::io::ErrorKind::NotFound {
+                404
+            } else {
+                500
+            };
+            return err(status, &e.to_string());
+        }
+    };
+    let mime = view_mime(&found.path, found.kind.mime);
+    let csp = view_csp(mime, frame_ancestors);
+    let mut headers = vec![("Content-Type", mime), ("X-Content-Type-Options", "nosniff")];
+    if mime.starts_with("text/html") {
+        bytes = inject_storage_shim(bytes);
+    }
+    if let Some(ref policy) = csp {
+        headers.push(("Content-Security-Policy", policy));
+    }
+    with_headers(Response::from_data(bytes), &headers)
+}
+
+impl Http {
+    pub(super) fn serve_view(&self, path: &str) -> Resp {
+        let Some((pane, abs)) = parse_view_route(path) else {
+            return err(400, "invalid view path");
+        };
+        let found = match locate_pane_file(&pane, &abs) {
+            Ok(Some(f)) => f,
+            Ok(None) => return err(404, "no such file"),
+            Err(r) => return r,
+        };
+        let ancestors = self.allowed_origins.iter().cloned().collect::<Vec<_>>().join(" ");
+        view_bytes_resp(&found, &ancestors)
+    }
+
+    pub(super) fn api_file(&self, url: &str) -> Resp {
+        let q = query(url);
+        let (Some(pane), Some(name)) = (q.get("pane"), q.get("path")) else {
+            return err(400, "pane and path required");
+        };
+        let found = match locate_pane_file(pane, name) {
+            Ok(f) => f,
+            Err(r) => return r,
+        };
+        if q.contains_key("meta") {
+            return file_meta_resp(&found);
+        }
+        match found {
+            Some(f) => file_bytes_resp(&f),
+            None => err(404, "no such file"),
+        }
+    }
+
+    pub(super) fn api_file_write(&self, req: &mut Request) -> Resp {
+        with_mutation(req, 5 * 512 * 1024, |body: WriteReq| {
+            let found = match locate_pane_file(&body.pane, &body.path) {
+                Ok(Some(f)) => f,
+                Ok(None) => return err(404, "no such file"),
+                Err(r) => return r,
+            };
+            match crate::files::write(&found, &body.content, body.expected_etag.as_deref(), body.force) {
+                Ok((size, etag)) => json_resp(200, &json!({ "ok": true, "size": size, "etag": etag })),
+                Err(crate::files::WriteError::Conflict(etag)) => json_resp(
+                    409,
+                    &json!({ "error": "file changed on disk", "conflict": true, "etag": etag }),
+                ),
+                Err(crate::files::WriteError::TooLarge) => err(413, "file too large to save"),
+                Err(crate::files::WriteError::Invalid(e)) => err(400, &e),
+            }
+        })
+    }
+
+    fn pane_query_cwd(&self, url: &str) -> Result<(HashMap<String, String>, PathBuf), Resp> {
+        let q = query(url);
+        let Some(pane) = q.get("pane") else {
+            return Err(err(400, "pane required"));
+        };
+        let cwd = pane_cwd(pane)?;
+        Ok((q, PathBuf::from(cwd)))
+    }
+
+    pub(super) fn api_git_status(&self, url: &str) -> Resp {
+        match self.pane_query_cwd(url) {
+            Ok((_, cwd)) => json_resp(200, &crate::project::git_status(&cwd)),
+            Err(r) => r,
+        }
+    }
+
+    pub(super) fn api_git_diff(&self, url: &str) -> Resp {
+        let (q, cwd) = match self.pane_query_cwd(url) {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(path) = q.get("path") else {
+            return err(400, "pane and path required");
+        };
+        crate::project::git_diff(&cwd, path).map_or_else(|e| err(400, &e), |v| json_resp(200, &v))
+    }
+
+    pub(super) fn api_files(&self, url: &str) -> Resp {
+        let (q, cwd) = match self.pane_query_cwd(url) {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let dir = q.get("dir").map_or("", String::as_str);
+        let search = q.get("q").map_or("", String::as_str);
+        crate::project::list_files(&cwd, dir, search).map_or_else(|e| err(400, &e), |v| json_resp(200, &v))
+    }
+}

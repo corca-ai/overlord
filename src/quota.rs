@@ -1,0 +1,279 @@
+//! Ten-minute, demand-gated quota cache. HTTP handlers never start provider requests.
+use crate::fs_util::{lock, write_atomic};
+use crate::push_http::HttpClient;
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::Duration;
+pub type Cache = Arc<Mutex<Value>>;
+const REFRESH_MS: u64 = 600_000;
+const IDLE_CUTOFF_MS: u64 = 30 * 60_000;
+static LAST_DEMAND: AtomicU64 = AtomicU64::new(0);
+fn wake() -> &'static (Mutex<bool>, Condvar) {
+    static WAKE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+    WAKE.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
+/// Marks dashboard demand so the background collector refreshes while active and sleeps while idle.
+pub fn touch() {
+    let now = crate::now_ms();
+    let prev = LAST_DEMAND.swap(now, Ordering::Relaxed);
+    if now.saturating_sub(prev) >= IDLE_CUTOFF_MS {
+        let (mutex, cvar) = wake();
+        *lock(mutex) = true;
+        cvar.notify_one();
+    }
+}
+fn load_initial() -> Value {
+    let path = crate::state_file("quotas.json");
+    std::fs::read(&path)
+        .ok()
+        .filter(|b| b.len() <= 512 * 1024)
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .filter(valid)
+        .unwrap_or_else(|| json!({"accounts":[],"updated_at":0}))
+}
+
+fn poll_peer(http: &mut Option<HttpClient>, shared: &Cache, url: &str) {
+    if http.is_none() {
+        *http = HttpClient::new();
+    }
+    let target = format!("{url}/api/quotas");
+    let Some(body) = http.as_mut().and_then(|c| c.get(&target, 4_000)) else {
+        return;
+    };
+    if body.len() > 512 * 1024 {
+        return;
+    }
+    if let Ok(value) = serde_json::from_slice::<Value>(&body) {
+        if valid(&value) {
+            remember(shared, &value);
+        }
+    }
+}
+
+fn refresh_once(shared: &Cache, peers: &[String], http: &mut Option<HttpClient>) {
+    let value = crate::quota_collect::collect();
+    if valid(&value) {
+        let mut current = lock(shared);
+        let value = retain_on_failure(&current, value);
+        *current = value;
+        drop(current);
+        persist(shared);
+    }
+    for url in peers {
+        poll_peer(http, shared, url);
+    }
+}
+
+fn sleep_until_next(active: bool, last_refresh: u64) {
+    let wait = if active {
+        Duration::from_millis(
+            REFRESH_MS
+                .saturating_sub(crate::now_ms().saturating_sub(last_refresh))
+                .max(1),
+        )
+    } else {
+        Duration::from_secs(1800)
+    };
+    let (mutex, cvar) = wake();
+    let mut guard = lock(mutex);
+    if !*guard {
+        let (g, _) = cvar
+            .wait_timeout_while(guard, wait, |woken| !*woken)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard = g;
+    }
+    *guard = false;
+}
+
+pub fn start(peers: Vec<String>) -> Cache {
+    let initial = load_initial();
+    let initial_updated = initial["updated_at"].as_u64().unwrap_or(0);
+    let cache = Arc::new(Mutex::new(initial));
+    let shared = cache.clone();
+    let _ = std::thread::Builder::new().name("quota".into()).spawn(move || {
+        let mut last_refresh = initial_updated;
+        let mut http = None;
+        loop {
+            let now = crate::now_ms();
+            let demanded = LAST_DEMAND.load(Ordering::Relaxed);
+            let active = demanded > 0 && now.saturating_sub(demanded) < IDLE_CUTOFF_MS;
+            if (active || last_refresh == 0) && now.saturating_sub(last_refresh) >= REFRESH_MS {
+                refresh_once(&shared, &peers, &mut http);
+                last_refresh = crate::now_ms();
+            }
+            sleep_until_next(active, last_refresh);
+        }
+    });
+    cache
+}
+fn valid(v: &Value) -> bool {
+    v["accounts"].as_array().is_some_and(|a| a.len() <= 32) && v["updated_at"].as_u64().is_some()
+}
+fn retain_on_failure(previous: &Value, mut next: Value) -> Value {
+    if let Some(shared) = previous.get("shared_accounts") {
+        next["shared_accounts"] = shared.clone();
+    }
+    if let Some(accounts) = next["accounts"].as_array_mut() {
+        for account in accounts {
+            if account["error"].is_string() && account["windows"].as_array().is_some_and(Vec::is_empty) {
+                if let Some(old) = previous["accounts"].as_array().and_then(|a| {
+                    a.iter().find(|old| {
+                        old["id"] == account["id"] && old["windows"].as_array().is_some_and(|w| !w.is_empty())
+                    })
+                }) {
+                    let error = account["error"].clone();
+                    *account = old.clone();
+                    account["error"] = error;
+                }
+            }
+        }
+    }
+    next
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct SharedWindow {
+    label: String,
+    remaining: f64,
+    #[serde(alias = "resetsAt")]
+    resets_at: Option<u64>,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct SharedAccount {
+    id: String,
+    provider: String,
+    windows: Vec<SharedWindow>,
+    banked: Option<u64>,
+    #[serde(default, alias = "bankedExpiresAt")]
+    banked_expires_at: Option<u64>,
+    #[serde(default, alias = "bankedExpiries")]
+    banked_expiries: Vec<Option<u64>>,
+    #[serde(alias = "updatedAt")]
+    updated_at: u64,
+    error: Option<String>,
+}
+fn sanitized(value: &Value) -> Option<Value> {
+    let mut a: SharedAccount = serde_json::from_value(value.clone()).ok()?;
+    // Browsers relay "no error" as an empty string; rank it like a peer's null.
+    a.error = a.error.filter(|e| !e.is_empty());
+    if a.id.len() > 100
+        || !matches!(a.provider.as_str(), "codex" | "claude" | "google" | "go")
+        || a.windows.len() > 32
+        || a.banked_expiries.len() > 1000
+        || a.windows
+            .iter()
+            .any(|w| w.label.len() > 100 || !w.remaining.is_finite() || !(0.0..=100.0).contains(&w.remaining))
+    {
+        return None;
+    }
+    serde_json::to_value(a).ok()
+}
+fn usable(a: &Value, now: u64) -> bool {
+    a["windows"].as_array().is_some_and(|windows| {
+        windows
+            .iter()
+            .any(|w| w["resets_at"].is_null() || w["resets_at"].as_u64().is_some_and(|s| s.saturating_mul(1000) > now))
+    })
+}
+fn better(new: &Value, old: &Value, now: u64) -> bool {
+    let rank = |a: &Value| {
+        (
+            usable(a, now),
+            a["error"].is_null(),
+            a["updated_at"].as_u64().unwrap_or(0),
+        )
+    };
+    rank(new) > rank(old)
+}
+pub fn merge_shared(current: &mut Value, incoming: &Value) -> bool {
+    let now = crate::now_ms();
+    let mut accounts = std::collections::BTreeMap::<String, Value>::new();
+    for value in current["shared_accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(incoming["accounts"].as_array().into_iter().flatten())
+        .chain(incoming["shared_accounts"].as_array().into_iter().flatten())
+    {
+        let Some(a) = sanitized(value) else { continue };
+        let Some(id) = a["id"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        if accounts.get(&id).is_none_or(|old| better(&a, old, now)) {
+            accounts.insert(id, a);
+        }
+    }
+    let next = Value::Array(accounts.into_values().take(32).collect());
+    if current.get("shared_accounts") == Some(&next)
+        || (next.as_array().is_some_and(Vec::is_empty) && current.get("shared_accounts").is_none())
+    {
+        return false;
+    }
+    current["shared_accounts"] = next;
+    true
+}
+pub fn remember(cache: &Cache, incoming: &Value) {
+    let changed = {
+        let mut current = lock(cache);
+        merge_shared(&mut current, incoming)
+    };
+    if changed {
+        persist(cache);
+    }
+}
+fn persist(cache: &Cache) {
+    let path = crate::state_file("quotas.json");
+    // Every write is serialized so HTTP cache uploads and provider refreshes cannot race.
+    static WRITE: Mutex<()> = Mutex::new(());
+    let _guard = lock(&WRITE);
+    if let Ok(bytes) = serde_json::to_vec(&*lock(cache)) {
+        let _ = write_atomic(&path, &bytes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shared_quota_metadata_survives_local_refresh_and_rejects_failed_or_sensitive_replacements() {
+        let mut current = json!({"accounts":[],"updated_at":1});
+        let account = json!({"id":"google:one","provider":"google","windows":[{"label":"7d","remaining":50,"resetsAt":null}],"banked":null,"bankedExpiries":[],"updatedAt":100,"error":null,"access_token":"never retain"});
+        assert!(merge_shared(&mut current, &json!({"accounts":[account]})));
+        assert_eq!(current["accounts"], json!([]));
+        assert_eq!(current["shared_accounts"][0]["updated_at"], 100);
+        assert!(current["shared_accounts"][0].get("access_token").is_none());
+        let mut failed = account.clone();
+        failed["windows"] = json!([]);
+        failed["updatedAt"] = json!(200);
+        failed["error"] = json!("usage unavailable");
+        assert!(!merge_shared(&mut current, &json!({"accounts":[failed]})));
+        assert_eq!(current["shared_accounts"][0]["updated_at"], 100);
+        let next = retain_on_failure(&current, json!({"accounts":[],"updated_at":300}));
+        assert_eq!(next["shared_accounts"], current["shared_accounts"]);
+        let mut malformed = account.clone();
+        malformed["windows"][0]["remaining"] = json!(101);
+        assert!(sanitized(&malformed).is_none());
+        // A browser's newer copy (error: "") replaces an older peer record of the same account.
+        let mut relayed = account.clone();
+        relayed["error"] = json!("");
+        relayed["updatedAt"] = json!(300);
+        assert!(merge_shared(&mut current, &json!({"accounts":[relayed]})));
+        assert_eq!(current["shared_accounts"][0]["updated_at"], 300);
+        assert!(current["shared_accounts"][0]["error"].is_null());
+    }
+    #[test]
+    fn failed_refresh_keeps_last_good_windows_and_original_data_time() {
+        let old = json!({"accounts":[{"id":"one","windows":[{"remaining":40}],"updated_at":10,"error":null}],"updated_at":10});
+        let failed =
+            json!({"accounts":[{"id":"one","windows":[],"updated_at":20,"error":"usage unavailable"}],"updated_at":20});
+        let result = retain_on_failure(&old, failed);
+        assert_eq!(result["accounts"][0]["windows"][0]["remaining"], 40);
+        assert_eq!(result["accounts"][0]["updated_at"], 10);
+        assert_eq!(result["accounts"][0]["error"], "usage unavailable");
+        let fresh = json!({"accounts":[{"id":"one","windows":[{"remaining":30}],"updated_at":30,"error":null}],"updated_at":30});
+        assert_eq!(retain_on_failure(&result, fresh.clone()), fresh);
+        let other =
+            json!({"accounts":[{"id":"two","windows":[],"updated_at":40,"error":"usage unavailable"}],"updated_at":40});
+        assert_eq!(retain_on_failure(&result, other.clone()), other);
+    }
+}

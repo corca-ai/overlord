@@ -1,0 +1,170 @@
+//! `overlord daemon`: on-demand file-backed state and HTTP API.
+
+mod assets;
+mod files_api;
+mod http_util;
+mod input;
+mod routes;
+mod scan;
+mod seen;
+mod subproc;
+mod tailnet;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use serde_json::Value;
+use tiny_http::Server;
+
+use http_util::origin_of;
+use scan::ScanCache;
+use seen::{IdleSettle, load_seen};
+
+pub use scan::print_scan;
+pub(crate) use subproc::output_within;
+
+pub struct Config {
+    pub listen: String,
+    pub name: String,
+    pub peers: Vec<(String, String)>, // (name, base url)
+}
+
+type States = Arc<Mutex<crate::file_state::Tracker>>;
+
+/// Requests are handled by a few workers so that one stalled upload or slow tmux
+/// call cannot stop the dashboard's polling and input with it.
+const WORKERS: usize = 16;
+
+struct Http {
+    cfg: Config,
+    states: States,
+    /// Short-lived shared scan cache so concurrent multi-device polls reuse one scan.
+    scan_cache: Mutex<ScanCache>,
+    /// Serializes cache-miss scans so concurrent polls share one scan instead of thundering.
+    scan_flight: Mutex<()>,
+    /// Last acknowledged stop fingerprint per pane so checking on one device clears all devices.
+    seen: Mutex<HashMap<String, String>>,
+    /// Debounces brief working -> idle flashes before showing the unseen blue dot.
+    idle_settle: Mutex<IdleSettle>,
+    /// Serializes `/api/keys` and deduplicates retried request IDs.
+    input: Mutex<VecDeque<String>>,
+    /// Per-pane pending tmux `Ctrl+B` prefix timestamp.
+    prefix: Mutex<HashMap<String, Instant>>,
+    quotas: crate::quota::Cache,
+    tailnet_cache: Mutex<Option<(Instant, Value)>>,
+    allowed_hosts: HashSet<String>,
+    allowed_origins: HashSet<String>,
+}
+
+fn build_allowed_sets(cfg: &Config) -> (HashSet<String>, HashSet<String>) {
+    let port = cfg.listen.rsplit(':').next().unwrap_or("7377");
+    let mut hosts: HashSet<String> = [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+    ]
+    .into();
+    let mut origins: HashSet<String> = [
+        format!("http://127.0.0.1:{port}"),
+        format!("http://localhost:{port}"),
+        format!("http://[::1]:{port}"),
+    ]
+    .into();
+    for (_, url) in &cfg.peers {
+        if let Some((o, h)) = origin_of(url) {
+            let o = o.to_ascii_lowercase();
+            let h = h.to_ascii_lowercase();
+            // Browsers and tailscale serve may omit default ports (:443 / :80) in Host and Origin.
+            if let Some(bare) = o.strip_prefix("https://").and_then(|s| s.strip_suffix(":443")) {
+                origins.insert(format!("https://{bare}"));
+                hosts.insert(bare.to_string());
+            } else if let Some(bare) = o.strip_prefix("http://").and_then(|s| s.strip_suffix(":80")) {
+                origins.insert(format!("http://{bare}"));
+                hosts.insert(bare.to_string());
+            }
+            origins.insert(o);
+            hosts.insert(h);
+        }
+    }
+    (hosts, origins)
+}
+
+fn build_http(cfg: Config, states: States) -> Arc<Http> {
+    let (allowed_hosts, allowed_origins) = build_allowed_sets(&cfg);
+    let quota_peers = cfg
+        .peers
+        .iter()
+        .filter(|(name, _)| name != &cfg.name)
+        .map(|(_, url)| url.clone())
+        .collect();
+    Arc::new(Http {
+        cfg,
+        states,
+        scan_cache: Mutex::new(ScanCache::default()),
+        scan_flight: Mutex::new(()),
+        seen: Mutex::new(load_seen()),
+        idle_settle: Mutex::new(IdleSettle::default()),
+        input: Mutex::new(VecDeque::new()),
+        prefix: Mutex::new(HashMap::new()),
+        quotas: crate::quota::start(quota_peers),
+        tailnet_cache: Mutex::new(None),
+        allowed_hosts,
+        allowed_origins,
+    })
+}
+
+fn spawn_workers(server: Arc<Server>, http: Arc<Http>) {
+    let workers: Vec<_> = (0..WORKERS)
+        .filter_map(|n| {
+            let (server, http) = (server.clone(), http.clone());
+            std::thread::Builder::new()
+                .name(format!("http-{n}"))
+                .spawn(move || {
+                    while let Ok(req) = server.recv() {
+                        http.handle(req);
+                    }
+                })
+                .map_err(|e| eprintln!("overlord: http worker: {e}"))
+                .ok()
+        })
+        .collect();
+    // Like the former single loop, return (and let launchd restart us) once accepting fails.
+    for worker in workers {
+        let _ = worker.join();
+    }
+}
+
+pub fn run(cfg: Config) {
+    let states: States = Arc::new(Mutex::new(crate::file_state::Tracker::persistent(crate::state_file(
+        "transcripts.json",
+    ))));
+    let server = match Server::http(&cfg.listen) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("overlord: cannot listen on {}: {e}", cfg.listen);
+            std::process::exit(1);
+        }
+    };
+    crate::viewport::recover();
+    crate::metrics::start();
+    eprintln!("overlord: {} listening on http://{}", cfg.name, cfg.listen);
+    let push_peers: Vec<(String, String)> = cfg
+        .peers
+        .iter()
+        .filter(|(name, _)| name != &cfg.name)
+        .cloned()
+        .collect();
+    let push_self = cfg.name.clone();
+    let http = build_http(cfg, states);
+    let push_http = Arc::clone(&http);
+    crate::push::spawn_watcher(
+        push_self,
+        push_peers,
+        Arc::new(move || push_http.local_session_values()),
+    );
+    spawn_workers(Arc::new(server), http);
+}

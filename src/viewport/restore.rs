@@ -1,0 +1,117 @@
+use crate::tmux;
+
+use super::geometry::{Geometry, geometry, layout_slots, mobile_policy_only, unchanged};
+use super::registry::{Lease, journal};
+
+fn restore_policy(old: &Geometry) -> Result<(), String> {
+    if old.policy.is_empty() {
+        tmux::run(&["set-option", "-wu", "-t", &old.window, "window-size"])?;
+    } else {
+        tmux::run(&["set-option", "-w", "-t", &old.window, "window-size", &old.policy])?;
+    }
+    Ok(())
+}
+
+fn restore_manual_size(old: &Geometry, applied: &Geometry, cur_w: &str, cur_h: &str) -> Result<(), String> {
+    // The user's own manual size: put it back only if ours is still in place.
+    if cur_w == applied.width.to_string() && cur_h == applied.height.to_string() {
+        let w = old.width.to_string();
+        let h = old.height.to_string();
+        tmux::run(&["resize-window", "-t", &old.window, "-x", &w, "-y", &h])?;
+    }
+    Ok(())
+}
+
+/// The leased pane closed, or was moved to another window, while its window lives
+/// on. That window cannot be compared with what we applied any more, but it must
+/// not stay pinned to a phone's size by our manual policy.
+fn release_window(lease: &Lease) -> Result<(), String> {
+    let (old, applied) = (&lease.original, &lease.applied);
+    let fmt = "#{pid}\t#{window_id}\t#{window_width}\t#{window_height}";
+    // The window may be gone with its last pane, or belong to another tmux server now.
+    let Ok(found) = tmux::run(&["display-message", "-p", "-t", &old.window, fmt]) else {
+        return Ok(());
+    };
+    let f: Vec<_> = found.trim_end().split('\t').collect();
+    if f.len() != 4 || f[0] != applied.server.to_string() || f[1] != old.window {
+        return Ok(());
+    }
+    let policy = tmux::run(&["show-options", "-wqv", "-t", &old.window, "window-size"])?;
+    if policy.trim() != "manual" || applied.policy != "manual" {
+        return Ok(()); // a later desktop choice wins
+    }
+    if old.policy == "manual" {
+        return restore_manual_size(old, applied, f[2], f[3]);
+    }
+    restore_policy(old)
+}
+
+fn restore_slot_positions(old: &Geometry, current: &mut Geometry) -> Result<(), String> {
+    // select-layout may assign pane IDs in index order rather than the saved positions.
+    // Restore those positions explicitly, including layouts reordered by dragging.
+    let slots = if old.slots.is_empty() {
+        layout_slots(&old.layout)
+    } else {
+        old.slots.clone()
+    };
+    for slot in &slots {
+        let at = current
+            .slots
+            .iter()
+            .position(|p| p.left == slot.left && p.top == slot.top)
+            .ok_or("restored layout slot missing")?;
+        let desired = current
+            .slots
+            .iter()
+            .position(|p| p.pane == slot.pane)
+            .ok_or("restored pane missing")?;
+        if at != desired {
+            let displaced = current.slots[at].pane.clone();
+            tmux::run(&["swap-pane", "-d", "-s", &displaced, "-t", &slot.pane])?;
+            current.slots[at].pane.clone_from(&slot.pane);
+            current.slots[desired].pane = displaced;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn restore(lease: &Lease) -> Result<(), String> {
+    let now = match geometry(&lease.pane) {
+        Ok(now) if now.window == lease.applied.window => now,
+        _ => return release_window(lease),
+    };
+    // Do not undo a later desktop resize/split/zoom or a different pane/window.
+    if !unchanged(&now, &lease.applied) {
+        // A split/pane resize/zoom is a desktop layout edit, not a request to keep
+        // our manual window-size policy. Explicit desktop window resizes still win.
+        if mobile_policy_only(&now, lease) {
+            restore_policy(&lease.original)?;
+        }
+        return Ok(());
+    }
+    let old = &lease.original;
+    let (w, h) = (old.width.to_string(), old.height.to_string());
+    tmux::run(&["resize-window", "-t", &old.window, "-x", &w, "-y", &h])?;
+    tmux::run(&["select-layout", "-t", &old.window, &old.layout])?;
+    let mut current = geometry(&lease.pane)?;
+    restore_slot_positions(old, &mut current)?;
+    if current.zoomed != old.zoomed {
+        tmux::run(&["resize-pane", "-Z", "-t", &old.active])?;
+    }
+    restore_policy(old)
+}
+
+/// On daemon restart, restore only layouts still matching our last recorded change.
+/// A crash in the tiny interval between a tmux command and journal update is best-effort.
+pub fn recover() {
+    let Ok(bytes) = std::fs::read(journal()) else { return };
+    let Ok(leases) = serde_json::from_slice::<Vec<Lease>>(&bytes) else {
+        return;
+    };
+    for lease in leases {
+        if let Err(e) = restore(&lease) {
+            eprintln!("overlord: viewport recovery: {e}");
+        }
+    }
+    let _ = std::fs::remove_file(journal());
+}

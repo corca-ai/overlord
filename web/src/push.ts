@@ -1,0 +1,85 @@
+// Browser Web Push subscription lifecycle for Overlord's Service Worker (/sw.js).
+import { api, headers, record } from './protocol';
+
+export type PushState = 'unsupported' | 'denied' | 'subscribed' | 'unsubscribed';
+
+function pushSupported(): boolean {
+  return (
+    typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+  );
+}
+
+function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
+  const padded = input + '='.repeat((4 - (input.length % 4)) % 4);
+  const raw = atob(padded.replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function bytesToBase64Url(buf: ArrayBuffer | null): string {
+  if (!buf) return '';
+  let bin = '';
+  for (const b of new Uint8Array(buf)) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function existingSubscription(): Promise<PushSubscription | null> {
+  const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+  if (!reg) return null;
+  return reg.pushManager.getSubscription();
+}
+
+export async function getPushState(): Promise<PushState> {
+  if (!pushSupported()) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+    if (reg) void reg.update().catch(() => undefined);
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    return sub ? 'subscribed' : 'unsubscribed';
+  } catch {
+    return 'unsubscribed';
+  }
+}
+
+export async function enablePush(): Promise<PushState> {
+  if (!pushSupported()) return 'unsupported';
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') return perm === 'denied' ? 'denied' : 'unsubscribed';
+  await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  const reg = await navigator.serviceWorker.ready;
+  const vapid = record(await api('', '/api/push/vapid'));
+  const publicKey = typeof vapid['publicKey'] === 'string' ? vapid['publicKey'] : '';
+  if (!publicKey) throw new Error('VAPID public key unavailable');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: base64UrlToBytes(publicKey),
+    });
+  }
+  const p256dh = bytesToBase64Url(sub.getKey('p256dh'));
+  const auth = bytesToBase64Url(sub.getKey('auth'));
+  await api('', '/api/push/subscribe', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ endpoint: sub.endpoint, p256dh, auth }),
+  });
+  void api('', '/api/push/test', { method: 'POST', headers, body: '{}' }).catch(() => undefined);
+  return 'subscribed';
+}
+
+export async function disablePush(): Promise<PushState> {
+  if (!pushSupported()) return 'unsupported';
+  const sub = await existingSubscription();
+  if (sub) {
+    await api('', '/api/push/unsubscribe', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+    }).catch(() => undefined);
+    await sub.unsubscribe().catch(() => undefined);
+  }
+  return 'unsubscribed';
+}
