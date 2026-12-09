@@ -164,7 +164,6 @@
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
     touch-action: pan-x;
-    background: var(--bg);
   }
   .recent-links-rail.above-vkb {
     padding-bottom: 0;
