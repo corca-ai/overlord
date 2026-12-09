@@ -34,6 +34,9 @@ struct KeysReq {
     /// Send only while the pane still runs the agent session the caller means.
     #[serde(default)]
     expect_session_id: Option<String>,
+    /// Send only while the agent in the pane waits for a new message.
+    #[serde(default)]
+    expect_idle: bool,
 }
 
 /// Whether `pane` runs an agent whose session is `expected`: after a CLI exits, its
@@ -44,6 +47,22 @@ pub(super) fn runs_session(sessions: &[Session], pane: &str, expected: &str) -> 
             && s.has_agent()
             && s.state.as_ref().and_then(|state| state.session_id.as_deref()) == Some(expected)
     })
+}
+
+/// Why the agent in `pane` would not take input as a new message, if it would not:
+/// what is typed while it works is queued into the running turn, and at a question
+/// or an approval prompt it is the answer.
+pub(super) fn idle_refusal(sessions: &[Session], pane: &str) -> Option<&'static str> {
+    let Some(s) = sessions.iter().find(|s| s.pane.id == pane && s.has_agent()) else {
+        return Some("pane does not run an agent");
+    };
+    match s.state.as_ref() {
+        None => Some("agent state is unknown"),
+        Some(state) if state.approx => Some("agent state is a guess"),
+        Some(state) if state.kind != "idle" => Some("agent is not idle"),
+        Some(_) if s.pending_questions > 0 => Some("agent waits for an answer"),
+        Some(_) => None,
+    }
 }
 
 fn is_prefix_key(k: &KeysReq) -> bool {
@@ -92,12 +111,13 @@ impl Http {
         })
     }
 
-    /// With `expect_session_id`, re-detects the pane under the input lock and refuses
-    /// input the named agent session would not receive.
-    fn check_expected_session(&self, k: &KeysReq) -> Result<(), (u16, String)> {
-        let Some(expected) = k.expect_session_id.as_deref() else {
+    /// With `expect_session_id` or `expect_idle`, re-detects the pane under the input
+    /// lock and refuses input the named agent session would not receive, or would not
+    /// receive as a new message.
+    fn check_expectations(&self, k: &KeysReq) -> Result<(), (u16, String)> {
+        if k.expect_session_id.is_none() && !k.expect_idle {
             return Ok(());
-        };
+        }
         // Copy mode and its kin take the keys themselves instead of the agent.
         match tmux::screen_info(&k.pane) {
             Ok(info) if info.mode.is_empty() => {}
@@ -105,11 +125,18 @@ impl Http {
             Err(e) => return Err((409, e)),
         }
         self.invalidate_scan();
-        if runs_session(&self.cached_scan(), &k.pane, expected) {
-            Ok(())
-        } else {
-            Err((409, "pane does not run the expected session".into()))
+        let sessions = self.cached_scan();
+        if let Some(expected) = k.expect_session_id.as_deref()
+            && !runs_session(&sessions, &k.pane, expected)
+        {
+            return Err((409, "pane does not run the expected session".into()));
         }
+        if k.expect_idle
+            && let Some(why) = idle_refusal(&sessions, &k.pane)
+        {
+            return Err((409, why.into()));
+        }
+        Ok(())
     }
 
     fn dispatch_keys(&self, k: &KeysReq) -> Result<(), (u16, String)> {
@@ -118,7 +145,7 @@ impl Http {
         if id.is_some_and(|id| recent.iter().any(|seen| seen == id)) {
             return Ok(());
         }
-        self.check_expected_session(k)?;
+        self.check_expectations(k)?;
         let (mutated, res) = self.send(k);
         if mutated {
             crate::live::invalidate(&k.pane);

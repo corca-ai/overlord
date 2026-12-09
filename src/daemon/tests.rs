@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use super::http_util::percent_decode;
-use super::input::runs_session;
+use super::input::{idle_refusal, runs_session};
 use super::scan::{Session, session_json};
 use super::seen::{IdleSettle, stop_fingerprint, sync_seen};
 use super::subproc::output_within;
@@ -174,6 +174,32 @@ fn expected_session_matches_only_the_agent_session_in_that_pane() {
     assert!(runs_session(&sessions, "%1", "abc"));
     for (pane, expected) in [("%1", "abd"), ("%1", ""), ("%2", "abc"), ("%3", "abc"), ("%4", "abc")] {
         assert!(!runs_session(&sessions, pane, expected), "{pane} {expected}");
+    }
+}
+
+#[test]
+fn only_an_idle_agent_without_a_pending_question_takes_a_new_message() {
+    let idle = test_session("%1", Some(procs::Agent::Claude), Some("idle"), 10);
+    let working = test_session("%2", Some(procs::Agent::Claude), Some("working"), 10);
+    let approving = test_session("%3", Some(procs::Agent::Codex), Some("needs_you"), 10);
+    let mut asking = test_session("%4", Some(procs::Agent::Claude), Some("idle"), 10);
+    asking.pending_questions = 1;
+    let mut guessed = test_session("%5", Some(procs::Agent::Codex), Some("idle"), 10);
+    guessed.state.as_mut().unwrap().approx = true;
+    let unknown = test_session("%6", Some(procs::Agent::Codex), None, 0);
+    let shell = test_session("%7", None, Some("idle"), 10);
+    let sessions = [idle, working, approving, asking, guessed, unknown, shell];
+    assert_eq!(idle_refusal(&sessions, "%1"), None);
+    for (pane, why) in [
+        ("%2", "agent is not idle"),
+        ("%3", "agent is not idle"),
+        ("%4", "agent waits for an answer"),
+        ("%5", "agent state is a guess"),
+        ("%6", "agent state is unknown"),
+        ("%7", "pane does not run an agent"),
+        ("%8", "pane does not run an agent"),
+    ] {
+        assert_eq!(idle_refusal(&sessions, pane), Some(why), "{pane}");
     }
 }
 
