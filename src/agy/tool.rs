@@ -163,6 +163,12 @@ fn tool_links_cache() -> &'static Mutex<ToolLinksCache> {
 }
 
 fn collect_planner_links(v: &serde_json::Value, out: &mut Vec<crate::file_state::RecentLink>) {
+    if v["type"] == "USER_INPUT" {
+        for link in out.iter_mut() {
+            link.current_turn = false;
+        }
+        return;
+    }
     if v["type"] != "PLANNER_RESPONSE" {
         return;
     }

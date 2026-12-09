@@ -52,6 +52,9 @@ impl Log {
         };
         self.latest_request = Some(request);
         self.latest_response = None;
+        for link in &mut self.recent_links {
+            link.current_turn = false;
+        }
         if matches!(v["type"].as_str(), Some("user" | "message")) && !is_local_input(v) {
             self.activity = Some("Thinking…".into());
             self.last_stop_error = false;

@@ -82,18 +82,17 @@ fn fetch_links(cache: &mut db::DbCache, home: Option<&Path>, id: Option<&str>) -
         .recent_links(&p.join("conversations").join(format!("{id}.db")))
         .unwrap_or_default();
     let tool_links = tool::recent_tool_links(&p.join("brain").join(id).join(".system_generated/logs/transcript.jsonl"));
-    // Put message-mentioned links first, then append recently read/edited tool files.
+    // Older links first, then current-turn links (with message links ahead of tool links).
+    let (tool_cur, tool_old): (Vec<_>, Vec<_>) = tool_links.into_iter().partition(|l| l.current_turn);
+    let (msg_cur, msg_old): (Vec<_>, Vec<_>) = msg_links.into_iter().partition(|l| l.current_turn);
     let mut merged = Vec::new();
-    crate::file_state::links::push_recent(
-        &mut merged,
-        tool_links.into_iter().rev(),
-        crate::file_state::links::MAX_TRACKED_LINKS,
-    );
-    crate::file_state::links::push_recent(
-        &mut merged,
-        msg_links.into_iter().rev(),
-        crate::file_state::links::MAX_TRACKED_LINKS,
-    );
+    for batch in [tool_old, msg_old, tool_cur, msg_cur] {
+        crate::file_state::links::push_recent(
+            &mut merged,
+            batch.into_iter().rev(),
+            crate::file_state::links::MAX_TRACKED_LINKS,
+        );
+    }
     merged
 }
 

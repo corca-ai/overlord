@@ -34,6 +34,7 @@ export interface Task {
 export interface RecentLink {
   kind: 'file' | 'url';
   target: string;
+  currentTurn?: boolean;
 }
 export interface Session {
   pane: string;
@@ -191,17 +192,21 @@ function parsePendingQuestions(r: Record<string, unknown>): number {
     throw new Error('invalid pending question count');
   return pendingQuestions;
 }
+function parseRecentLink(item: unknown): RecentLink | null {
+  if (!item || typeof item !== 'object') return null;
+  const r = item as Record<string, unknown>;
+  const kind = r['kind'];
+  const target = r['target'];
+  if ((kind !== 'file' && kind !== 'url') || typeof target !== 'string' || !target) return null;
+  const currentTurn = field(r, 'current_turn', 'currentTurn') === true;
+  return currentTurn ? { kind, target, currentTurn: true } : { kind, target };
+}
 function parseRecentLinks(raw: unknown): RecentLink[] {
   if (!Array.isArray(raw)) return [];
   const out: RecentLink[] = [];
   for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const r = item as Record<string, unknown>;
-    const kind = r['kind'];
-    const target = r['target'];
-    if ((kind === 'file' || kind === 'url') && typeof target === 'string' && target) {
-      out.push({ kind, target });
-    }
+    const link = parseRecentLink(item);
+    if (link) out.push(link);
   }
   return out;
 }

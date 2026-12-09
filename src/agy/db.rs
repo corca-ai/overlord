@@ -247,18 +247,23 @@ pub(super) fn latest_response(path: &Path) -> rusqlite::Result<Option<String>> {
 pub(super) fn recent_links(path: &Path) -> rusqlite::Result<Vec<RecentLink>> {
     let db = open(path)?;
     let mut statement = db.prepare(
-        "SELECT CASE WHEN length(step_payload)<=1048576 THEN step_payload END,step_format FROM steps WHERE step_type=15 ORDER BY idx DESC LIMIT 24",
+        "SELECT CASE WHEN length(step_payload)<=1048576 THEN step_payload END,step_format,idx>COALESCE((SELECT MAX(idx) FROM steps WHERE step_type=14),-1) FROM steps WHERE step_type=15 ORDER BY idx DESC LIMIT 24",
     )?;
     let mut rows = statement.query([])?;
-    let mut texts = Vec::new();
+    let mut entries = Vec::new();
     while let Some(row) = rows.next()? {
         if let AssistantRow::Text(text) = decode_assistant_raw(row.get(0)?, row.get(1)?) {
-            texts.push(text);
+            let current: bool = row.get(2)?;
+            entries.push((text, current));
         }
     }
     let mut links = Vec::new();
-    for text in texts.into_iter().rev() {
-        push_recent(&mut links, extract_from_text(&text), MAX_TRACKED_LINKS);
+    for (text, current) in entries.into_iter().rev() {
+        let extracted = extract_from_text(&text).into_iter().map(|mut l| {
+            l.current_turn = current;
+            l
+        });
+        push_recent(&mut links, extracted, MAX_TRACKED_LINKS);
     }
     Ok(links)
 }

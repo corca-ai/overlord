@@ -9,14 +9,8 @@ fn extracts_markdown_file_links_with_percent_encoded_spaces_and_urls() {
     assert_eq!(
         links,
         vec![
-            RecentLink {
-                kind: "file".into(),
-                target: "/tmp/IFC 기반 에이전트 공유 지식 메모리.md".into(),
-            },
-            RecentLink {
-                kind: "url".into(),
-                target: "https://github.com/corca-ai/overlord/pull/24".into(),
-            },
+            link("file", "/tmp/IFC 기반 에이전트 공유 지식 메모리.md"),
+            link("url", "https://github.com/corca-ai/overlord/pull/24"),
         ]
     );
 }
@@ -46,14 +40,8 @@ fn extracts_tool_call_file_and_url_arguments() {
     assert_eq!(
         links,
         vec![
-            RecentLink {
-                kind: "file".into(),
-                target: "/repo/src/lib.rs".into(),
-            },
-            RecentLink {
-                kind: "url".into(),
-                target: "https://example.com/docs".into(),
-            },
+            link("file", "/repo/src/lib.rs"),
+            link("url", "https://example.com/docs"),
         ]
     );
 }
@@ -62,6 +50,7 @@ fn link(kind: &str, target: &str) -> RecentLink {
     RecentLink {
         kind: kind.into(),
         target: target.into(),
+        current_turn: true,
     }
 }
 

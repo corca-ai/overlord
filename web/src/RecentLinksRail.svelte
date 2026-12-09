@@ -129,6 +129,7 @@
         type="button"
         class="recent-link-chip"
         class:is-url={item.kind === 'url'}
+        class:is-current={item.currentTurn === true}
         class:is-fresh={freshKeys.has(itemKey(item))}
         animate:flip={{ duration: 240, easing: cubicOut }}
         title={item.target}
@@ -191,22 +192,28 @@
     cursor: pointer;
     user-select: none;
     -webkit-user-select: none;
+    transition:
+      background 300ms ease,
+      border-color 300ms ease,
+      color 300ms ease;
   }
   .recent-link-chip.is-url {
     max-width: 210px;
-    color: oklch(0.79 0.08 235);
-    border-color: oklch(0.68 0.1 235 / 0.28);
-    background: oklch(0.22 0.02 240);
+  }
+  .recent-link-chip.is-current {
+    background: oklch(0.66 0.24 256 / 0.14);
+    border-color: oklch(0.66 0.24 256 / 0.42);
+    color: oklch(0.9 0.04 256);
   }
   .recent-link-chip.is-fresh {
     animation:
       chip-slide-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both,
       chip-cool 2.4s ease-out both;
   }
-  .recent-link-chip.is-url.is-fresh {
+  .recent-link-chip.is-current.is-fresh {
     animation:
       chip-slide-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both,
-      chip-cool-url 2.4s ease-out both;
+      chip-cool-current 2.4s ease-out both;
   }
   @keyframes chip-slide-in {
     from {
@@ -221,7 +228,7 @@
   @keyframes chip-cool {
     0%,
     18% {
-      background: oklch(0.66 0.24 256 / 0.38);
+      background: oklch(0.66 0.24 256 / 0.42);
       border-color: var(--ind-check);
       color: oklch(0.97 0.015 256);
     }
@@ -231,22 +238,22 @@
       color: oklch(0.84 0.01 250);
     }
   }
-  @keyframes chip-cool-url {
+  @keyframes chip-cool-current {
     0%,
     18% {
-      background: oklch(0.66 0.24 256 / 0.38);
+      background: oklch(0.66 0.24 256 / 0.42);
       border-color: var(--ind-check);
       color: oklch(0.97 0.015 256);
     }
     100% {
-      background: oklch(0.22 0.02 240);
-      border-color: oklch(0.68 0.1 235 / 0.28);
-      color: oklch(0.79 0.08 235);
+      background: oklch(0.66 0.24 256 / 0.14);
+      border-color: oklch(0.66 0.24 256 / 0.42);
+      color: oklch(0.9 0.04 256);
     }
   }
   @media (prefers-reduced-motion: reduce) {
     .recent-link-chip.is-fresh,
-    .recent-link-chip.is-url.is-fresh {
+    .recent-link-chip.is-current.is-fresh {
       animation: none;
     }
   }

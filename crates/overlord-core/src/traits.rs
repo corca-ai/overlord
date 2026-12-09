@@ -18,6 +18,9 @@ pub struct RecentLink {
     pub kind: String,
     /// File path (relative to cwd or absolute) or `http(s)://` URL.
     pub target: String,
+    /// Whether this link appeared since the most recent user message.
+    #[serde(default)]
+    pub current_turn: bool,
 }
 
 /// Abstract agent observation owned by core; adapters translate agent-specific

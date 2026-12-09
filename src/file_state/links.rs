@@ -109,6 +109,7 @@ fn file_link(raw: &str) -> Option<RecentLink> {
     Some(RecentLink {
         kind: "file".into(),
         target: decoded,
+        current_turn: true,
     })
 }
 
@@ -117,6 +118,7 @@ fn url_link(raw: &str) -> Option<RecentLink> {
     is_valid_url(clean).then(|| RecentLink {
         kind: "url".into(),
         target: clean.to_owned(),
+        current_turn: true,
     })
 }
 
@@ -344,7 +346,10 @@ fn normalize_link(
     home: Option<&Path>,
 ) -> Option<RecentLink> {
     match item.kind.as_str() {
-        "url" => url_link(&item.target),
+        "url" => url_link(&item.target).map(|mut l| {
+            l.current_turn = item.current_turn;
+            l
+        }),
         "file" => {
             let found = crate::files::locate(cwd, home, &item.target)?;
             let target = canonical_cwd
@@ -355,6 +360,7 @@ fn normalize_link(
             Some(RecentLink {
                 kind: "file".into(),
                 target,
+                current_turn: item.current_turn,
             })
         }
         _ => None,
