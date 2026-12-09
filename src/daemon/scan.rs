@@ -48,6 +48,7 @@ pub(super) struct Session {
     pub(super) pane: tmux::Pane,
     pub(super) pid: i32,
     pub(super) agent: Option<procs::Agent>,
+    pub(super) ext_agent: Option<String>,
     pub(super) cwd: String,
     pub(super) branch: Option<String>,
     pub(super) started: Option<u64>,
@@ -71,6 +72,7 @@ fn build_session(pane: tmux::Pane) -> Session {
         pane,
         pid,
         agent,
+        ext_agent: None,
         cwd,
         branch: None,
         started,
@@ -124,6 +126,17 @@ pub(super) fn scan(states: &States) -> Vec<Session> {
         s.activity = observed.activity;
         s.task = observed.task;
         s.pending_questions = observed.pending_questions;
+    }
+    for s in sessions.iter_mut().filter(|s| s.agent.is_none()) {
+        if let Some(ext) = crate::ext::agent::observe_external_agent(&s.pane.id, s.pid, &s.cwd) {
+            s.ext_agent = Some(ext.agent_id);
+            s.state = ext.obs.state;
+            s.latest_request = ext.obs.latest_request;
+            s.latest_response = ext.obs.latest_response;
+            s.activity = ext.obs.activity;
+            s.task = ext.obs.task;
+            s.pending_questions = ext.obs.pending_questions;
+        }
     }
     sessions
 }
@@ -234,7 +247,7 @@ pub(super) fn session_json(s: &Session, seen: &HashMap<String, String>, settling
         "window_index": s.pane.window,
         "pane_index": s.pane.pane,
         "position": { "top": s.pane.top, "left": s.pane.left },
-        "agent": s.agent.map_or("shell", procs::Agent::as_str),
+        "agent": s.agent.map(procs::Agent::as_str).or(s.ext_agent.as_deref()).unwrap_or("shell"),
         "pid": s.pid,
         "cwd": &s.cwd,
         "branch": &s.branch,

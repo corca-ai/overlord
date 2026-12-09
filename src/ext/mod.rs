@@ -1,6 +1,7 @@
 //! Host extension registry: built-in catalog, external discovery, live reload,
 //! and cold-path execution bridged through `overlord_core`.
 
+pub mod agent;
 pub mod cli;
 
 use crate::fs_util::lock;
@@ -32,6 +33,22 @@ pub fn extensions_config_path() -> PathBuf {
 
 pub fn secrets_path() -> PathBuf {
     crate::state_file("ext-secrets.json")
+}
+
+pub fn ext_state_dir() -> PathBuf {
+    crate::state_file("ext-state")
+}
+
+pub(super) fn enabled_external_agents() -> Vec<(ExtensionManifest, PathBuf, Value)> {
+    let reg = lock(registry());
+    reg.external
+        .iter()
+        .filter(|e| e.enabled && e.manifest.kind == ExtensionKind::Agent && e.missing_requires.is_empty())
+        .map(|e| {
+            let cfg = resolve_runtime_config(&e.manifest, &reg.cfg, &reg.secrets);
+            (e.manifest.clone(), e.dir.clone(), cfg)
+        })
+        .collect()
 }
 
 struct BuiltinSpec {
@@ -293,7 +310,7 @@ pub fn notify_external(event: &StateTransition) {
     }
 }
 
-fn set_last_error(id: &str, err: Option<String>) {
+pub(super) fn set_last_error(id: &str, err: Option<String>) {
     let mut reg = lock(registry());
     if let Some(ext) = reg.external.iter_mut().find(|e| e.manifest.id == id) {
         ext.last_error = err;
