@@ -81,6 +81,19 @@
     disarm();
   });
 
+  let keywordsEl = $state<HTMLTextAreaElement>();
+
+  function resizeKeywords(): void {
+    if (!keywordsEl) return;
+    keywordsEl.style.height = 'auto';
+    keywordsEl.style.height = `${Math.max(120, keywordsEl.scrollHeight)}px`;
+  }
+
+  $effect(() => {
+    void settings.voiceKeywords;
+    resizeKeywords();
+  });
+
   function patchVoice(patch: Partial<Pick<AppSettings, 'voiceHosts' | 'voiceLanguage' | 'voiceKeywords'>>): void {
     onchange({ ...settings, ...patch, updatedAt: Date.now() });
   }
@@ -202,10 +215,12 @@
   <label class="voice-field">
     <span class="setting-sub">Keywords (comma or newline separated)</span>
     <textarea
+      bind:this={keywordsEl}
       class="voice-input voice-keywords"
-      rows="7"
+      rows="5"
       value={settings.voiceKeywords}
       placeholder="overlord, agy, codex, tmux..."
+      oninput={resizeKeywords}
       onchange={(e) => { patchVoice({ voiceKeywords: e.currentTarget.value.trim() }); }}
     ></textarea>
   </label>
@@ -286,10 +301,10 @@
   .voice-field { display:flex; flex-direction:column; gap:4px; }
   .voice-input { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--fg); font-family:var(--mono); font-size:calc(12px * var(--ui-scale, 1)); box-sizing:border-box; }
   .voice-input:focus { outline:none; border-color:oklch(0.62 0.14 250); }
-  .voice-keywords { resize:vertical; min-height:140px; line-height:1.45; }
+  .voice-keywords { resize:none; overflow:hidden; min-height:120px; line-height:1.45; }
   .voiceprint-box { display:flex; flex-direction:column; gap:8px; padding-top:8px; border-top:1px solid var(--line); }
   .sample-add { display:flex; align-items:center; gap:6px; }
-  .sample-list { display:flex; flex-direction:column; gap:4px; max-height:190px; overflow-y:auto; }
+  .sample-list { display:flex; flex-direction:column; gap:4px; }
   .sample-row { display:flex; align-items:center; gap:6px; padding:4px 6px; border-radius:7px; background:var(--surface); }
   .sample-btn { flex:none; width:24px; height:24px; border-radius:5px; background:var(--termbg); color:var(--fg); font-size:11px; display:flex; align-items:center; justify-content:center; }
   .sample-btn.del { color:var(--dim); }
