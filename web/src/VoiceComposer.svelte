@@ -23,11 +23,12 @@
     language: string;
     keywords: string;
     session: Session | null;
+    onflush?: () => void;
     onsend: (text: string) => void;
     onclose: () => void;
   }
 
-  let { hosts, voiceHosts, language, keywords, session, onsend, onclose }: Props = $props();
+  let { hosts, voiceHosts, language, keywords, session, onflush, onsend, onclose }: Props = $props();
 
   type Phase = 'idle' | 'recording' | 'finalizing';
   let phase = $state<Phase>('idle');
@@ -39,13 +40,22 @@
   let error = $state('');
   let seconds = $state(0);
   let textarea = $state<HTMLTextAreaElement>();
+  let mirror = $state<HTMLDivElement>();
   let streamHandle: VoiceStreamHandle | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
   let rrIndex = 0;
   let destroyed = false;
-  let caretStart = 0;
-  let caretEnd = 0;
+  let caretStart = $state(0);
+  let caretEnd = $state(0);
   let syncing = false;
+
+  function syncScroll(): void {
+    if (mirror && textarea) mirror.scrollTop = textarea.scrollTop;
+  }
+
+  function handleTextareaPointerDown(): void {
+    if (composing) onflush?.();
+  }
 
   function stopTimer(): void {
     clearInterval(timer);
@@ -81,6 +91,7 @@
       textarea.value = nextValue;
       if (focus) focusCaret(caret);
       else textarea.setSelectionRange(caret, caret);
+      syncScroll();
     }
     syncing = false;
     void tick().then(() => {
@@ -91,6 +102,7 @@
         textarea.setSelectionRange(caretStart, caretEnd);
         syncing = false;
       }
+      syncScroll();
     });
   }
 
@@ -262,6 +274,9 @@
     </div>
   </div>
   <div class="voice-input-wrap">
+    <div bind:this={mirror} class="voice-mirror" aria-hidden="true">
+      {draft.slice(0, caretStart)}{#if composing}<mark class="voice-ime">{composing}</mark>{/if}{#if phase === 'idle'}<span class="voice-caret"></span>{/if}{draft.slice(caretStart)}{'\n'}
+    </div>
     <textarea
       bind:this={textarea}
       bind:value={draft}
@@ -270,14 +285,13 @@
       inputmode={isCoarsePointer() ? 'none' : 'text'}
       placeholder={phase === 'recording' ? 'Speak now — text streams live…' : 'Recognized text appears here…'}
       aria-label="Voice transcript"
+      onpointerdown={handleTextareaPointerDown}
       onclick={syncCaretFromDom}
       onkeyup={syncCaretFromDom}
       onselect={syncCaretFromDom}
       oninput={syncCaretFromDom}
+      onscroll={syncScroll}
     ></textarea>
-    {#if composing}
-      <span class="voice-preedit" aria-live="polite">{composing}</span>
-    {/if}
   </div>
 </div>
 
@@ -370,36 +384,76 @@
   }
   .voice-input-wrap {
     position: relative;
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .voice-mirror {
+    position: absolute;
+    inset: 0;
+    padding: 7px 9px;
+    border: 1px solid transparent;
+    color: var(--fg);
+    font: inherit;
+    font-size: calc(13px * var(--ui-scale, 1));
+    line-height: 1.4;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    overflow: hidden;
+    pointer-events: none;
+    box-sizing: border-box;
+  }
+  .voice-ime {
+    background: oklch(0.38 0.1 250);
+    color: var(--accent-fg);
+    border-radius: 2px;
+    text-decoration: underline;
+  }
+  .voice-caret {
+    display: inline-block;
+    width: 2px;
+    height: 1.15em;
+    margin: 0 -1px -0.2em;
+    background: oklch(0.72 0.16 250);
+    vertical-align: baseline;
+    animation: voice-blink 1s step-end infinite;
   }
   .voice-textarea {
+    position: relative;
+    display: block;
     width: 100%;
     min-height: 46px;
     max-height: 110px;
     padding: 7px 9px;
     border-radius: 8px;
     border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--fg);
+    background: transparent;
+    color: transparent;
+    caret-color: transparent;
     font: inherit;
     font-size: calc(13px * var(--ui-scale, 1));
     line-height: 1.4;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    word-break: break-word;
     resize: none;
     box-sizing: border-box;
+  }
+  .voice-textarea::placeholder {
+    color: var(--dim);
+    opacity: 1;
+  }
+  .voice-textarea::selection {
+    background: oklch(0.54 0.14 250 / 0.35);
+    color: transparent;
   }
   .voice-textarea:focus {
     outline: none;
     border-color: oklch(0.62 0.14 250);
   }
-  .voice-preedit {
-    position: absolute;
-    right: 8px;
-    bottom: 6px;
-    padding: 1px 6px;
-    border-radius: 5px;
-    background: oklch(0.32 0.08 250);
-    color: var(--accent-fg);
-    font-size: calc(12px * var(--ui-scale, 1));
-    pointer-events: none;
+  @keyframes voice-blink {
+    0%, 50% { opacity: 1; }
+    50.01%, 100% { opacity: 0; }
   }
   @keyframes voice-pulse {
     0%, 100% { opacity: 1; transform: scale(1); }

@@ -553,7 +553,7 @@
     {#if voiceOpen}
       <VoiceComposer bind:this={voiceRef} hosts={hostSummaries} voiceHosts={settings.voiceHosts} language={settings.voiceLanguage} keywords={settings.voiceKeywords}
         session={hostData[selected.host.name]?.sessions.find((s) => s.pane === selected?.pane) ?? null}
-        onsend={sendVoice} onclose={() => { voiceOpen = false; }} />
+        onflush={() => { vkb?.flush(); }} onsend={sendVoice} onclose={() => { voiceOpen = false; }} />
     {/if}
     <VkbComponent bind:this={vkb}
       disabled={!isHostOnline(selected.host) || !hostData[selected.host.name]?.sessions.some((s) => s.pane === selected?.pane)}
