@@ -7,7 +7,7 @@
   import SettingsModal from './SettingsModal.svelte';
   import VoiceComposer from './VoiceComposer.svelte';
   import { treeOrder, loopNeighbor, selectionDirection } from './tree-order';
-  import { parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, syncHistory, terminalPath, type DrawerRoute, type FileRoute } from './route';
+  import { filePagePath, parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, syncHistory, terminalPath, type DrawerRoute, type FileRoute } from './route';
   import FilePage from './FilePage.svelte';
   import { mergeVisiblePages, touchWarmPanes } from './warm-panes';
   import { attachSplitHandle, clampSideWidth, DEFAULT_SIDE_WIDTH, loadSideWidth, RAIL_SIDE_WIDTH, saveSideWidth, sidebarMode } from './split-pane';
@@ -31,7 +31,7 @@
   const metricsNow = $derived(Math.floor(now / 5000) * 5000);
   const quotaNow = $derived(Math.floor(now / 30_000) * 30_000);
   let stopped = false;
-  let filePage = $state.raw<{ url: string; file: FileRoute } | null>(null), routeFile = $state<FileRoute | null>(null), routeDrawer = $state<DrawerRoute | null>(null); const paneFiles = new Map<string, FileRoute>(), savedFile = (h: string, p: string): FileRoute | null => paneFiles.get(h + '|' + p) ?? null;
+  let filePage = $state.raw<{ url: string; name: string; file: FileRoute } | null>(null), routeFile = $state<FileRoute | null>(null), routeDrawer = $state<DrawerRoute | null>(null); const paneFiles = new Map<string, FileRoute>(), savedFile = (h: string, p: string): FileRoute | null => paneFiles.get(h + '|' + p) ?? null;
   let settings = $state<AppSettings>(loadLocalSettings()), settingsOpen = $state(false), syncNote = $state('');
   let voiceOpen = $state(false), voiceRef = $state<VoiceComposer>(), voiceLastSent = $state<Record<string, string>>({});
   const hostSummaries = $derived(hosts.map((h) => ({ name: h.name, url: h.url, online: isHostOnline(h) })));
@@ -398,10 +398,10 @@
     });
   }
   /** `/f/<host>?file=…`: a file of a known host, on a page that belongs to no terminal. */
-  function routedFilePage(): { url: string; file: FileRoute } | null {
+  function routedFilePage(): { url: string; name: string; file: FileRoute } | null {
     const name = parseFilePage(location.pathname), host = name === null ? undefined : hosts.find((h) => h.name === name);
     const file = host ? parseFileQuery(location.search) : null;
-    return host && file ? { url: host.url, file } : null;
+    return host && file ? { url: host.url, name: host.name, file } : null;
   }
   function applyRoute(pushBase = false): void {
     filePage = routedFilePage();
@@ -535,7 +535,7 @@
   <CreateTerminal host={creation.host.name} kind={creation.kind} basis={creation.basis} panes={hostData[creation.host.name]?.sessions ?? []} onclose={() => { creation = null; }} oncreate={createTerminal} />
 {/if}
 {#if filePage}
-  <FilePage url={filePage.url} file={filePage.file} onclose={() => { filePage = null; syncHistory('/', { list: true }); }} />
+  <FilePage url={filePage.url} file={filePage.file} onopen={(file) => { if (filePage) { syncHistory(filePagePath(filePage.name, file), { file: true }); filePage = { ...filePage, file }; } }} onpreview={(preview) => { if (filePage) syncHistory(filePagePath(filePage.name, { ...filePage.file, preview }), { file: true }, true); }} onclose={() => { filePage = null; syncHistory('/', { list: true }); }} />
 {/if}
 {#if settingsOpen}
   <SettingsModal {settings} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={() => { settingsOpen = false; }} />

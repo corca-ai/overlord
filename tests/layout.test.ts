@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, terminalPath } from '../web/src/route';
+import {
+  filePagePath,
+  fileSearch,
+  parseDrawerQuery,
+  parseFilePage,
+  parseFileQuery,
+  parseRoute,
+  terminalPath,
+} from '../web/src/route';
 import { fileQuery } from '../web/src/files';
 import { mergeVisiblePages, touchWarmPanes } from '../web/src/warm-panes';
 import { clampRightPct, clampSideWidth, sidebarMode } from '../web/src/split-pane';
@@ -16,6 +24,16 @@ test('terminalPath and parseRoute round-trip host and tmux pane IDs', () => {
   assert.equal(parseRoute('/'), null);
   assert.equal(parseRoute('/t/host-a'), null);
   assert.equal(parseRoute('/api/sessions'), null);
+});
+
+test('fileSearch and filePagePath name a file the way parseFileQuery and parseFilePage read it', () => {
+  const file = { path: '/repo/docs/My Guide.md', line: 0, preview: true };
+  assert.deepEqual(parseFileQuery(`?${fileSearch(file)}`), file);
+  assert.equal(fileSearch({ path: '/repo/a.ts', line: 40 }), 'file=%2Frepo%2Fa.ts&line=40');
+  const page = filePagePath('host a', { path: '/repo/a.ts', line: 40, preview: false });
+  assert.equal(page, '/f/host%20a?file=%2Frepo%2Fa.ts&line=40');
+  assert.equal(parseFilePage(page.slice(0, page.indexOf('?'))), 'host a');
+  assert.deepEqual(parseFileQuery(page.slice(page.indexOf('?'))), { path: '/repo/a.ts', line: 40, preview: false });
 });
 
 test('terminalPath, parseFileQuery, and parseDrawerQuery round-trip file and drawer states', () => {

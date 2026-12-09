@@ -4,6 +4,7 @@
   import type { DrawerRoute } from './route';
   import { diffLineClass, parentDir, parseFileEntries, parseGitFiles, type FileEntry, type GitFile } from './file-drawer';
   import { hasOpenModal, onEscapeCapture } from './dom-guards';
+  import { PREVIEW_DOC_EXT } from './files';
 
   interface Props {
     url: string;
@@ -13,7 +14,6 @@
     onopenfile: (absPath: string, startPreview?: boolean) => void;
     onclose: () => void;
   }
-  const PREVIEW_DOC_EXT = /\.(?:md|markdown|html?)$/i;
   let { url, pane, route, onroute, onopenfile, onclose }: Props = $props();
 
   const tab = $derived(route.tab);
