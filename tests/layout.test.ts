@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseDrawerQuery, parseFileQuery, parseRoute, terminalPath } from '../web/src/route';
+import { parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, terminalPath } from '../web/src/route';
+import { fileQuery } from '../web/src/files';
 import { mergeVisiblePages, touchWarmPanes } from '../web/src/warm-panes';
 import { clampRightPct, clampSideWidth, sidebarMode } from '../web/src/split-pane';
 import { viewportLayout } from '../web/src/viewport';
@@ -134,4 +135,18 @@ test('an image is magnified about the point under the pointer and cannot be lost
   assert.equal(maxZoom(180, 180), 4);
   assert.equal(maxZoom(100, 0), 4);
   assert.equal(clampZoom({ scale: 9, x: 0, y: 0 }, { ...frame, max: 0 }).scale, 1);
+});
+
+test('a file page names a host and no terminal, and asks the host by absolute path alone', () => {
+  assert.equal(parseFilePage('/f/host-a'), 'host-a');
+  assert.equal(parseFilePage('/f/host%20b/'), 'host b');
+  for (const other of ['/f/', '/f', '/f/host-a/0', '/t/host-a/0', '/', '/f/%E0%A4%A'])
+    assert.equal(parseFilePage(other), null, other);
+  assert.deepEqual(parseFileQuery('?file=%2Fsrv%2Fevidence%2Fx.json&line=12'), {
+    path: '/srv/evidence/x.json',
+    line: 12,
+    preview: false,
+  });
+  assert.equal(fileQuery('', '/srv/evidence/x.json', true), '/api/file?path=%2Fsrv%2Fevidence%2Fx.json&meta=1');
+  assert.equal(fileQuery('%3', 'a b.md'), '/api/file?pane=%253&path=a%20b.md');
 });

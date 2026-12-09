@@ -226,12 +226,16 @@ impl Http {
 
     pub(super) fn api_file(&self, url: &str) -> Resp {
         let q = query(url);
-        let (Some(pane), Some(name)) = (q.get("pane"), q.get("path")) else {
-            return err(400, "pane and path required");
+        let Some(name) = q.get("path") else {
+            return err(400, "path required");
         };
-        let found = match locate_pane_file(pane, name) {
-            Ok(f) => f,
-            Err(r) => return r,
+        // Without a pane there is no directory to resolve against: only an absolute path names a file.
+        let found = match q.get("pane") {
+            Some(pane) => match locate_pane_file(pane, name) {
+                Ok(f) => f,
+                Err(r) => return r,
+            },
+            None => crate::files::locate_absolute(name),
         };
         if q.contains_key("meta") {
             return file_meta_resp(&found);

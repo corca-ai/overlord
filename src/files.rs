@@ -109,8 +109,28 @@ pub fn locate(cwd: &Path, home: Option<&Path>, name: &str) -> Option<Found> {
     locate_with(cwd, home, name, &extra_roots())
 }
 
+/// The existing regular file at the absolute path `name`, for an address that names
+/// no terminal. There is no working directory to resolve a relative name or `~/`
+/// against, and none whose hidden directories are the agent's own: a guarded file on a
+/// hidden path is served only under a directory listed in `OVERLORD_FILE_ROOTS`.
+pub fn locate_absolute(name: &str) -> Option<Found> {
+    locate_absolute_with(name, &extra_roots())
+}
+
+fn locate_absolute_with(name: &str, roots: &[PathBuf]) -> Option<Found> {
+    let path = Path::new(name);
+    if !nameable(name) || !path.is_absolute() {
+        return None;
+    }
+    admit(path.to_path_buf(), kind(path)?, None, roots)
+}
+
+fn nameable(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 4096 && !name.contains('\0')
+}
+
 fn locate_with(cwd: &Path, home: Option<&Path>, name: &str, roots: &[PathBuf]) -> Option<Found> {
-    if name.is_empty() || name.len() > 4096 || name.contains('\0') {
+    if !nameable(name) {
         return None;
     }
     let asked = kind(Path::new(name))?;
@@ -118,11 +138,16 @@ fn locate_with(cwd: &Path, home: Option<&Path>, name: &str, roots: &[PathBuf]) -
         Some(rest) => home?.join(rest),
         None => cwd.join(name), // an absolute name replaces `cwd`
     };
+    admit(path, asked, std::fs::canonicalize(cwd).ok().as_deref(), roots)
+}
+
+/// The file at `path` if it is of the kind `asked` for and may be served: `project` is
+/// the directory whose hidden paths are the agent's own, when there is one.
+fn admit(path: PathBuf, asked: Kind, project: Option<&Path>, roots: &[PathBuf]) -> Option<Found> {
     // A link named like a picture must not hand out another kind of file.
     let path = std::fs::canonicalize(path).ok()?;
     let actual = kind(&path).filter(|k| k.name == asked.name)?;
     if actual.guarded {
-        let project = std::fs::canonicalize(cwd).ok();
         let hidden = path.components().any(|part| {
             part.as_os_str()
                 .to_str()
@@ -332,6 +357,34 @@ mod tests {
             "~/.cache/app/../other/run.log",
         ] {
             assert!(find(outside, &root).is_none(), "{outside}");
+        }
+    }
+
+    #[test]
+    fn a_file_without_a_terminal_is_named_by_an_absolute_path_and_guarded_by_roots_alone() {
+        let (f, root) = rooted();
+        f.write(&f.cwd, "src/main.rs", b"x");
+        f.write(&f.cwd, ".claude/settings.json", b"x");
+        f.write(&f.home, ".cache/app/shot.png", b"x");
+        std::os::unix::fs::symlink(f.home.join(".ssh/config.json"), f.home.join(".cache/app/escape.json")).unwrap();
+        let at = |base: &Path, rel: &str| base.join(rel).to_str().unwrap().to_string();
+        let find = |name: &str, roots: &[PathBuf]| locate_absolute_with(name, roots);
+        // Inside a listed root, and where no guard applies: no hidden component, or not a guarded kind.
+        assert!(find(&at(&f.home, ".cache/app/run.log"), &root).is_some());
+        assert!(find(&at(&f.cwd, "src/main.rs"), &[]).is_some());
+        assert!(find(&at(&f.home, ".cache/app/shot.png"), &[]).is_some());
+        // A guarded kind on a hidden path: outside the root, a link out of it, or no root at all.
+        // A terminal's own directory would have admitted the last one; here there is none.
+        for (refused, roots) in [
+            (at(&f.home, ".cache/other/run.log"), &root[..]),
+            (at(&f.home, ".cache/app/escape.json"), &root[..]),
+            (at(&f.home, ".cache/app/run.log"), &[][..]),
+            (at(&f.cwd, ".claude/settings.json"), &[][..]),
+        ] {
+            assert!(find(&refused, roots).is_none(), "{refused}");
+        }
+        for relative in ["src/main.rs", "./src/main.rs", "~/.cache/app/run.log", "", "main.rs"] {
+            assert!(find(relative, &root).is_none(), "{relative:?}");
         }
     }
 

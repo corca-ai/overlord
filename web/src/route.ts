@@ -74,6 +74,18 @@ export function syncHistory(url: string, state: Record<string, unknown>, replace
   else history.pushState(state, '', url);
 }
 
+/** Parses `/f/<host>` into the host name: the page of a file that belongs to no terminal,
+ *  `/f/<host>?file=<absolute path>[&line=N][&preview=1]`, with the query of `parseFileQuery`. */
+export function parseFilePage(pathname: string): string | null {
+  const match = /^\/f\/([^/]+)\/?$/.exec(pathname);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]!) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Parses `/t/<host>/<paneId>` back into a host name and tmux pane ID (e.g. `%0`). */
 export function parseRoute(pathname: string): TerminalRoute | null {
   const match = /^\/t\/([^/]+)\/([^/]+)\/?$/.exec(pathname);
