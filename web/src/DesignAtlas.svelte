@@ -39,6 +39,14 @@
   let mode = $state<ThemeMode>(normalizeTheme(params.get('theme') ?? loadLocalSettings().theme));
   let atlasSettings = $state({ ...ATLAS_SETTINGS, theme: untrack(() => mode) });
   $effect(() => followTheme(mode));
+  // The board's own atlas, when the daemon was started with OVERLORD_BOARD (its address ends at the board's /agent-company/).
+  let boardAtlas = $state('');
+  void fetch('/api/peers')
+    .then((r) => r.json())
+    .then((peers: { board?: unknown }) => {
+      if (typeof peers.board === 'string' && peers.board) boardAtlas = `${peers.board}design/`;
+    })
+    .catch(() => undefined);
   let settingsDesktop = $state(false);
   let arcHand = $state<'right' | 'left'>('right');
   let arcIndex = $state(1);
@@ -70,6 +78,7 @@
             <button type="button" class:on={mode === m} aria-pressed={mode === m} onclick={() => { mode = m; atlasSettings = { ...atlasSettings, theme: m }; }}>{m}</button>
           {/each}
         </span>
+        {#if boardAtlas}<a href={`${boardAtlas}?theme=${mode === 'system' ? '' : mode}`.replace(/\?theme=$/, '')}>Board atlas</a>{/if}
         <a class="atlas-home" href="/">← App</a>
       </nav>
     </header>
