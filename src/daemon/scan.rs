@@ -157,6 +157,18 @@ fn apply_external_agents(sessions: &mut [Session]) {
     }
 }
 
+/// Offers each agent's adapter the pane's screen. The adapter decides whether it is
+/// read at all, and how often; most scans capture nothing.
+fn complete_from_screens(states: &States, sessions: &mut [Session]) {
+    let mut tracker = lock(states);
+    for s in sessions.iter_mut() {
+        let Some(agent) = s.agent else { continue };
+        let pane = &s.pane.id;
+        let capture = || tmux::capture(pane, usize::MAX, false).ok().map(|screen| screen.text);
+        tracker.complete_from_screen((s.pid, agent), &mut s.state, &mut s.pending_questions, capture);
+    }
+}
+
 pub(super) fn scan(states: &States) -> Vec<Session> {
     let enabled = BuiltinAgentFlags::snapshot();
     let mut sessions: Vec<Session> = tmux::list_panes()
@@ -178,6 +190,7 @@ pub(super) fn scan(states: &States) -> Vec<Session> {
         s.task = observed.task;
         s.pending_questions = observed.pending_questions;
     }
+    complete_from_screens(states, &mut sessions);
     apply_external_agents(&mut sessions);
     sessions
 }

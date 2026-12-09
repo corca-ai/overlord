@@ -1,4 +1,5 @@
 mod activity;
+mod dialog;
 mod parsing;
 mod recovery;
 mod timing;
