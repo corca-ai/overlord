@@ -1,0 +1,25 @@
+[package]
+name = "overlord-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Core extension traits, manifest schema, and stateless runtime runner for Overlord"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_lines = "deny"
+too_many_arguments = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+exit = "allow"
