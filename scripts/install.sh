@@ -70,7 +70,7 @@ Description=Overlord dashboard daemon
 
 [Service]
 ExecStart="$BIN" daemon --listen 127.0.0.1:$LOCAL_PORT$1
-Environment="PATH=$(printf %s "$PATH" | sed 's/%/%%/g')"
+Environment="PATH=$(printf %s "$PATH" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"
 Restart=always
 RestartSec=1
 KillMode=process

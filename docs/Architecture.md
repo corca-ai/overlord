@@ -16,6 +16,7 @@ Overlord consists of a single Rust daemon binary for macOS or Linux that embeds 
 - [`src/file_state/`](../src/file_state/mod.rs), [`src/agy/`](../src/agy/mod.rs), and [`src/questions.rs`](../src/questions.rs): Bounded, checkpointed readers for Claude Code, Codex, Pi, and Antigravity (`agy`) transcripts, SQLite summaries, and pending approval/question prompts.
 - [`src/live/`](../src/live/mod.rs) and [`src/viewport/`](../src/viewport/mod.rs): `tmux -C` SSE streaming, viewer-owned PTY sizing, layout restoration, and pane move/swap operations.
 - [`src/files.rs`](../src/files.rs) and [`src/project.rs`](../src/project.rs): Canonical-path-validated file reading/editing, sandboxed `/view/` HTML previews, and Git working-tree diff listing.
+- [`crates/overlord-core/`](../crates/overlord-core/src/lib.rs) and [`src/ext/`](../src/ext/mod.rs): Minimal core traits/contracts, external extension discovery/config/secrets, stateless CLI and file-drop runners, and CSP-sandboxed `/ext/` serving (see [Extension architecture.md](<Extension architecture.md>)).
 - [`src/push.rs`](../src/push.rs), [`src/push_crypto.rs`](../src/push_crypto.rs), [`src/quota.rs`](../src/quota.rs), and [`src/settings.rs`](../src/settings.rs): RFC 8291 Web Push (VAPID), provider quota collection, and last-write-wins synced typography settings.
 
 ## Frontend modules

@@ -13,7 +13,7 @@ Architecture specification for splitting Overlord into a minimal core kernel and
 ### Core kernel (`crates/overlord-core` + UI shell)
 
 - **Transport & security**: Loopback HTTP server, `Host`/`Origin`/`Sec-Fetch-Site`/`X-Overlord` guards ([SECURITY.md](../SECURITY.md)), peer discovery, `GET /api/capabilities` advertisement, synced settings, and `seen` state.
-- **Terminal & multiplexer**: `tmux` pane listing/control, demand-only `tmux -C` SSE streaming, viewer-owned PTY sizing/restore, and thin OS-neutral traits (`ProcessInspector`, `MetricCollector`, macOS implementations first).
+- **Terminal & multiplexer**: `tmux` pane listing/control, demand-only `tmux -C` SSE streaming, viewer-owned PTY sizing/restore, and thin OS-neutral boundaries (`ProcessInspector`, `MetricCollector`, macOS and Linux implementations).
 - **Extension host**: Compile-time trait registries, demand-gated stateless CLI runner + file-state drop reader (`~/.overlord/ext-state/`), `extensions.json` + `ext-secrets.json` (`0600`) config loader, live reload (`POST /api/ext/reload`), CSP-sandboxed `/ext/<id>/` static/iframe handler, shared `/ext/theme.css` OKLCH tokens, and CLI helpers (`overlord ext list|check|add|remove|enable|disable`).
 - **UI shell**: Multi-host `PaneTree`, 3-stage sidebar / mobile rail, live `ghostty-web` terminal surface, History API routing, and lazy UI slots (`HeaderBar`, `MachineStats`, `PaneBadge`, `SidePanel`, `InputDock`).
 
@@ -27,7 +27,7 @@ Architecture specification for splitting Overlord into a minimal core kernel and
 - `QuotaProvider` (cold compile-in trait or stateless CLI): `collect(env) -> Option<QuotaAccount>`. Core owns 10-minute + reset-expiry refresh scheduling, failure retention, and peer relay.
 - `Notifier` (cold compile-in trait or stateless CLI): `notify(event: StateTransition)` on `working -> idle` / `-> needs_you` / `-> error`.
 - `MetricCollector` (hot compile-in trait): `sample() -> Vec<MetricSeries>`. Core owns demand-gated polling and 1-hour rolling buckets.
-- *(Platform boundary)* `ProcessInspector`: OS-neutral process tree/cwd/argv/FD trait (macOS `libproc`/`sysctl` first).
+- *(Platform boundary)* `ProcessInspector`: OS-neutral process tree/cwd/argv/FD boundary (macOS `libproc`/`sysctl` and Linux `/proc`).
 
 **Frontend (5 UI slots & registries)**
 
@@ -44,7 +44,7 @@ Architecture specification for splitting Overlord into a minimal core kernel and
 | **Agent Adapter** | Hot (compile-in) | `claude`, `codex`, `agy`, `pi` |
 | **Quota Provider** | Cold (compile-in) | `claude`, `codex`, `google`, `opencode-go` |
 | **Notifier** | Cold (compile-in) | `web-push` |
-| **Host Telemetry** | Hot (compile-in) | `macos-metrics` |
+| **Host Telemetry** | Hot (compile-in) | `host-metrics` (`macos` / `linux`) |
 | **Workspace & Previewer** | Lazy Svelte (`SidePanel` / `Previewer`) | `file-drawer`, `codemirror`, `markdown`, `html-inspector`, `media` |
 | **Virtual Keyboard** | Lazy Svelte (`InputDock`) | `vkb-qwerty-hangul` *(exposes its own sub-extension points: `ImeComposer`, `ArcAction` — unknown to core)* |
 
