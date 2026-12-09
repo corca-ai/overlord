@@ -76,7 +76,7 @@ pub(super) fn serve_web_asset(path: &str) -> Option<Resp> {
         path
     } else if matches!(path, "/design/" | "/design.html") {
         "/design"
-    } else if path.starts_with("/t/") {
+    } else if path.starts_with("/t/") || path.starts_with("/f/") {
         "/"
     } else {
         return None;

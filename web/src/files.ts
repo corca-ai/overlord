@@ -29,8 +29,9 @@ export function parseFileInfo(value: unknown): FileInfo | null {
   };
 }
 
+/** Without a pane (`''`) the path must be absolute: the host has no directory to resolve it against. */
 export const fileQuery = (pane: string, path: string, meta = false): string =>
-  `/api/file?pane=${encodeURIComponent(pane)}&path=${encodeURIComponent(path)}${meta ? '&meta=1' : ''}`;
+  `/api/file?${pane ? `pane=${encodeURIComponent(pane)}&` : ''}path=${encodeURIComponent(path)}${meta ? '&meta=1' : ''}`;
 
 export function viewUrl(baseUrl: string, pane: string, path: string): string {
   const id = pane.startsWith('%') ? pane.slice(1) : pane;
