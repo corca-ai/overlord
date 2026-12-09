@@ -9,6 +9,7 @@
   } from './settings';
   import { errorMessage } from './protocol';
   import { onEscapeCapture } from './dom-guards';
+  import ExtensionsPanel from './ExtensionsPanel.svelte';
 
   interface Props {
     settings: AppSettings;
@@ -246,6 +247,8 @@
           </div>
         </div>
       {/each}
+
+      <ExtensionsPanel />
     </div>
 
     <footer class="settings-foot">

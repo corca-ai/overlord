@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Detail, { type VkbHandler } from './Detail.svelte';
-  import VirtualKeyboard from './VirtualKeyboard.svelte';
+  import type VirtualKeyboard from './VirtualKeyboard.svelte';
   import PaneTree from './PaneTree.svelte';
   import CreateTerminal from './CreateTerminal.svelte';
   import SettingsModal from './SettingsModal.svelte';
@@ -263,6 +263,14 @@
   const touch = isCoarsePointer();
   let vkbOpen = $state(true), vkbSuppressed = $state(false), vkbControl = $state(false);
   let vkb = $state<VirtualKeyboard | undefined>(undefined);
+  type VkbCtor = typeof VirtualKeyboard;
+  let VkbComponent = $state<VkbCtor | null>(null);
+  const vkbVisible = $derived(touch && vkbOpen && !vkbSuppressed && selected !== null);
+  $effect(() => {
+    if (vkbVisible && !VkbComponent) {
+      void import('./VirtualKeyboard.svelte').then((m) => { VkbComponent = m.default; });
+    }
+  });
   const vkbHandlers = new Map<string, VkbHandler>();
   function registerVkb(key: string, handler: VkbHandler): () => void {
     vkbHandlers.set(key, handler);
@@ -534,9 +542,9 @@
 </div>
 </div>
 </div>
-{#if touch && vkbOpen && !vkbSuppressed && selected}
+{#if vkbVisible && VkbComponent && selected}
   <div class="vkb-dock">
-    <VirtualKeyboard bind:this={vkb}
+    <VkbComponent bind:this={vkb}
       disabled={!isHostOnline(selected.host) || !hostData[selected.host.name]?.sessions.some((s) => s.pane === selected?.pane)}
       control={vkbControl}
       oncontrol={() => { vkb?.flush(); vkbControl = !vkbControl; }}
