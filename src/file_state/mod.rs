@@ -4,6 +4,7 @@
 mod activity;
 mod checkpoint;
 mod codex;
+mod input_box;
 mod log;
 mod parse;
 mod sessions;
@@ -13,6 +14,7 @@ mod tracker;
 mod tests;
 
 pub(crate) use activity::{clip_activity, format_activity, short_tool_name};
+pub(crate) use input_box::input_clear;
 pub(crate) use parse::request_prefix;
 pub use tracker::Tracker;
 
