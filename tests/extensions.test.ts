@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findPreviewerExtension, matchGlob, parseCapabilities } from '../web/src/extensions';
+import {
+  findPreviewerExtension,
+  matchGlob,
+  parseCapabilities,
+  parsePreviewerMessage,
+  previewerFrameUrl,
+} from '../web/src/extensions';
 
 test('parseCapabilities strips secret values and skips malformed entries without throwing', () => {
   const caps = parseCapabilities({
@@ -63,4 +69,41 @@ test('matchGlob enforces segment boundaries, metacharacters, and linear-time ReD
   });
   assert.equal(findPreviewerExtension(caps, 'a/b/out.csv')?.id, 'csv-view');
   assert.equal(findPreviewerExtension(caps, 'a/b/out.md'), null);
+});
+
+test('previewerFrameUrl builds safe encoded URLs and rejects traversal or dotfiles', () => {
+  const caps = parseCapabilities({
+    api_version: 1,
+    extensions: [
+      { id: 'csv-view', kind: 'previewer', builtin: false, enabled: true, entry: 'dist/index.html', globs: ['*.csv'] },
+      { id: 'bad-trav', kind: 'previewer', builtin: false, enabled: true, entry: '../secret.html', globs: ['*.csv'] },
+      { id: 'bad-dot', kind: 'previewer', builtin: false, enabled: true, entry: '.env', globs: ['*.csv'] },
+      { id: 'off', kind: 'previewer', builtin: false, enabled: false, entry: 'index.html', globs: ['*.csv'] },
+    ],
+  });
+  assert.equal(
+    previewerFrameUrl('https://m4.ts.net', caps.extensions[0]!),
+    'https://m4.ts.net/ext/csv-view/dist/index.html',
+  );
+  assert.equal(previewerFrameUrl('', caps.extensions[0]!), '/ext/csv-view/dist/index.html');
+  assert.equal(previewerFrameUrl('', caps.extensions[1]!), null);
+  assert.equal(previewerFrameUrl('', caps.extensions[2]!), null);
+  assert.equal(previewerFrameUrl('', caps.extensions[3]!), null);
+});
+
+test('parsePreviewerMessage accepts allowlisted messages and rejects invalid payloads', () => {
+  assert.deepEqual(parsePreviewerMessage({ type: 'ready' }), { type: 'ready' });
+  assert.deepEqual(parsePreviewerMessage({ type: 'copy', text: 'hello' }), { type: 'copy', text: 'hello' });
+  assert.deepEqual(parsePreviewerMessage({ type: 'open-file', path: '/tmp/a.csv' }), {
+    type: 'open-file',
+    path: '/tmp/a.csv',
+  });
+  assert.deepEqual(parsePreviewerMessage({ type: 'resize', height: 480 }), { type: 'resize', height: 480 });
+
+  assert.equal(parsePreviewerMessage(null), null);
+  assert.equal(parsePreviewerMessage({ type: 'eval', code: 'alert(1)' }), null);
+  assert.equal(parsePreviewerMessage({ type: 'copy', text: 123 }), null);
+  assert.equal(parsePreviewerMessage({ type: 'open-file', path: '' }), null);
+  assert.equal(parsePreviewerMessage({ type: 'resize', height: -5 }), null);
+  assert.equal(parsePreviewerMessage({ type: 'resize', height: Number.NaN }), null);
 });

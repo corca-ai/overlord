@@ -67,6 +67,8 @@ export interface Shown {
   detail: string;
   /** The file's full path, offered for copying; '' when this is not a file. */
   path: string;
+  /** Host-reported MIME type, forwarded to sandboxed previewer extensions. */
+  mime?: string;
   view: View;
   status: 'loading' | 'ready' | 'failed';
   note: string;

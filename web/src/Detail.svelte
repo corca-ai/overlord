@@ -324,7 +324,7 @@
     const view = viewOf(info);
     initialFilePreview = startPreview ?? view === 'html';
     syncedRoutePath = info.path;
-    const opened = openPanel({ title: baseName(info.path), detail: fileSize(info.size), path: info.path, view, status: 'loading', note: '',
+    const opened = openPanel({ title: baseName(info.path), detail: fileSize(info.size), path: info.path, mime: info.mime, view, status: 'loading', note: '',
       src: '', tabUrl: view === 'html' ? viewUrl(url, pane, info.path) : '', blob: null, text: '', line, tab: opensInTab(info), bottom: false });
     onfilechange?.({ path: info.path, line, preview: initialFilePreview });
     if (!info.previewable) { filePreview = { ...opened, status: 'failed', note: `Too large to preview (${fileSize(info.size)})` }; return; }
@@ -580,7 +580,7 @@
   {#if hasSideContent}
     <aside class="side-panel" class:overlay={!wide} style:--right-w={wide ? `${rightPct}%` : undefined}>
       {#if routeDrawer && !preview && !filePreview}<FileDrawer {url} {pane} route={routeDrawer} onroute={(next, replace) => { ondrawerchange?.(next, replace); }} onopenfile={openProjectFile} onclose={() => { ondrawerchange?.(null); }} />{/if}
-      {#if filePreview}<Preview shown={filePreview} cwd={session?.cwd ?? ''} active={!parked && !preview} {vkbOpen} initialPreview={initialFilePreview} onclose={() => { closeFilePreview(); }} onsave={saveFile} onreload={reloadFile} oneditor={(h) => { editorHandle = h; }} oneditmode={(active) => { previewEditing = active; }} onpreviewchange={(p) => { initialFilePreview = p; if (filePreview?.path) onfilechange?.({ path: filePreview.path, line: filePreview.line, preview: p }, true); }} {onvkbopen} onrefocus={() => { textarea?.focus({ preventScroll: true }); }} />{/if}
+      {#if filePreview}<Preview shown={filePreview} hostUrl={url} cwd={session?.cwd ?? ''} active={!parked && !preview} {vkbOpen} initialPreview={initialFilePreview} onclose={() => { closeFilePreview(); }} onsave={saveFile} onreload={reloadFile} onopenfile={openProjectFile} oneditor={(h) => { editorHandle = h; }} oneditmode={(active) => { previewEditing = active; }} onpreviewchange={(p) => { initialFilePreview = p; if (filePreview?.path) onfilechange?.({ path: filePreview.path, line: filePreview.line, preview: p }, true); }} {onvkbopen} onrefocus={() => { textarea?.focus({ preventScroll: true }); }} />{/if}
     </aside>
   {/if}
   </div>

@@ -105,12 +105,37 @@ export function parseCapabilities(raw: unknown): Capabilities {
   return { api_version: apiVersion, extensions };
 }
 
+const capCache = new Map<string, { caps: Capabilities; at: number }>();
+const capInflight = new Map<string, Promise<Capabilities | null>>();
+const CAP_TTL_MS = 30_000;
+
 export async function fetchCapabilities(baseUrl = ''): Promise<Capabilities> {
-  return parseCapabilities(await api(baseUrl, '/api/capabilities'));
+  const caps = parseCapabilities(await api(baseUrl, '/api/capabilities'));
+  capCache.set(baseUrl, { caps, at: Date.now() });
+  return caps;
+}
+
+export async function getHostCapabilities(baseUrl = ''): Promise<Capabilities | null> {
+  const cached = capCache.get(baseUrl);
+  if (cached && Date.now() - cached.at < CAP_TTL_MS) return cached.caps;
+  let pending = capInflight.get(baseUrl);
+  if (!pending) {
+    pending = fetchCapabilities(baseUrl)
+      .catch(() => null)
+      .finally(() => {
+        capInflight.delete(baseUrl);
+      });
+    capInflight.set(baseUrl, pending);
+  }
+  return pending;
 }
 
 export async function reloadExtensions(baseUrl = ''): Promise<Capabilities> {
-  return parseCapabilities(await api(baseUrl, '/api/ext/reload', { method: 'POST', headers: HEADERS, body: '{}' }));
+  const caps = parseCapabilities(
+    await api(baseUrl, '/api/ext/reload', { method: 'POST', headers: HEADERS, body: '{}' }),
+  );
+  capCache.set(baseUrl, { caps, at: Date.now() });
+  return caps;
 }
 
 export interface ExtensionPatch {
@@ -121,9 +146,11 @@ export interface ExtensionPatch {
 }
 
 export async function updateExtensionConfig(patch: ExtensionPatch, baseUrl = ''): Promise<Capabilities> {
-  return parseCapabilities(
+  const caps = parseCapabilities(
     await api(baseUrl, '/api/ext/config', { method: 'POST', headers: HEADERS, body: JSON.stringify(patch) }),
   );
+  capCache.set(baseUrl, { caps, at: Date.now() });
+  return caps;
 }
 
 function matchSegment(pattern: string, text: string): boolean {
@@ -165,6 +192,52 @@ export function findPreviewerExtension(caps: Capabilities | null, path: string):
     if (ext.kind === 'previewer' && ext.enabled && ext.entry && ext.globs.some((g) => matchGlob(g, path))) {
       return ext;
     }
+  }
+  return null;
+}
+
+export function previewerFrameUrl(baseUrl: string, ext: PublicExtension): string | null {
+  if (ext.kind !== 'previewer' || !ext.enabled || !ext.entry) return null;
+  const segments = ext.entry.replace(/^\/+/, '').split('/').filter(Boolean);
+  if (segments.length === 0 || segments.some((s) => s === '.' || s === '..' || s.startsWith('.'))) return null;
+  const encoded = segments.map(encodeURIComponent).join('/');
+  return `${baseUrl}/ext/${encodeURIComponent(ext.id)}/${encoded}`;
+}
+
+export type PreviewerMessage =
+  | { type: 'ready' }
+  | { type: 'copy'; text: string }
+  | { type: 'open-file'; path: string }
+  | { type: 'resize'; height: number };
+
+const MAX_COPY_LEN = 1_000_000;
+const MAX_PATH_LEN = 4096;
+const MAX_FRAME_HEIGHT = 100_000;
+
+function boundedString(raw: unknown, min: number, max: number): string | null {
+  return typeof raw === 'string' && raw.length >= min && raw.length <= max ? raw : null;
+}
+
+function validHeight(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= MAX_FRAME_HEIGHT ? raw : null;
+}
+
+export function parsePreviewerMessage(raw: unknown): PreviewerMessage | null {
+  const o = asObject(raw);
+  const type = optString(o?.['type']);
+  if (!o || !type) return null;
+  if (type === 'ready') return { type: 'ready' };
+  if (type === 'copy') {
+    const text = boundedString(o['text'], 0, MAX_COPY_LEN);
+    return text !== null ? { type: 'copy', text } : null;
+  }
+  if (type === 'open-file') {
+    const path = boundedString(o['path'], 1, MAX_PATH_LEN);
+    return path !== null ? { type: 'open-file', path } : null;
+  }
+  if (type === 'resize') {
+    const height = validHeight(o['height']);
+    return height !== null ? { type: 'resize', height } : null;
   }
   return null;
 }
