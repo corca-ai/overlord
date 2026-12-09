@@ -33,9 +33,10 @@ pub(super) struct Access {
 /// An address as the kernel prints it in `/proc/net/tcp` and `/proc/net/tcp6`.
 fn cell(addr: SocketAddr) -> String {
     let words = |bytes: &[u8]| -> String {
-        bytes
-            .chunks_exact(4)
-            .map(|w| format!("{:08X}", u32::from_ne_bytes([w[0], w[1], w[2], w[3]])))
+        let (words, _) = bytes.as_chunks::<4>();
+        words
+            .iter()
+            .map(|w| format!("{:08X}", u32::from_ne_bytes(*w)))
             .collect()
     };
     let ip = match addr.ip() {
