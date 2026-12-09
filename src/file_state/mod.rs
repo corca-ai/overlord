@@ -4,6 +4,7 @@
 mod activity;
 mod checkpoint;
 mod codex;
+mod dialog;
 mod log;
 mod parse;
 mod sessions;

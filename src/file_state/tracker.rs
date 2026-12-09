@@ -26,6 +26,8 @@ pub struct Tracker {
     claude_paths: HashMap<String, PathBuf>,
     pi_paths: HashMap<String, PathBuf>,
     codex_titles: HashMap<i32, CodexTitleTrack>,
+    /// When each pane's screen was last read for a dialog, and whether one was there.
+    pub(super) dialogs: HashMap<i32, (u64, bool)>,
     agy: crate::agy::Tracker,
     /// Where checkpoints are kept; `None` keeps nothing between runs.
     store: Option<PathBuf>,
@@ -381,6 +383,7 @@ impl Tracker {
         );
         self.codex_titles
             .retain(|pid, _| agents.iter().any(|(p, a, _, _)| p == pid && *a == Agent::Codex));
+        self.dialogs.retain(|pid, _| agents.iter().any(|(p, _, _, _)| p == pid));
     }
 
     /// Input contains every visible pane, so cwd fallback can reject ambiguous matches.
