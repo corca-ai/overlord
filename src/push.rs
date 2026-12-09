@@ -467,7 +467,7 @@ fn wait_for_subscriptions() {
     let guard = lock(store());
     let _guard = SUB_WAKE
         .wait_while(guard, |s| {
-            !(crate::ext::is_enabled("web-push") && !s.subs.is_empty()) && !crate::ext::has_external_notifiers()
+            (s.subs.is_empty() || !crate::ext::is_enabled("web-push")) && !crate::ext::has_external_notifiers()
         })
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 }

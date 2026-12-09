@@ -172,10 +172,10 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: oklch(0.45 0.01 250);
+  background: var(--tone-45-10);
 }
 .vkb-dot.on {
-  background: oklch(0.8 0.02 250);
+  background: var(--tone-80-20);
 }
 .vkb-nub {
   position: absolute;
@@ -185,9 +185,9 @@
   height: clamp(14px, 3.6cqi, 20px);
   border-radius: 50%;
   z-index: 30;
-  background: radial-gradient(circle at 35% 30%, oklch(0.48 0.11 25), oklch(0.32 0.09 25));
+  background: radial-gradient(circle at 35% 30%, var(--tone-48-110-25), var(--tone-32-90-25));
   box-shadow:
-    0 1.5px 2px oklch(0 0 0 / 0.55),
+    0 1.5px 2px color-mix(in oklch, var(--shade) 55%, transparent),
     0 0 0 2px var(--bg);
   touch-action: none;
   transition:
@@ -196,10 +196,10 @@
 }
 .vkb-nub.active,
 .vkb-nub.engaged {
-  background: radial-gradient(circle at 35% 30%, oklch(0.62 0.16 25), oklch(0.45 0.14 25));
+  background: radial-gradient(circle at 35% 30%, var(--tone-62-160-25), var(--tone-45-140-25));
   box-shadow:
     0 0 0 2px var(--bg),
-    0 0 0 5px oklch(0.55 0.16 25 / 0.38);
+    0 0 0 5px var(--tone-55-160-25-a38);
 }
 .vkb-nub-ring {
   position: absolute;
@@ -211,7 +211,7 @@
   transform-origin: center;
   z-index: 25;
   pointer-events: none;
-  filter: drop-shadow(0 6px 18px oklch(0 0 0 / 0.55));
+  filter: drop-shadow(0 6px 18px color-mix(in oklch, var(--shade) 55%, transparent));
 }
 .vkb-nub-ring svg {
   width: 100%;
@@ -219,15 +219,15 @@
   display: block;
 }
 .vkb-ring-sec path {
-  fill: oklch(0.27 0.01 250 / 0.94);
-  stroke: oklch(0.36 0.012 250 / 0.75);
+  fill: var(--tone-27-10-a94);
+  stroke: var(--tone-36-12-a75);
   stroke-width: 1.5;
   transition:
     fill 85ms ease,
     stroke 85ms ease;
 }
 .vkb-ring-sec text {
-  fill: oklch(0.68 0.01 250);
+  fill: var(--ink-68-10);
   font:
     600 22px/1 -apple-system,
     system-ui,
@@ -235,11 +235,11 @@
   transition: fill 85ms ease;
 }
 .vkb-ring-sec.on path {
-  fill: oklch(0.54 0.13 250 / 0.96);
-  stroke: oklch(0.75 0.14 250);
+  fill: var(--tone-54-130-a96);
+  stroke: var(--ink-75-140);
 }
 .vkb-ring-sec.on text {
-  fill: oklch(0.98 0.004 250);
+  fill: var(--ink-98-4);
 }
 .vkb-stagger-1,
 .vkb-stagger-3 {
@@ -258,8 +258,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 5px;
-  background: linear-gradient(180deg, oklch(0.285 0.012 250), oklch(0.242 0.011 250));
-  color: oklch(0.82 0.008 250);
+  background: linear-gradient(180deg, var(--tone-28p5-12), var(--tone-24p2-11));
+  color: var(--ink-82-8);
   font:
     500 var(--kf)/1 -apple-system,
     system-ui,
@@ -267,10 +267,10 @@
   box-shadow:
     inset 0 1px 0 oklch(1 0 0 / 0.11),
     inset 1px 0 0 oklch(1 0 0 / 0.04),
-    inset -1px 0 0 oklch(0 0 0 / 0.18),
-    inset 0 -1px 0 oklch(0 0 0 / 0.28),
-    0 2.5px 0 oklch(0.135 0.008 250),
-    0 3.5px 4px oklch(0 0 0 / 0.45);
+    inset -1px 0 0 color-mix(in oklch, var(--shade) 18%, transparent),
+    inset 0 -1px 0 color-mix(in oklch, var(--shade) 28%, transparent),
+    0 2.5px 0 var(--tone-13p5-8),
+    0 3.5px 4px color-mix(in oklch, var(--shade) 45%, transparent);
   touch-action: none;
   transition:
     transform 65ms ease,
@@ -283,7 +283,7 @@
 }
 .vkb-num-key,
 .vkb-punct {
-  background: linear-gradient(180deg, oklch(0.238 0.011 250), oklch(0.2 0.01 250));
+  background: linear-gradient(180deg, var(--tone-23p8-11), var(--tone-20-10));
 }
 .vkb-key.vkb-cube-key,
 .vkb-key.vkb-cube-key.active,
@@ -323,25 +323,25 @@
 .vkb-cube-front {
   padding-top: calc(var(--kh) * 0.16);
   transform: rotateX(0deg) translateZ(calc(var(--kh) / 2));
-  background: linear-gradient(180deg, oklch(0.285 0.012 250), oklch(0.242 0.011 250));
+  background: linear-gradient(180deg, var(--tone-28p5-12), var(--tone-24p2-11));
   box-shadow:
     inset 0 1px 0 oklch(1 0 0 / 0.11),
     inset 1px 0 0 oklch(1 0 0 / 0.04),
-    inset -1px 0 0 oklch(0 0 0 / 0.18),
-    inset 0 -1px 0 oklch(0 0 0 / 0.28),
-    0 2.5px 0 oklch(0.135 0.008 250),
-    0 3.5px 4px oklch(0 0 0 / 0.45);
+    inset -1px 0 0 color-mix(in oklch, var(--shade) 18%, transparent),
+    inset 0 -1px 0 color-mix(in oklch, var(--shade) 28%, transparent),
+    0 2.5px 0 var(--tone-13p5-8),
+    0 3.5px 4px color-mix(in oklch, var(--shade) 45%, transparent);
 }
 .vkb-cube-key.vkb-num-key .vkb-cube-front,
 .vkb-cube-key.vkb-punct .vkb-cube-front,
 .vkb-cube-key.vkb-mod .vkb-cube-front {
-  background: linear-gradient(180deg, oklch(0.238 0.011 250), oklch(0.2 0.01 250));
+  background: linear-gradient(180deg, var(--tone-23p8-11), var(--tone-20-10));
 }
 .vkb-cube-key.active .vkb-cube-front {
-  background: linear-gradient(180deg, oklch(0.23 0.011 250), oklch(0.205 0.01 250));
+  background: linear-gradient(180deg, var(--tone-23-11), var(--tone-20p5-10));
   box-shadow:
-    inset 0 1px 2px oklch(0 0 0 / 0.35),
-    0 0.5px 0 oklch(0.135 0.008 250);
+    inset 0 1px 2px color-mix(in oklch, var(--shade) 35%, transparent),
+    0 0.5px 0 var(--tone-13p5-8);
 }
 .vkb-cube-top {
   transform: rotateX(90deg) translateZ(calc(var(--kh) / 2));
@@ -354,7 +354,7 @@
   text-align: center;
   font-size: var(--khint);
   line-height: 1;
-  color: oklch(0.55 0.012 250);
+  color: var(--ink-55-12);
   pointer-events: none;
 }
 .vkb-hint-multi {
@@ -398,7 +398,7 @@
   font-size: clamp(24px, 6cqi, 32px);
   font-weight: 600;
   box-shadow:
-    0 6px 18px oklch(0 0 0 / 0.7),
+    0 6px 18px color-mix(in oklch, var(--shade) 70%, transparent),
     inset 0 0 0 1px var(--work);
   pointer-events: none;
   z-index: 30;
@@ -410,9 +410,9 @@
   width: max-content;
   gap: clamp(3px, 0.8cqi, 5px);
   padding: clamp(3px, 0.8cqi, 5px);
-  background: oklch(0.21 0.015 250 / 0.97);
+  background: var(--tone-21-15-a97);
   box-shadow:
-    0 6px 18px oklch(0 0 0 / 0.7),
+    0 6px 18px color-mix(in oklch, var(--shade) 70%, transparent),
     inset 0 0 0 1px var(--line-strong);
 }
 .vkb-pop-left,
@@ -457,32 +457,32 @@
   font-weight: 600;
 }
 .vkb-key.active {
-  background: linear-gradient(180deg, oklch(0.23 0.011 250), oklch(0.205 0.01 250));
+  background: linear-gradient(180deg, var(--tone-23-11), var(--tone-20p5-10));
   transform: translateY(2px);
   box-shadow:
-    inset 0 1px 2px oklch(0 0 0 / 0.35),
-    0 0.5px 0 oklch(0.135 0.008 250);
+    inset 0 1px 2px color-mix(in oklch, var(--shade) 35%, transparent),
+    0 0.5px 0 var(--tone-13p5-8);
 }
 .vkb-mod {
-  background: linear-gradient(180deg, oklch(0.238 0.011 250), oklch(0.2 0.01 250));
-  color: oklch(0.72 0.01 250);
+  background: linear-gradient(180deg, var(--tone-23p8-11), var(--tone-20-10));
+  color: var(--ink-72-10);
 }
 .vkb-cube-key.swiped .vkb-cube-front,
 .vkb-cube-key.vkb-mod.on .vkb-cube-front,
 .vkb-cube-top,
 .vkb-key.swiped,
 .vkb-mod.on {
-  background: linear-gradient(180deg, oklch(0.56 0.14 250), oklch(0.46 0.13 250));
+  background: linear-gradient(180deg, var(--tone-56-140), var(--tone-46-130));
   color: var(--accent-fg);
   box-shadow:
     inset 0 1px 0 oklch(1 0 0 / 0.25),
-    inset 0 -1px 0 oklch(0 0 0 / 0.25),
-    0 2.5px 0 oklch(0.26 0.08 250),
-    0 3.5px 6px oklch(0 0 0 / 0.45);
+    inset 0 -1px 0 color-mix(in oklch, var(--shade) 25%, transparent),
+    0 2.5px 0 var(--tone-26-80),
+    0 3.5px 6px color-mix(in oklch, var(--shade) 45%, transparent);
 }
 .vkb-sc {
-  background: linear-gradient(180deg, oklch(0.26 0.026 158), oklch(0.21 0.022 158));
-  color: oklch(0.82 0.03 158);
+  background: linear-gradient(180deg, var(--tone-26-26-158), var(--tone-21-22-158));
+  color: var(--ink-82-30-158);
   font-family: var(--mono);
 }
 .vkb-sc svg {
@@ -490,7 +490,7 @@
   height: clamp(15px, 3.8cqi, 22px);
 }
 .vkb-key.vkb-sc.active {
-  background: linear-gradient(180deg, oklch(0.21 0.022 158), oklch(0.18 0.02 158));
+  background: linear-gradient(180deg, var(--tone-21-22-158), var(--tone-18-20-158));
 }
 .vkb-bottom {
   --bu: calc((100% - 27px) / 10);
@@ -510,16 +510,16 @@
 .vkb-return {
   flex: 0 0 calc(var(--bu) * 2 + 3px);
   width: calc(var(--bu) * 2 + 3px);
-  background: linear-gradient(180deg, oklch(0.32 0.055 250), oklch(0.26 0.05 250));
-  color: oklch(0.86 0.025 250);
+  background: linear-gradient(180deg, var(--tone-32-55), var(--tone-26-50));
+  color: var(--ink-86-25);
   box-shadow:
     inset 0 1px 0 oklch(1 0 0 / 0.16),
-    inset 0 -1px 0 oklch(0 0 0 / 0.28),
-    0 2.5px 0 oklch(0.16 0.03 250),
-    0 3.5px 4px oklch(0 0 0 / 0.45);
+    inset 0 -1px 0 color-mix(in oklch, var(--shade) 28%, transparent),
+    0 2.5px 0 var(--tone-16-30),
+    0 3.5px 4px color-mix(in oklch, var(--shade) 45%, transparent);
 }
 .vkb-return.active {
-  background: linear-gradient(180deg, oklch(0.26 0.05 250), oklch(0.22 0.045 250));
+  background: linear-gradient(180deg, var(--tone-26-50), var(--tone-22-45));
 }
 .vkb-bs {
   flex: 1 1 0;

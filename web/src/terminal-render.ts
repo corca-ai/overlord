@@ -3,11 +3,60 @@ import type { GhosttyCell, GhosttyTerminal } from 'ghostty-web';
 import type { Cell } from './protocol';
 import { cellWidth, graphemes, trimTrailingSpaces } from './ansi';
 import type { LinkSpan, ScreenRow } from './links';
+import type { Scheme } from './theme';
 
 export const FONT = 'Inconsolata Nerd Font Mono';
 export const FONT_STACK = `"${FONT}", "Noto Sans Symbols 2", monospace`;
-export const THEME = { background: '#0a0c0f', foreground: '#cfd5dc', cursor: '#cfd5dc' };
-export const CONFIG = { scrollbackLimit: 0, fgColor: 0xcfd5dc, bgColor: 0x0a0c0f };
+/** Terminal canvas colours per scheme; sRGB because the canvas and the wasm terminal take no oklch.
+ *  Dark is the original pair; light mirrors --termbg / --fg with an ANSI ramp dark enough for a pale ground. */
+const LIGHT_ANSI = [
+  0x24292f, 0xcf222e, 0x116329, 0x7d4e00, 0x0550ae, 0x8250df, 0x1b7c83, 0x656d76, 0x57606a, 0xa40e26, 0x1a7f37,
+  0x633c01, 0x0969da, 0x6639ba, 0x1b7c83, 0x424a53,
+];
+const ANSI_NAMES = [
+  'black',
+  'red',
+  'green',
+  'yellow',
+  'blue',
+  'magenta',
+  'cyan',
+  'white',
+  'brightBlack',
+  'brightRed',
+  'brightGreen',
+  'brightYellow',
+  'brightBlue',
+  'brightMagenta',
+  'brightCyan',
+  'brightWhite',
+] as const;
+const hex = (n: number): string => `#${n.toString(16).padStart(6, '0')}`;
+export interface TerminalColors {
+  theme: { background: string; foreground: string; cursor: string } & Partial<
+    Record<(typeof ANSI_NAMES)[number], string>
+  >;
+  config: { scrollbackLimit: number; fgColor: number; bgColor: number; palette?: number[] };
+}
+const DARK: TerminalColors = {
+  theme: { background: '#0a0c0f', foreground: '#cfd5dc', cursor: '#cfd5dc' },
+  config: { scrollbackLimit: 0, fgColor: 0xcfd5dc, bgColor: 0x0a0c0f },
+};
+const LIGHT: TerminalColors = {
+  theme: {
+    background: '#f8fafd',
+    foreground: '#1e2226',
+    cursor: '#1e2226',
+    ...Object.fromEntries(ANSI_NAMES.map((name, i) => [name, hex(LIGHT_ANSI[i] ?? 0)])),
+  },
+  config: { scrollbackLimit: 0, fgColor: 0x1e2226, bgColor: 0xf8fafd, palette: LIGHT_ANSI },
+};
+// One mode for the whole page, so the colours the preedit overlay paints are module state.
+let active = DARK;
+export function setTerminalScheme(scheme: Scheme): TerminalColors {
+  active = scheme === 'light' ? LIGHT : DARK;
+  return active;
+}
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]/g;
 export const strip = (s: string): string => s.replace(ANSI, '');
 const RULE = /^[\s─━═┄┈╌—_-]{8,}$/;
@@ -223,7 +272,7 @@ export function preeditBackground(cells: readonly GhosttyCell[], cols: number, x
   if (ref && (ref.flags & CELL_INVERSE) === 0 && (ref.bg_r || ref.bg_g || ref.bg_b)) {
     return `rgb(${ref.bg_r}, ${ref.bg_g}, ${ref.bg_b})`;
   }
-  return THEME.background;
+  return active.theme.background;
 }
 
 function drawPreeditCells(
@@ -262,12 +311,12 @@ export function paintPreedit(
   context.fillStyle = background;
   context.fillRect(0, 0, span * metrics.width, metrics.height);
   context.font = `${fontSize}px ${FONT_STACK}`;
-  context.fillStyle = THEME.foreground;
-  context.strokeStyle = THEME.foreground;
+  context.fillStyle = active.theme.foreground;
+  context.strokeStyle = active.theme.foreground;
   context.lineWidth = 1;
   drawPreeditCells(context, cells, metrics);
   if (used < span) {
-    context.fillStyle = THEME.cursor;
+    context.fillStyle = active.theme.cursor;
     context.fillRect(used * metrics.width, 0, Math.max(2, Math.floor(metrics.width * 0.15)), metrics.height);
   }
 }

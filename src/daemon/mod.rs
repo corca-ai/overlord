@@ -61,6 +61,8 @@ struct Http {
     tailnet_cache: Mutex<Option<(Instant, Value)>>,
     allowed_hosts: HashSet<String>,
     allowed_origins: HashSet<String>,
+    /// The origin of the board page named by `OVERLORD_BOARD`: the one site allowed to load the fonts from here.
+    board_origin: Option<String>,
     access: peer::Access,
 }
 
@@ -119,6 +121,9 @@ fn build_http(cfg: Config, states: States) -> Arc<Http> {
         tailnet_cache: Mutex::new(None),
         allowed_hosts,
         allowed_origins,
+        board_origin: http_util::configured_board()
+            .as_deref()
+            .and_then(http_util::board_origin),
     })
 }
 

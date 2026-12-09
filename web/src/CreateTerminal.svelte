@@ -67,7 +67,7 @@
 <style>
   dialog { position:fixed; top:var(--app-top,0px); bottom:calc(100% - var(--app-top,0px) - var(--app-height,100dvh)); width:min(420px,calc(100% - 24px)); max-height:calc(var(--app-height,100dvh) - 24px); margin:auto; padding:18px; border:1px solid var(--line-strong); border-radius:12px; background:var(--bg); color:var(--fg); font-family:var(--mono); font-size:calc(13px * var(--ui-scale, 1)); line-height:1.5; box-sizing:border-box; }
   dialog.inline { position:absolute; inset:16px; width:auto; max-height:calc(100% - 32px); margin:auto; }
-  dialog::backdrop { background:oklch(0 0 0 / 0.6); }
+  dialog::backdrop { background:color-mix(in oklch, var(--shade) 60%, transparent); }
   header { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
   h2 { font-family:var(--mono); font-weight:500; font-size:calc(17px * var(--ui-scale, 1)); line-height:1.3; margin:0; }
   header span { color:var(--dim); } header button { margin-left:auto; }

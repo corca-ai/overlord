@@ -27,13 +27,13 @@
 
 <style>
   .spark { position:relative; display:flex; align-items:baseline; min-width:0; font-family:var(--mono); font-size:calc(10px * var(--ui-scale, 1)); line-height:1; color:var(--dim); }
-  .plot { position:relative; flex:1; min-width:0; height:calc(22px * var(--ui-scale, 1)); box-sizing:border-box; background:oklch(0.155 0.008 250); overflow:hidden; }
-  .plot::after { content:''; position:absolute; inset:0; pointer-events:none; z-index:2; box-shadow:inset 1px 1px 2px oklch(0.08 0.006 250 / 0.85), inset -1px -1px 0 oklch(0.34 0.012 250 / 0.55); }
-  .k { position:absolute; top:2px; left:3px; z-index:1; font-family:var(--mono); font-weight:600; font-size:calc(8px * var(--ui-scale, 1)); line-height:1; color:var(--fg-muted); text-shadow:0 1px 2px oklch(0.15 0.01 250 / 0.85); pointer-events:none; }
+  .plot { position:relative; flex:1; min-width:0; height:calc(22px * var(--ui-scale, 1)); box-sizing:border-box; background:var(--tone-15p5-8); overflow:hidden; }
+  .plot::after { content:''; position:absolute; inset:0; pointer-events:none; z-index:2; box-shadow:inset 1px 1px 2px color-mix(in oklch, var(--shade) 85%, transparent), inset -1px -1px 0 var(--tone-34-12-a55); }
+  .k { position:absolute; top:2px; left:3px; z-index:1; font-family:var(--mono); font-weight:600; font-size:calc(8px * var(--ui-scale, 1)); line-height:1; color:var(--fg-muted); text-shadow:0 1px 2px var(--tone-15-10-a85); pointer-events:none; }
   .k-short { display:none; }
   :global([data-side='compact']) .k-full { display:none; }
   :global([data-side='compact']) .k-short { display:inline; }
   svg { display:block; width:100%; height:100%; }
-  .a { fill:oklch(0.46 0.013 250); }
+  .a { fill:var(--tone-46-13); }
   .stale { opacity:.4; }
 </style>

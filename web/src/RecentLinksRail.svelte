@@ -179,10 +179,10 @@
     height: 22px;
     max-width: 185px;
     padding: 0 8px;
-    border: 1px solid oklch(1 0 0 / 0.11);
+    border: 1px solid var(--edge);
     border-radius: 999px;
-    background: oklch(0.23 0.01 250);
-    color: oklch(0.84 0.01 250);
+    background: var(--tone-23-10);
+    color: var(--ink-84-10);
     font:
       500 11.5px / 1 -apple-system,
       system-ui,
@@ -200,9 +200,9 @@
     max-width: 210px;
   }
   .recent-link-chip.is-current {
-    background: oklch(0.66 0.24 256 / 0.14);
-    border-color: oklch(0.66 0.24 256 / 0.42);
-    color: oklch(0.9 0.04 256);
+    background: var(--tone-66-240-256-a14);
+    border-color: var(--tone-66-240-256-a42);
+    color: var(--ink-90-40-256);
   }
   .recent-link-chip.is-fresh {
     animation:
@@ -227,27 +227,27 @@
   @keyframes chip-cool {
     0%,
     18% {
-      background: oklch(0.66 0.24 256 / 0.42);
+      background: var(--tone-66-240-256-a42);
       border-color: var(--ind-check);
-      color: oklch(0.97 0.015 256);
+      color: var(--ink-97-15-256);
     }
     100% {
-      background: oklch(0.23 0.01 250);
-      border-color: oklch(1 0 0 / 0.11);
-      color: oklch(0.84 0.01 250);
+      background: var(--tone-23-10);
+      border-color: var(--edge);
+      color: var(--ink-84-10);
     }
   }
   @keyframes chip-cool-current {
     0%,
     18% {
-      background: oklch(0.66 0.24 256 / 0.42);
+      background: var(--tone-66-240-256-a42);
       border-color: var(--ind-check);
-      color: oklch(0.97 0.015 256);
+      color: var(--ink-97-15-256);
     }
     100% {
-      background: oklch(0.66 0.24 256 / 0.14);
-      border-color: oklch(0.66 0.24 256 / 0.42);
-      color: oklch(0.9 0.04 256);
+      background: var(--tone-66-240-256-a14);
+      border-color: var(--tone-66-240-256-a42);
+      color: var(--ink-90-40-256);
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -257,7 +257,7 @@
     }
   }
   .recent-link-chip:active {
-    background: oklch(0.29 0.015 250);
+    background: var(--tone-29-15);
   }
   .recent-link-chip svg {
     flex: none;

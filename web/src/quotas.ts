@@ -204,8 +204,8 @@ export function quotaColors(_windows: readonly QuotaWindow[], now: number): (win
   return (window) => {
     const score = quotaHeadroom(window, now);
     if (score === null) return 'var(--dim)';
-    if (score < 0.8) return 'oklch(0.60 0.085 28)';
-    if (score > 1.25) return 'oklch(0.60 0.085 225)';
-    return 'oklch(0.56 0.008 250)';
+    if (score < 0.8) return 'var(--quota-low)';
+    if (score > 1.25) return 'var(--quota-high)';
+    return 'var(--quota-even)';
   };
 }

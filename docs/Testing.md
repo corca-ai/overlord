@@ -14,6 +14,7 @@ Verification combines fast Rust and TypeScript unit tests, an inert Design Atlas
 ## Visual verification (Design Atlas)
 
 - Open `/design` on a running daemon or `http://127.0.0.1:5173/design.html` under `npm run dev` to inspect production Svelte components rendered with privacy-safe fixtures from [`web/src/design-fixtures.ts`](../web/src/design-fixtures.ts).
+- The atlas follows the device's light/dark setting; the topbar toggle (or `?theme=light|dark|system`) switches it, and the `light-dark` area renders the same specimens in a light and a dark frame at once through scoped `data-theme` containers.
 - Pass `?only=<panel>` (e.g. `dashboard`, `keyboard-arc`, `markdown-preview`, `settings`) to isolate a panel and `&capture=1` for clean screenshot framing.
 
 ## Git hooks and CI

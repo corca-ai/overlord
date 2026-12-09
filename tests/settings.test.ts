@@ -9,6 +9,7 @@ import {
   saveLocalSettings,
   syncSettingsAcrossHosts,
 } from '../web/src/settings';
+import { resolveScheme } from '../web/src/theme';
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -67,6 +68,7 @@ test('loadLocalSettings falls back to defaults and clamps out-of-range mobile & 
       desktopEditorFontSize: 9,
       desktopEditorLineHeight: 2,
       mobileRail: true,
+      theme: 'system',
       voiceHosts: '',
       voiceLanguage: '',
       voiceKeywords: '',
@@ -149,4 +151,22 @@ test('syncSettingsAcrossHosts adopts newest host timestamp and replicates to sta
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test('theme normalizes to system, light or dark and survives the local round trip', async () => {
+  await withStorage(() => {
+    for (const theme of ['system', 'light', 'dark'] as const) {
+      saveLocalSettings({ ...DEFAULT_SETTINGS, theme, updatedAt: 7 });
+      assert.equal(loadLocalSettings().theme, theme);
+    }
+    localStorage.setItem('overlord:settings', JSON.stringify({ theme: 'sepia' }));
+    assert.equal(loadLocalSettings().theme, 'system');
+  });
+});
+
+test('resolveScheme follows the device only in system mode', () => {
+  assert.equal(resolveScheme('system', true), 'light');
+  assert.equal(resolveScheme('system', false), 'dark');
+  assert.equal(resolveScheme('light', false), 'light');
+  assert.equal(resolveScheme('dark', true), 'dark');
 });

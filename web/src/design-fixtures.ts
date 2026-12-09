@@ -302,7 +302,8 @@ export const ATLAS_HTML_SHOWN: Shown = {
 interface TokenSwatch {
   name: string;
   role: string;
-  spec: string;
+  dark: string;
+  light: string;
 }
 
 interface TokenGroup {
@@ -314,36 +315,41 @@ export const ATLAS_TOKEN_GROUPS: readonly TokenGroup[] = [
   {
     title: 'Neutral Surface & Ink Ladder',
     tokens: [
-      { name: '--termbg', role: 'Terminal canvas', spec: 'oklch(0.155 0.008 250)' },
-      { name: '--bg', role: 'App background', spec: 'oklch(0.175 0.009 250)' },
-      { name: '--row', role: 'Row surface', spec: 'oklch(0.205 0.011 250)' },
-      { name: '--surface', role: 'Control surface', spec: 'oklch(0.24 0.013 250)' },
-      { name: '--surface-hi', role: 'Hover / elevated', spec: 'oklch(0.285 0.015 250)' },
-      { name: '--line', role: 'Hairline divider', spec: 'oklch(0.265 0.013 250)' },
-      { name: '--line-strong', role: 'Frame border', spec: 'oklch(0.355 0.017 250)' },
-      { name: '--dim', role: 'Secondary ink', spec: 'oklch(0.62 0.013 250)' },
-      { name: '--fg-muted', role: 'Muted ink', spec: 'oklch(0.79 0.01 250)' },
-      { name: '--fg', role: 'Primary ink', spec: 'oklch(0.925 0.008 250)' },
+      { name: '--termbg', role: 'Terminal canvas', dark: 'oklch(0.155 0.008 250)', light: 'oklch(0.985 0.004 250)' },
+      { name: '--bg', role: 'App background', dark: 'oklch(0.175 0.009 250)', light: 'oklch(0.965 0.006 250)' },
+      { name: '--row', role: 'Row surface', dark: 'oklch(0.205 0.011 250)', light: 'oklch(0.94 0.008 250)' },
+      { name: '--surface', role: 'Control surface', dark: 'oklch(0.24 0.013 250)', light: 'oklch(0.915 0.01 250)' },
+      {
+        name: '--surface-hi',
+        role: 'Hover / elevated',
+        dark: 'oklch(0.285 0.015 250)',
+        light: 'oklch(0.885 0.012 250)',
+      },
+      { name: '--line', role: 'Hairline divider', dark: 'oklch(0.265 0.013 250)', light: 'oklch(0.9 0.01 250)' },
+      { name: '--line-strong', role: 'Frame border', dark: 'oklch(0.355 0.017 250)', light: 'oklch(0.8 0.014 250)' },
+      { name: '--dim', role: 'Secondary ink', dark: 'oklch(0.62 0.013 250)', light: 'oklch(0.46 0.013 250)' },
+      { name: '--fg-muted', role: 'Muted ink', dark: 'oklch(0.79 0.01 250)', light: 'oklch(0.38 0.012 250)' },
+      { name: '--fg', role: 'Primary ink', dark: 'oklch(0.925 0.008 250)', light: 'oklch(0.22 0.01 250)' },
     ],
   },
   {
     title: 'Semantic Accents & Indicators',
     tokens: [
-      { name: '--work', role: 'Active / focus', spec: 'oklch(0.7 0.16 250)' },
-      { name: '--ind-check', role: 'Unseen triangle', spec: 'oklch(0.66 0.24 256)' },
-      { name: '--ind-work', role: 'Working bar', spec: 'oklch(0.68 0.17 150)' },
-      { name: '--need', role: 'Needs attention', spec: 'oklch(0.79 0.16 75)' },
-      { name: '--err', role: 'Error / offline', spec: 'oklch(0.7 0.17 25)' },
-      { name: '--accent-bg', role: 'Primary action', spec: 'oklch(0.56 0.16 250)' },
+      { name: '--work', role: 'Active / focus', dark: 'oklch(0.7 0.16 250)', light: 'oklch(0.45 0.17 250)' },
+      { name: '--ind-check', role: 'Unseen triangle', dark: 'oklch(0.66 0.24 256)', light: 'oklch(0.55 0.22 256)' },
+      { name: '--ind-work', role: 'Working bar', dark: 'oklch(0.68 0.17 150)', light: 'oklch(0.5 0.15 150)' },
+      { name: '--need', role: 'Needs attention', dark: 'oklch(0.79 0.16 75)', light: 'oklch(0.48 0.12 75)' },
+      { name: '--err', role: 'Error / offline', dark: 'oklch(0.7 0.17 25)', light: 'oklch(0.5 0.19 25)' },
+      { name: '--accent-bg', role: 'Primary action', dark: 'oklch(0.32 0.075 250)', light: 'oklch(0.52 0.15 250)' },
     ],
   },
   {
     title: 'Agent Identity Hues',
     tokens: [
-      { name: '--agent-claude', role: 'Claude Code', spec: 'oklch(0.66 0.06 45)' },
-      { name: '--agent-codex', role: 'Codex CLI', spec: 'oklch(0.66 0.06 168)' },
-      { name: '--agent-agy', role: 'Antigravity', spec: 'oklch(0.66 0.06 245)' },
-      { name: '--agent-pi', role: 'Pi Agent', spec: 'oklch(0.66 0.06 300)' },
+      { name: '--agent-claude', role: 'Claude Code', dark: 'oklch(0.66 0.06 45)', light: 'oklch(0.5 0.09 45)' },
+      { name: '--agent-codex', role: 'Codex CLI', dark: 'oklch(0.66 0.06 168)', light: 'oklch(0.5 0.09 168)' },
+      { name: '--agent-agy', role: 'Antigravity', dark: 'oklch(0.66 0.06 245)', light: 'oklch(0.5 0.09 245)' },
+      { name: '--agent-pi', role: 'Pi Agent', dark: 'oklch(0.66 0.06 300)', light: 'oklch(0.5 0.09 300)' },
     ],
   },
 ];

@@ -369,13 +369,13 @@
     opacity: 0.45;
   }
   .voice-btn.stop {
-    background: oklch(0.56 0.19 25);
-    border-color: oklch(0.64 0.19 25);
-    color: oklch(0.98 0 0);
+    background: var(--tone-56-190-25);
+    border-color: var(--tone-64-190-25);
+    color: var(--ink-98-0-0);
   }
   .voice-btn.send {
-    background: oklch(0.54 0.14 250);
-    border-color: oklch(0.66 0.15 250);
+    background: var(--tone-54-140);
+    border-color: var(--tone-66-150);
     color: var(--accent-fg);
   }
   .voice-btn.close {
@@ -405,7 +405,7 @@
     box-sizing: border-box;
   }
   .voice-ime {
-    background: oklch(0.38 0.1 250);
+    background: var(--tone-38-100);
     color: var(--accent-fg);
     border-radius: 2px;
     text-decoration: underline;
@@ -415,7 +415,7 @@
     width: 2px;
     height: 1.15em;
     margin: 0 -1px -0.2em;
-    background: oklch(0.72 0.16 250);
+    background: var(--tone-72-160);
     vertical-align: baseline;
     animation: voice-blink 1s step-end infinite;
   }
@@ -445,12 +445,12 @@
     opacity: 1;
   }
   .voice-textarea::selection {
-    background: oklch(0.54 0.14 250 / 0.35);
+    background: var(--tone-54-140-a35);
     color: transparent;
   }
   .voice-textarea:focus {
     outline: none;
-    border-color: oklch(0.62 0.14 250);
+    border-color: var(--tone-62-140);
   }
   @keyframes voice-blink {
     0%, 50% { opacity: 1; }

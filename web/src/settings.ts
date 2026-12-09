@@ -1,5 +1,6 @@
 // User settings persisted locally and synchronized across all Overlord hosts.
 import { api, headers, record } from './protocol';
+import { DEFAULT_THEME, normalizeTheme, type ThemeMode } from './theme';
 
 export interface TypographySettings {
   uiScale: number;
@@ -16,6 +17,7 @@ export interface AppSettings extends TypographySettings {
   desktopEditorFontSize: number;
   desktopEditorLineHeight: number;
   mobileRail: boolean;
+  theme: ThemeMode;
   voiceHosts: string;
   voiceLanguage: string;
   voiceKeywords: string;
@@ -38,6 +40,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   desktopEditorFontSize: DEFAULT_TYPOGRAPHY.editorFontSize,
   desktopEditorLineHeight: DEFAULT_TYPOGRAPHY.editorLineHeight,
   mobileRail: true,
+  theme: DEFAULT_THEME,
   voiceHosts: '',
   voiceLanguage: '',
   voiceKeywords: '',
@@ -106,6 +109,7 @@ function normalizeSettings(raw: unknown): AppSettings {
     desktopEditorFontSize: desktop.editorFontSize,
     desktopEditorLineHeight: desktop.editorLineHeight,
     mobileRail,
+    theme: normalizeTheme(obj['theme']),
     voiceHosts: strField(obj, 'voice_hosts', 'voiceHosts', 256),
     voiceLanguage: strField(obj, 'voice_language', 'voiceLanguage', 32),
     voiceKeywords: strField(obj, 'voice_keywords', 'voiceKeywords', 2048),
@@ -176,6 +180,7 @@ function toWireBody(s: AppSettings): string {
     desktop_editor_font_size: s.desktopEditorFontSize,
     desktop_editor_line_height: s.desktopEditorLineHeight,
     mobile_rail: s.mobileRail,
+    theme: s.theme,
     voice_hosts: s.voiceHosts,
     voice_language: s.voiceLanguage,
     voice_keywords: s.voiceKeywords,

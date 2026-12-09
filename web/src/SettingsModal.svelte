@@ -9,6 +9,7 @@
     type TypographySettings,
   } from './settings';
   import { errorMessage } from './protocol';
+  import { THEME_MODES, type ThemeMode } from './theme';
   import { onEscapeCapture } from './dom-guards';
   import ExtensionsPanel from './ExtensionsPanel.svelte';
   import VoiceSettings from './VoiceSettings.svelte';
@@ -201,6 +202,11 @@
     onchange(patchTypography(settings, editingDesktop, { [spec.key]: value }));
   }
 
+  const THEME_LABEL: Record<ThemeMode, string> = { system: 'System', light: 'Light', dark: 'Dark' };
+  function setTheme(theme: ThemeMode): void {
+    if (theme !== settings.theme) onchange({ ...settings, theme, updatedAt: Date.now() });
+  }
+
   function toggleMobileRail(): void {
     onchange({ ...settings, mobileRail: !settings.mobileRail, updatedAt: Date.now() });
   }
@@ -288,6 +294,18 @@
             </button>
           </div>
 
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-title">Appearance</span>
+              <span class="setting-sub">System follows this device</span>
+            </div>
+            <div class="theme-seg" role="group" aria-label="Appearance">
+              {#each THEME_MODES as mode (mode)}
+                <button type="button" class:active={settings.theme === mode} aria-pressed={settings.theme === mode} onclick={() => { setTheme(mode); }}>{THEME_LABEL[mode]}</button>
+              {/each}
+            </div>
+          </div>
+
           {#if !editingDesktop}
             <div class="setting-row">
               <div class="setting-info">
@@ -347,9 +365,9 @@
 </div>
 
 <style>
-  .settings-backdrop { position:fixed; inset:0; z-index:200; display:flex; align-items:center; justify-content:center; padding:16px; background:oklch(0 0 0 / 0.55); }
+  .settings-backdrop { position:fixed; inset:0; z-index:200; display:flex; align-items:center; justify-content:center; padding:16px; background:color-mix(in oklch, var(--shade) 55%, transparent); }
   .settings-backdrop.mobile { padding:0; background:var(--bg); }
-  .settings-dialog { width:100%; max-width:min(420px, 100%); max-height:calc(100dvh - 32px); display:flex; flex-direction:column; border:1px solid var(--line-strong); border-radius:12px; background:var(--bg); color:var(--fg); font-family:var(--mono); box-shadow:0 16px 40px oklch(0 0 0 / 0.55); overflow:hidden; }
+  .settings-dialog { width:100%; max-width:min(420px, 100%); max-height:calc(100dvh - 32px); display:flex; flex-direction:column; border:1px solid var(--line-strong); border-radius:12px; background:var(--bg); color:var(--fg); font-family:var(--mono); box-shadow:0 16px 40px color-mix(in oklch, var(--shade) 55%, transparent); overflow:hidden; }
   .settings-dialog.desktop { max-width:min(760px, calc(100vw - 48px)); height:min(620px, calc(100dvh - 48px)); max-height:calc(100dvh - 48px); }
   .settings-backdrop.mobile .settings-dialog { height:100%; max-width:none; max-height:none; border:0; border-radius:0; box-shadow:none; }
   .settings-head { flex:none; display:flex; align-items:center; justify-content:space-between; padding:12px 14px; border-bottom:1px solid var(--line); }
@@ -375,7 +393,10 @@
   .setting-title { font-family:var(--mono); font-weight:600; font-size:calc(13px * var(--ui-scale, 1)); line-height:1.3; color:var(--fg); }
   .setting-sub { font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1.3; color:var(--dim); }
   .push-toggle { flex:none; min-height:32px; padding:0 11px; border-radius:7px; background:var(--surface); color:var(--fg-muted); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; gap:6px; }
-  .push-toggle.active { background:oklch(0.32 0.06 250); color:var(--work); box-shadow:inset 0 0 0 1px oklch(0.70 0.16 250 / 0.45); }
+  .push-toggle.active { background:var(--tone-32-60); color:var(--work); box-shadow:inset 0 0 0 1px var(--tone-70-160-a45); }
+  .theme-seg { flex:none; display:inline-flex; gap:2px; padding:2px; border-radius:8px; background:var(--termbg); border:1px solid var(--line); }
+  .theme-seg button { min-height:28px; padding:0 9px; border-radius:6px; background:transparent; color:var(--dim); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; }
+  .theme-seg button.active { background:var(--surface); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line-strong); }
   .stepper { flex:none; display:inline-flex; align-items:center; gap:4px; }
   .stepper button { width:32px; height:32px; border-radius:7px; background:var(--surface); color:var(--fg); font-family:var(--mono); font-weight:700; font-size:calc(15px * var(--ui-scale, 1)); line-height:1; display:flex; align-items:center; justify-content:center; }
   .stepper button:disabled { opacity:0.35; }
@@ -385,5 +406,5 @@
   .sync-note { flex:1; min-width:0; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1.2; color:var(--dim); }
   .reset-btn { flex:none; min-height:28px; padding:0 10px; border-radius:6px; background:var(--surface); color:var(--fg-muted); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1; }
   .reset-btn:disabled { opacity:0.35; }
-  .danger-armed { background:oklch(0.52 0.19 25); color:oklch(0.98 0 0); }
+  .danger-armed { background:var(--tone-52-190-25); color:var(--ink-98-0-0); }
 </style>

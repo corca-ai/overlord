@@ -159,7 +159,7 @@
   .ext-cmd { color:var(--fg-muted); }
   .ext-err { font-size:calc(11px * var(--ui-scale, 1)); color:var(--err-fg); overflow-wrap:anywhere; }
   .ext-toggle { flex:none; min-height:28px; padding:0 10px; border-radius:6px; background:var(--surface); color:var(--fg-muted); font-weight:600; font-size:calc(11px * var(--ui-scale, 1)); }
-  .ext-toggle.active { background:oklch(0.32 0.06 250); color:var(--work); box-shadow:inset 0 0 0 1px oklch(0.70 0.16 250 / 0.45); }
+  .ext-toggle.active { background:var(--tone-32-60); color:var(--work); box-shadow:inset 0 0 0 1px var(--tone-70-160-a45); }
   .ext-field { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:calc(11px * var(--ui-scale, 1)); color:var(--fg-muted); }
   .ext-input-wrap { display:inline-flex; align-items:center; gap:6px; min-width:0; }
   .ext-field input[type='text'], .ext-field input[type='password'], .ext-field input[type='number'] { width:148px; min-height:26px; padding:2px 6px; border:1px solid var(--line); border-radius:5px; background:var(--termbg); color:var(--fg); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); }

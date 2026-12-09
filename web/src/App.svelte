@@ -11,6 +11,7 @@
   import FilePage from './FilePage.svelte';
   import { mergeVisiblePages, touchWarmPanes } from './warm-panes';
   import { attachSplitHandle, clampSideWidth, DEFAULT_SIDE_WIDTH, loadSideWidth, RAIL_SIDE_WIDTH, saveSideWidth, sidebarMode } from './split-pane';
+  import { followTheme } from './theme';
   import { activeTypography, loadLocalSettings, pushSettingsToHosts, saveLocalSettings, syncSettingsAcrossHosts, type AppSettings } from './settings';
   import { releaseStickyViewports } from './live-screen';
   import { cubeEase } from './swipe-motion';
@@ -385,6 +386,7 @@
     return h;
   }
 
+  $effect(() => followTheme(settings.theme));
   let settingsPushSeq = 0;
   function updateSettings(next: AppSettings): void {
     settings = next;
@@ -591,6 +593,6 @@
   .list-toolbar.pinned { margin-top:0; padding:5px var(--sr) max(5px, var(--sb)) var(--sl); background:var(--bg); }
   .list-toolbar.rail-stack { flex-direction:column; gap:6px; padding:6px 0; }
   .list-tool { width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:7px; background:var(--row); color:var(--dim); }
-  .list-tool.active { background:oklch(0.28 0.05 250); color:var(--work); }
+  .list-tool.active { background:var(--tone-28-50); color:var(--work); }
   .list-tool:active { background:var(--surface-hi); color:var(--fg); }
 </style>
