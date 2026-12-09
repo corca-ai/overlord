@@ -22,7 +22,7 @@
     onclose: () => void;
     onsave?: (path: string, content: string, expectedEtag?: string, force?: boolean) => Promise<SaveResult>;
     onreload?: (path: string) => Promise<{ text: string; etag: string }>;
-    onopenfile?: (path: string) => void;
+    onopenfile?: (path: string, startPreview?: boolean) => void;
     oneditor?: (handle: EditorHandle | null) => void;
     oneditmode?: (active: boolean) => void;
     onpreviewchange?: (previewing: boolean) => void;
@@ -90,13 +90,13 @@
   function handleExtOpenFile(reqPath: string): void {
     if (dirty) { confirmDiscard = true; return; }
     const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
-    if (safe) onopenfile?.(safe);
+    if (safe) onopenfile?.(safe, previewing);
   }
   function openWikilink(target: string): void {
     if (dirty) { confirmDiscard = true; return; }
     const withExt = /\.[a-z0-9]{1,8}$/i.test(target) ? target : `${target}.md`;
     const safe = resolveSafeOpenPath(withExt, shown.path, cwd) ?? (cwd ? resolveSafeOpenPath(withExt, `${cwd.replace(/\/+$/, '')}/_`, cwd) : null);
-    if (safe) onopenfile?.(safe);
+    if (safe) onopenfile?.(safe, previewing);
   }
   function setInspect(next: boolean, fromTerminal = false): void {
     if (!htmlRendered) { inspecting = false; return; }
