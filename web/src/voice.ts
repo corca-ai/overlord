@@ -33,7 +33,9 @@ export const VOICE_LANGUAGES: readonly { value: string; label: string }[] = [
   { value: 'Chinese', label: 'Chinese' },
 ];
 
-const MAX_CONTEXT_CHARS = 1500;
+const MAX_CONTEXT_CHARS = 1000;
+const MAX_REQUEST_SNIPPET = 150;
+const MAX_RESPONSE_SNIPPET = 100;
 
 export function parseVoiceHostList(raw: string): string[] {
   const seen = new Set<string>();
@@ -85,7 +87,17 @@ function collectDynamicTerms(session: Session | null): string[] {
   return terms;
 }
 
-export function buildVoiceContext(keywords: string, session: Session | null): string {
+function cleanSnippet(raw: string | null | undefined, maxChars: number): string {
+  if (!raw) return '';
+  const stripped = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[`*_#>-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripped.length <= maxChars ? stripped : stripped.slice(0, maxChars).trimEnd();
+}
+
+export function buildVoiceContext(keywords: string, session: Session | null, recentSent = ''): string {
   const raw = [...keywords.split(/[\n,]+/), ...collectDynamicTerms(session)];
   const seen = new Set<string>();
   const kept: string[] = [];
@@ -100,7 +112,13 @@ export function buildVoiceContext(keywords: string, session: Session | null): st
     kept.push(term);
     length = nextLen;
   }
-  return kept.join(', ');
+  const parts: string[] = [];
+  if (kept.length > 0) parts.push(kept.join(', '));
+  const req = cleanSnippet(recentSent || session?.latestRequest, MAX_REQUEST_SNIPPET);
+  const res = cleanSnippet(session?.latestResponse, MAX_RESPONSE_SNIPPET);
+  if (req) parts.push(req);
+  if (res) parts.push(res);
+  return parts.join('\n').slice(0, MAX_CONTEXT_CHARS);
 }
 
 export async function discoverVoiceHosts(

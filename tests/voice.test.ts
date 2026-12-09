@@ -49,7 +49,7 @@ test('pickVoiceTargets honors configured host order, filters offline, and rotate
   );
 });
 
-test('buildVoiceContext merges user keywords with dynamic session terms and deduplicates', () => {
+test('buildVoiceContext merges keywords, dynamic terms, and prefers actually sent text over latestRequest', () => {
   const session = {
     cwd: '/workspace/overlord',
     branch: 'feat/voice',
@@ -59,7 +59,18 @@ test('buildVoiceContext merges user keywords with dynamic session terms and dedu
   } as unknown as Session;
 
   const ctx = buildVoiceContext('Overlord, Qwen3-ASR\ntmux', session);
-  assert.equal(ctx, 'Overlord, Qwen3-ASR, tmux, feat/voice, claude, VoiceComposer.svelte, voice.ts');
+  assert.equal(
+    ctx,
+    [
+      'Overlord, Qwen3-ASR, tmux, feat/voice, claude, VoiceComposer.svelte, voice.ts',
+      'Update VoiceComposer.svelte and voice.ts',
+      'Edited voice.ts and overlord config',
+    ].join('\n'),
+  );
+
+  const withSent = buildVoiceContext('Overlord', session, '내가 수정해서 보낸 최종 텍스트');
+  assert.ok(withSent.includes('\n내가 수정해서 보낸 최종 텍스트\n'));
+  assert.ok(!withSent.includes('Update VoiceComposer.svelte'));
 });
 
 test('composer text and key helpers support insertion, backspace, navigation, and escape', () => {

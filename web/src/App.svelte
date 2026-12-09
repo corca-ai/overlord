@@ -32,9 +32,14 @@
   let stopped = false;
   let routeFile = $state<FileRoute | null>(null), routeDrawer = $state<DrawerRoute | null>(null); const paneFiles = new Map<string, FileRoute>(), savedFile = (h: string, p: string): FileRoute | null => paneFiles.get(h + '|' + p) ?? null;
   let settings = $state<AppSettings>(loadLocalSettings()), settingsOpen = $state(false), syncNote = $state('');
-  let voiceOpen = $state(false), voiceRef = $state<VoiceComposer>();
+  let voiceOpen = $state(false), voiceRef = $state<VoiceComposer>(), voiceLastSent = $state<Record<string, string>>({});
   const hostSummaries = $derived(hosts.map((h) => ({ name: h.name, url: h.url, online: isHostOnline(h) })));
-  function sendVoice(value: string): void { voiceOpen = false; activeVkb()?.text(value, false); activeVkb()?.key('Enter'); }
+  function sendVoice(value: string): void {
+    voiceOpen = false;
+    if (selected) voiceLastSent = { ...voiceLastSent, [selected.host.name + '|' + selected.pane]: value };
+    activeVkb()?.text(value, false);
+    activeVkb()?.key('Enter');
+  }
   const mobileRailActive = $derived(!wide && settings.mobileRail && selected !== null);
   const listVisible = $derived(wide || mobileRailActive || selected === null);
   let sideWidth = $state<number | null>(loadSideWidth());
@@ -552,6 +557,7 @@
   <div class="vkb-dock">
     {#if voiceOpen}
       <VoiceComposer bind:this={voiceRef} hosts={hostSummaries} voiceHosts={settings.voiceHosts} language={settings.voiceLanguage} keywords={settings.voiceKeywords}
+        recentSent={voiceLastSent[selected.host.name + '|' + selected.pane] ?? ''}
         session={hostData[selected.host.name]?.sessions.find((s) => s.pane === selected?.pane) ?? null}
         onflush={() => { vkb?.flush(); }} onsend={sendVoice} onclose={() => { voiceOpen = false; }} />
     {/if}

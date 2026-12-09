@@ -22,13 +22,14 @@
     voiceHosts: string;
     language: string;
     keywords: string;
+    recentSent?: string;
     session: Session | null;
     onflush?: () => void;
     onsend: (text: string) => void;
     onclose: () => void;
   }
 
-  let { hosts, voiceHosts, language, keywords, session, onflush, onsend, onclose }: Props = $props();
+  let { hosts, voiceHosts, language, keywords, recentSent = '', session, onflush, onsend, onclose }: Props = $props();
 
   type Phase = 'idle' | 'recording' | 'finalizing';
   let phase = $state<Phase>('idle');
@@ -147,7 +148,7 @@
     try {
       const discovered = await discoverVoiceHosts(hosts);
       const targets = pickVoiceTargets(discovered, voiceHosts, rrIndex++);
-      const context = buildVoiceContext(keywords, session);
+      const context = buildVoiceContext(keywords, session, recentSent);
       const handle = await startVoiceStream(
         targets,
         { language, context },
