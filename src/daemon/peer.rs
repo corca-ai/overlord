@@ -60,14 +60,31 @@ fn owner(table: &str, client: SocketAddr, port: u16) -> Option<u32> {
     }
 }
 
-/// Whether the client the proxy forwards for is this machine itself. The proxy sets
-/// `X-Forwarded-For` to the address the connection came from and discards any value
-/// the client sent, and only an address of this machine can be bound here.
-fn same_host(forwarded: &str) -> bool {
-    let source = forwarded.rsplit(',').next().unwrap_or_default().trim();
-    source
-        .parse::<IpAddr>()
-        .is_ok_and(|ip| std::net::UdpSocket::bind((ip, 0)).is_ok())
+/// Whether `ip` is an address Tailscale gives a node: 100.64.0.0/10 or fd7a:115c:a1e0::/48.
+fn tailnet(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip.octets()[0] == 100 && ip.octets()[1] & 0xC0 == 64,
+        IpAddr::V6(ip) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
+}
+
+/// Whether `ip` is an address of this machine: only those can be bound here.
+fn own_address(ip: IpAddr) -> bool {
+    std::net::UdpSocket::bind((ip, 0)).is_ok()
+}
+
+/// Why the client the proxy forwards for is not another node of the tailnet. The proxy
+/// sets `X-Forwarded-For` to the address the connection came from and discards any
+/// value the client sent. An address of this machine is some local user; an address
+/// outside the tailnet's ranges is a container or a virtual machine on it, which has
+/// an address that cannot be bound here, or something that never crossed the tailnet.
+fn source_refusal(forwarded: Option<&str>, own: impl Fn(IpAddr) -> bool) -> Option<&'static str> {
+    let source = forwarded?.rsplit(',').next().unwrap_or_default().trim();
+    match source.parse::<IpAddr>() {
+        Ok(ip) if own(ip) => Some("local user not allowed"),
+        Ok(ip) if tailnet(ip) => None,
+        _ => Some("source is not a tailnet address"),
+    }
 }
 
 fn parse_logins(list: &str) -> Vec<String> {
@@ -134,13 +151,15 @@ impl Access {
         }
     }
 
-    /// A proxied request that began on this machine comes from some local user the
-    /// proxy cannot tell apart, and carries the machine owner's login whoever sent it.
-    fn local_through_proxy(&self, peer: &Peer, forwarded: Option<&str>) -> bool {
+    /// The proxy is believed only for another node of the tailnet. A request that began
+    /// on this machine comes from some local user the proxy cannot tell apart, and
+    /// carries the machine owner's login whoever sent it. One without `X-Forwarded-For`
+    /// did not pass the HTTP proxy at all, and nothing says where it began.
+    fn proxy_refusal(peer: &Peer, forwarded: Option<&str>) -> Option<&'static str> {
         match (peer, forwarded) {
-            (Peer::Proxy, Some(forwarded)) => same_host(forwarded),
-            (Peer::Proxy, None) => !self.logins.is_empty(),
-            _ => false,
+            (Peer::Proxy, None) => Some("proxied request names no source"),
+            (Peer::Proxy, forwarded) => source_refusal(forwarded, own_address),
+            _ => None,
         }
     }
 
@@ -153,10 +172,7 @@ impl Access {
         forwarded: Option<&str>,
     ) -> Option<&'static str> {
         let peer = self.classify(client);
-        if self.local_through_proxy(&peer, forwarded) {
-            return Some("local user not allowed");
-        }
-        self.admits(&peer, login).err()
+        Self::proxy_refusal(&peer, forwarded).or_else(|| self.admits(&peer, login).err())
     }
 }
 
@@ -246,31 +262,84 @@ mod tests {
     }
 
     #[test]
-    fn a_proxied_request_that_began_on_this_machine_is_a_local_user() {
-        assert!(same_host("127.0.0.1"));
-        assert!(same_host("192.0.2.7, ::1"), "the proxy's own entry is the last one");
-        assert!(
-            !same_host("192.0.2.7"),
-            "an address of another machine cannot be bound here"
-        );
-        assert!(!same_host("127.0.0.1, 192.0.2.7"));
-        assert!(!same_host("") && !same_host("somewhere"));
+    fn tailnet_addresses_are_the_two_ranges_and_nothing_beside_them() {
+        let is = |ip: &str| tailnet(ip.parse().unwrap());
+        for inside in [
+            "100.64.0.0",
+            "100.100.100.100",
+            "100.127.255.255",
+            "fd7a:115c:a1e0::",
+            "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff",
+            "::ffff:100.64.0.1",
+        ] {
+            assert!(is(inside), "{inside}");
+        }
+        for outside in [
+            "100.63.255.255",
+            "100.128.0.0",
+            "172.17.0.2",
+            "192.168.1.7",
+            "127.0.0.1",
+            "fd7a:115c:a1df:ffff:ffff:ffff:ffff:ffff",
+            "fd7a:115c:a1e1::",
+            "::1",
+        ] {
+            assert!(!is(outside), "{outside}");
+        }
     }
 
     #[test]
-    fn only_the_proxy_can_forward_for_a_local_user() {
-        let (open, limited) = (access(""), access("alice@example.com"));
-        for access in [&open, &limited] {
-            assert!(access.local_through_proxy(&Peer::Proxy, Some("127.0.0.1")));
-            assert!(!access.local_through_proxy(&Peer::Proxy, Some("192.0.2.7")));
-            assert!(!access.local_through_proxy(&Peer::Own, Some("127.0.0.1")));
-            assert!(!access.local_through_proxy(&Peer::Unknown, None));
-        }
-        assert!(
-            limited.local_through_proxy(&Peer::Proxy, None),
-            "an allowlist needs the origin"
+    fn the_proxy_is_believed_only_for_another_node_of_the_tailnet() {
+        let own = |ip: IpAddr| ["100.64.0.9", "fd7a:115c:a1e0::9", "127.0.0.1"].contains(&ip.to_string().as_str());
+        let refusal = |forwarded: &str| source_refusal(Some(forwarded), own);
+        assert_eq!(refusal("100.64.0.7"), None);
+        assert_eq!(
+            refusal("192.0.2.7, fd7a:115c:a1e0::7"),
+            None,
+            "the proxy's entry is the last"
         );
-        assert!(!open.local_through_proxy(&Peer::Proxy, None));
+        // This machine's own addresses, tailnet ones included.
+        for local in ["100.64.0.9", "fd7a:115c:a1e0::9", "127.0.0.1", "100.64.0.7, 100.64.0.9"] {
+            assert_eq!(refusal(local), Some("local user not allowed"), "{local}");
+        }
+        // A container on this machine cannot be bound here, so it reads as another machine.
+        for elsewhere in [
+            "172.17.0.2",
+            "192.0.2.7",
+            "100.64.0.7, 172.17.0.2",
+            "100.128.0.1",
+            "",
+            "somewhere",
+        ] {
+            assert_eq!(
+                refusal(elsewhere),
+                Some("source is not a tailnet address"),
+                "{elsewhere:?}"
+            );
+        }
+        assert!(own_address("127.0.0.1".parse().unwrap()) && own_address("::1".parse().unwrap()));
+        assert!(!own_address("192.0.2.7".parse().unwrap()), "cannot be bound here");
+    }
+
+    #[test]
+    fn only_the_proxy_is_asked_for_a_source() {
+        assert_eq!(
+            Access::proxy_refusal(&Peer::Proxy, Some("127.0.0.1")),
+            Some("local user not allowed")
+        );
+        assert_eq!(
+            Access::proxy_refusal(&Peer::Proxy, Some("172.17.0.2")),
+            Some("source is not a tailnet address")
+        );
+        // Without the header the request did not pass the HTTP proxy: nothing says where it began.
+        assert_eq!(
+            Access::proxy_refusal(&Peer::Proxy, None),
+            Some("proxied request names no source")
+        );
+        for peer in [Peer::Own, Peer::Unknown, Peer::Other] {
+            assert_eq!(Access::proxy_refusal(&peer, Some("127.0.0.1")), None, "{peer:?}");
+            assert_eq!(Access::proxy_refusal(&peer, None), None, "{peer:?}");
+        }
     }
 
     #[cfg(target_os = "linux")]
