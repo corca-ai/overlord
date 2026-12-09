@@ -28,7 +28,7 @@ const EXT_THEME_CSS: &str = ":root {
 html, body { margin: 0; padding: 8px; background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: 13px; }
 ";
 
-const EXT_CSP: &str = "default-src 'self' 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'";
+const EXT_SVG_CSP: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +54,19 @@ fn mime_for(path: &std::path::Path) -> &'static str {
     }
 }
 
+fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>) -> String {
+    let mut ancestors: Vec<&str> = allowed_origins.iter().map(String::as_str).collect();
+    ancestors.sort_unstable();
+    let list = if ancestors.is_empty() {
+        "'self'".to_string()
+    } else {
+        format!("'self' {}", ancestors.join(" "))
+    };
+    format!(
+        "sandbox allow-scripts; default-src 'self' 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors {list}"
+    )
+}
+
 impl Http {
     pub(super) fn api_capabilities(&self) -> Resp {
         json_resp(200, &crate::ext::capabilities())
@@ -75,20 +88,21 @@ impl Http {
         })
     }
 
+    fn serve_ext_theme() -> Resp {
+        with_headers(
+            Response::from_data(EXT_THEME_CSS.as_bytes().to_vec()),
+            &[
+                ("Content-Type", "text/css; charset=utf-8"),
+                ("X-Content-Type-Options", "nosniff"),
+            ],
+        )
+    }
+
     pub(super) fn serve_ext(&self, path: &str) -> Resp {
         if path == "/ext/theme.css" {
-            return with_headers(
-                Response::from_data(EXT_THEME_CSS.as_bytes().to_vec()),
-                &[
-                    ("Content-Type", "text/css; charset=utf-8"),
-                    ("Cache-Control", "no-cache"),
-                ],
-            );
+            return Self::serve_ext_theme();
         }
-        let Some(rest) = path.strip_prefix("/ext/") else {
-            return err(404, "not found");
-        };
-        let Some((id, rel)) = rest.split_once('/') else {
+        let Some((id, rel)) = path.strip_prefix("/ext/").and_then(|r| r.split_once('/')) else {
             return err(404, "not found");
         };
         let Some(file) = crate::ext::resolve_previewer_asset(id, rel) else {
@@ -97,11 +111,17 @@ impl Http {
         let Ok(bytes) = std::fs::read(&file) else {
             return err(404, "unreadable asset");
         };
+        let mime = mime_for(&file);
+        let csp = if mime == "image/svg+xml" {
+            EXT_SVG_CSP.to_string()
+        } else {
+            ext_html_csp(&self.allowed_origins)
+        };
         with_headers(
             Response::from_data(bytes),
             &[
-                ("Content-Type", mime_for(&file)),
-                ("Content-Security-Policy", EXT_CSP),
+                ("Content-Type", mime),
+                ("Content-Security-Policy", &csp),
                 ("X-Content-Type-Options", "nosniff"),
             ],
         )

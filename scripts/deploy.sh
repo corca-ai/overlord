@@ -9,10 +9,15 @@
 set -eu
 
 SYNC_EXTENSIONS=0
-if [ "${1:-}" = "--extensions" ]; then
-  SYNC_EXTENSIONS=1
-  shift
-fi
+HOST_ARGS=""
+for arg in "$@"; do
+  if [ "$arg" = "--extensions" ]; then
+    SYNC_EXTENSIONS=1
+  else
+    HOST_ARGS="$HOST_ARGS $arg"
+  fi
+done
+HOST_ARGS=${HOST_ARGS# }
 
 _env_hosts=${OVERLORD_HOSTS:-}
 _env_label=${OVERLORD_LABEL:-}
@@ -23,7 +28,7 @@ _env_label=${OVERLORD_LABEL:-}
 
 cd "$(dirname "$0")/.."
 LOCAL_HOST=$(hostname -s)
-HOSTS=${*:-${OVERLORD_HOSTS:-"$LOCAL_HOST"}}
+HOSTS=${HOST_ARGS:-${OVERLORD_HOSTS:-"$LOCAL_HOST"}}
 BIN_SRC="target/release/overlord"
 LABEL=${OVERLORD_LABEL:-dev.overlord.daemon}
 
@@ -42,11 +47,13 @@ deploy_one() {
     launchctl kickstart -k "gui/$(id -u)/$LABEL"
     echo "[$host] deployed (local)"
   else
+    if [ "$SYNC_EXTENSIONS" = 1 ] && [ -d "$HOME/.config/overlord/extensions" ]; then
+      COPYFILE_DISABLE=1 tar -C "$HOME/.config/overlord" -czf - extensions | ssh -o ConnectTimeout=5 -o BatchMode=yes "$host" \
+        "/bin/sh -eu -c 'mkdir -p \"\$HOME/.config/overlord\" && tmp=\$(mktemp -d \"\$HOME/.config/overlord/.ext-sync.XXXXXX\") && tar -C \"\$tmp\" -xzf - && rm -rf \"\$HOME/.config/overlord/extensions\" && mv \"\$tmp/extensions\" \"\$HOME/.config/overlord/extensions\" && rmdir \"\$tmp\"'"
+    fi
     gzip -1 < "$BIN_SRC" | ssh -o ConnectTimeout=5 -o BatchMode=yes "$host" \
       "/bin/sh -eu -c 'mkdir -p \"\$HOME/.local/bin\" && tmp=\$(mktemp \"\$HOME/.local/bin/overlord.XXXXXX\") && { gunzip > \"\$tmp\" && chmod 755 \"\$tmp\" && mv -f \"\$tmp\" \"\$HOME/.local/bin/overlord\" || { rm -f \"\$tmp\"; exit 1; }; } && launchctl kickstart -k \"gui/\$(id -u)/\$1\"' _ '$LABEL'"
     if [ "$SYNC_EXTENSIONS" = 1 ] && [ -d "$HOME/.config/overlord/extensions" ]; then
-      tar -C "$HOME/.config/overlord" -czf - extensions | ssh -o ConnectTimeout=5 -o BatchMode=yes "$host" \
-        "/bin/sh -eu -c 'mkdir -p \"\$HOME/.config/overlord\" && tar -C \"\$HOME/.config/overlord\" -xzf -'"
       echo "[$host] deployed + synced extensions"
     else
       echo "[$host] deployed"

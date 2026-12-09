@@ -264,11 +264,13 @@
   let vkbOpen = $state(true), vkbSuppressed = $state(false), vkbControl = $state(false);
   let vkb = $state<VirtualKeyboard | undefined>(undefined);
   type VkbCtor = typeof VirtualKeyboard;
-  let VkbComponent = $state<VkbCtor | null>(null);
+  let VkbComponent = $state.raw<VkbCtor | null>(null);
   const vkbVisible = $derived(touch && vkbOpen && !vkbSuppressed && selected !== null);
   $effect(() => {
     if (vkbVisible && !VkbComponent) {
-      void import('./VirtualKeyboard.svelte').then((m) => { VkbComponent = m.default; });
+      void import('./VirtualKeyboard.svelte')
+        .then((m) => { if (!stopped) VkbComponent = m.default; })
+        .catch(() => { /* allow retry on next focus */ });
     }
   });
   const vkbHandlers = new Map<string, VkbHandler>();
@@ -534,7 +536,7 @@
     preview={!isCurrent && (isTurning || isSliding)} parked={!isCurrent && !isTurning && !isSliding} sliding={isSliding} slideOffset={isSliding && swipe && !swipe.committed ? swipe.direction * swipe.width + swipe.offset : 0} slideDragging={turn!==null||isSliding && swipe?.dragging === true}
     onswipe={(offset,width,dragging) => { previewSwipe(target,offset,width,dragging); }} onarrived={() => { arrived(target); }}
     canPrevious={isCurrent && navigationIndex >= 0 && navigation.length > 1} canNext={isCurrent && navigationIndex >= 0 && navigation.length > 1} {registerClose}
-    vkbOpen={touch && vkbOpen && !vkbSuppressed} {vkbControl}
+    vkbOpen={vkbVisible && VkbComponent !== null} {vkbControl}
     onvkbcontrol={(next) => { vkbControl = next; }} onvkbopen={() => { vkbOpen = true; }} onvkbsuppress={(suppressed) => { vkbSuppressed = suppressed; }} onvkbflush={flushVkb} {registerVkb}
     termFontSize={typo.termFontSize} termLineHeight={typo.termLineHeight}
     routeFile={isCurrent ? routeFile : null} routeDrawer={isCurrent ? routeDrawer : null} onfilechange={(file, replace) => { updateFileUrl(target, file, replace); }} ondrawerchange={(drawer, replace) => { updateDrawerUrl(target, drawer, replace); }} />

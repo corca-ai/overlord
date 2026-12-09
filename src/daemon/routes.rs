@@ -124,12 +124,13 @@ impl Http {
         }
         let mut resp = refusal.unwrap_or_else(|| self.route(&mut req));
         let path = req.url().split('?').next().unwrap_or("");
+        let is_sandbox = path.starts_with("/view/") || path.starts_with("/ext/");
         if let Some(o) = allowed_origin.as_deref() {
             add_cors_headers(&mut resp, o);
-        } else if path.starts_with("/view/") {
+        } else if is_sandbox {
             add_header(&mut resp, "Access-Control-Allow-Origin", "*");
         }
-        if path.starts_with("/view/") {
+        if is_sandbox {
             add_header(&mut resp, "Cache-Control", "no-store");
         } else {
             let immutable = resp.status_code().0 == 200

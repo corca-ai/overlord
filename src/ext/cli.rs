@@ -1,6 +1,6 @@
 //! CLI subcommands for extension management (`overlord ext list|check|add|remove|enable|disable`).
 
-use super::{check_static_dir, extensions_config_path, extensions_dir, secrets_path};
+use super::{check_static_dir, extensions_config_path, extensions_dir, is_builtin_id, secrets_path};
 use overlord_core::config::resolve_runtime_config;
 use overlord_core::{
     DEFAULT_MAX_STDOUT, ExtensionEntry, ExtensionKind, discover_extensions, load_extensions_config, load_secrets,
@@ -64,6 +64,9 @@ fn cmd_list() -> Result<(), String> {
 }
 
 fn cmd_check(id: &str) -> Result<(), String> {
+    if !overlord_core::manifest::is_valid_id(id) {
+        return Err(format!("invalid extension id {id:?}"));
+    }
     let dir = extensions_dir().join(id);
     let (manifest, missing) = check_static_dir(&dir)?;
     if !missing.is_empty() {
@@ -107,10 +110,14 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         if name == ".git" {
             continue;
         }
+        let ft = entry.file_type().map_err(|e| e.to_string())?;
+        if ft.is_symlink() {
+            continue;
+        }
         let target = dst.join(name);
-        if entry.path().is_dir() {
+        if ft.is_dir() {
             copy_dir_recursive(&entry.path(), &target)?;
-        } else {
+        } else if ft.is_file() {
             std::fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
         }
     }
@@ -123,14 +130,15 @@ fn stage_source(source: &str, tmp: &Path) -> Result<(), String> {
         return copy_dir_recursive(src_path, tmp);
     }
     let status = Command::new("git")
-        .args(["clone", "--depth", "1", source])
+        .args(["clone", "--depth", "1", "--", source])
         .arg(tmp)
         .status()
         .map_err(|e| format!("git clone failed: {e}"))?;
-    status
-        .success()
-        .then_some(())
-        .ok_or_else(|| "git clone exited non-zero".into())
+    if !status.success() {
+        return Err("git clone exited non-zero".into());
+    }
+    let _ = std::fs::remove_dir_all(tmp.join(".git"));
+    Ok(())
 }
 
 fn print_added_summary(manifest: &overlord_core::ExtensionManifest, dest: &Path, missing: &[String]) {
@@ -168,6 +176,13 @@ fn cmd_add(source: &str) -> Result<(), String> {
             return Err(e);
         }
     };
+    if is_builtin_id(&manifest.id) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(format!(
+            "extension id {:?} conflicts with a built-in extension",
+            manifest.id
+        ));
+    }
     let dest = root.join(&manifest.id);
     if dest.exists() {
         let _ = std::fs::remove_dir_all(&tmp);
@@ -199,9 +214,12 @@ fn cmd_remove(id: &str) -> Result<(), String> {
 }
 
 fn cmd_toggle(id: &str, enable: bool) -> Result<(), String> {
-    if enable {
+    if !overlord_core::manifest::is_valid_id(id) {
+        return Err(format!("invalid extension id {id:?}"));
+    }
+    if !is_builtin_id(id) {
         let (_, missing) = check_static_dir(&extensions_dir().join(id))?;
-        if !missing.is_empty() {
+        if enable && !missing.is_empty() {
             return Err(format!("missing dependencies in PATH: {}", missing.join(", ")));
         }
     }

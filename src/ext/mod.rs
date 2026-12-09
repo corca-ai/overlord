@@ -101,6 +101,7 @@ impl Registry {
                     builtin: true,
                     enabled,
                     description: Some(spec.description.into()),
+                    command: None,
                     globs: Vec::new(),
                     entry: None,
                     icon_svg: None,
@@ -152,6 +153,36 @@ fn apply_secrets(reg: &mut Registry, id: &str, secret_values: BTreeMap<String, S
     save_secrets(&secrets_path(), &reg.secrets)
 }
 
+pub fn is_builtin_id(id: &str) -> bool {
+    BUILTINS.iter().any(|b| b.id == id)
+}
+
+fn validate_config_update(
+    manifest: Option<&ExtensionManifest>,
+    values: &BTreeMap<String, Value>,
+    secret_values: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if values.is_empty() && secret_values.is_empty() {
+        return Ok(());
+    }
+    let Some(m) = manifest else {
+        return Err("built-in extension has no configurable fields".into());
+    };
+    for key in values.keys() {
+        match m.config.get(key) {
+            Some(spec) if !spec.secret => {}
+            Some(_) => return Err(format!("config field {key:?} is secret; send via secrets")),
+            None => return Err(format!("unknown config field {key:?}")),
+        }
+    }
+    for key in secret_values.keys() {
+        if !m.config.get(key).is_some_and(|s| s.secret) {
+            return Err(format!("field {key:?} is not declared secret"));
+        }
+    }
+    Ok(())
+}
+
 pub fn update_extension(
     id: &str,
     enabled: Option<bool>,
@@ -159,11 +190,12 @@ pub fn update_extension(
     secret_values: BTreeMap<String, String>,
 ) -> Result<Value, String> {
     let mut reg = lock(registry());
-    let is_builtin = BUILTINS.iter().any(|b| b.id == id);
+    let is_builtin = is_builtin_id(id);
     let ext = reg.external.iter().find(|e| e.manifest.id == id);
     if !is_builtin && ext.is_none() {
         return Err(format!("unknown extension {id:?}"));
     }
+    validate_config_update(ext.map(|e| &e.manifest), &values, &secret_values)?;
     if enabled == Some(true)
         && let Some(ext) = ext
         && !ext.missing_requires.is_empty()
@@ -247,9 +279,13 @@ fn set_last_error(id: &str, err: Option<String>) {
 }
 
 /// Resolves a file inside an enabled external `previewer` extension directory,
-/// rejecting path traversal and symlinks escaping the extension root.
+/// rejecting path traversal, dot-segments (e.g. `.git`), and symlink escapes.
 pub fn resolve_previewer_asset(id: &str, rel_path: &str) -> Option<PathBuf> {
-    if rel_path.is_empty() || rel_path.starts_with('/') || rel_path.contains("..") {
+    if !overlord_core::manifest::is_valid_id(id)
+        || rel_path.is_empty()
+        || rel_path.starts_with('/')
+        || rel_path.split('/').any(|seg| seg.is_empty() || seg.starts_with('.'))
+    {
         return None;
     }
     let dir = {
@@ -264,6 +300,12 @@ pub fn resolve_previewer_asset(id: &str, rel_path: &str) -> Option<PathBuf> {
     (target.starts_with(&root) && target.is_file()).then_some(target)
 }
 
+#[cfg(unix)]
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 pub fn check_static_dir(dir: &Path) -> Result<(ExtensionManifest, Vec<String>), String> {
     let manifest = overlord_core::manifest::load_manifest(&dir.join("extension.json"))?;
     let missing = overlord_core::check_requires(&manifest.requires);
@@ -276,8 +318,16 @@ pub fn check_static_dir(dir: &Path) -> Result<(ExtensionManifest, Vec<String>), 
         } else {
             dir.join(first)
         };
-        if !bin.is_file() {
-            return Err(format!("command target not found: {}", bin.display()));
+        if !is_executable_file(&bin) {
+            return Err(format!("command target missing or not executable: {}", bin.display()));
+        }
+    }
+    if let Some(entry) = manifest.entry.as_deref() {
+        let root = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;
+        let target =
+            std::fs::canonicalize(root.join(entry)).map_err(|_| format!("previewer entry not found: {entry}"))?;
+        if !target.starts_with(&root) || !target.is_file() {
+            return Err(format!("previewer entry escapes extension dir: {entry}"));
         }
     }
     Ok((manifest, missing))

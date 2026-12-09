@@ -60,17 +60,16 @@ pub fn run_cli(
         let _ = stdin.write_all(&input);
     }
     let stdout = child.stdout.take().ok_or_else(|| "missing stdout".to_string())?;
-    let stderr = child.stderr.take();
+    let stderr = child.stderr.take().ok_or_else(|| "missing stderr".to_string())?;
     let out_handle = std::thread::spawn(move || read_bounded(stdout, max_bytes));
+    let err_handle = std::thread::spawn(move || read_bounded(stderr, 4096));
     let status = wait_with_timeout(&mut child, Duration::from_millis(timeout_ms))?;
     let out_bytes = out_handle
         .join()
         .map_err(|_| "stdout reader thread panicked".to_string())??;
+    let err_bytes = err_handle.join().ok().and_then(Result::ok).unwrap_or_default();
     if !status.success() {
-        let err = stderr
-            .and_then(|s| read_bounded(s, 4096).ok())
-            .and_then(|b| String::from_utf8(b).ok())
-            .unwrap_or_default();
+        let err = String::from_utf8_lossy(&err_bytes);
         return Err(format!("exit {}: {}", status.code().unwrap_or(-1), err.trim()));
     }
     if out_bytes.iter().all(u8::is_ascii_whitespace) {
@@ -81,14 +80,15 @@ pub fn run_cli(
 
 /// Reads an atomic file-drop agent observation from `<state_dir>/<ext_id>/<pane>.json`.
 pub fn read_file_drop(state_dir: &Path, ext_id: &str, pane: &str) -> Option<Observation> {
+    if !crate::manifest::is_valid_id(ext_id) {
+        return None;
+    }
     let safe_pane = pane.strip_prefix('%').unwrap_or(pane);
     if !safe_pane.bytes().all(|b| b.is_ascii_digit()) || safe_pane.is_empty() {
         return None;
     }
     let path = state_dir.join(ext_id).join(format!("{safe_pane}.json"));
-    let bytes = std::fs::read(&path).ok()?;
-    if bytes.len() > 64 * 1024 {
-        return None;
-    }
+    let file = std::fs::File::open(&path).ok()?;
+    let bytes = read_bounded(file, 64 * 1024).ok()?;
     serde_json::from_slice(&bytes).ok()
 }

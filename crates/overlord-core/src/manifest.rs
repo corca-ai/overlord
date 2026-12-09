@@ -137,18 +137,17 @@ pub fn load_manifest(path: &Path) -> Result<ExtensionManifest, String> {
     Ok(manifest)
 }
 
-/// Returns missing binary names from `requires` not found in `PATH`.
+/// Returns missing binary names from `requires` not found in `PATH` or common macOS bin dirs.
 pub fn check_requires(requires: &[String]) -> Vec<String> {
-    let path_var = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<_> = std::env::split_paths(&path_var).collect();
+    let mut dirs: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        dirs.push(std::path::PathBuf::from(home).join(".local/bin"));
+    }
+    dirs.push(std::path::PathBuf::from("/opt/homebrew/bin"));
+    dirs.push(std::path::PathBuf::from("/usr/local/bin"));
     requires
         .iter()
-        .filter(|bin| {
-            !dirs.iter().any(|dir| {
-                let candidate = dir.join(bin.as_str());
-                candidate.is_file() && is_executable(&candidate)
-            })
-        })
+        .filter(|bin| !dirs.iter().any(|dir| is_executable(&dir.join(bin.as_str()))))
         .cloned()
         .collect()
 }

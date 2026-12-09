@@ -3,8 +3,11 @@
 use crate::manifest::{ConfigFieldSpec, ExtensionKind, ExtensionManifest, check_requires, load_manifest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExtensionEntry {
@@ -50,6 +53,7 @@ pub struct PublicExtension {
     pub builtin: bool,
     pub enabled: bool,
     pub description: Option<String>,
+    pub command: Option<String>,
     pub globs: Vec<String>,
     pub entry: Option<String>,
     pub icon_svg: Option<String>,
@@ -83,33 +87,38 @@ pub fn save_secrets(path: &Path, secrets: &ExtSecrets) -> Result<(), String> {
     write_atomic(path, &bytes, true)
 }
 
-/// Scans `extensions_dir/<id>/extension.json`. Newly discovered external extensions
-/// default to `enabled = false` (opt-in) until explicitly enabled in `cfg`.
+fn load_one_extension(dir: PathBuf, cfg: &ExtensionsConfig, seen: &mut HashSet<String>) -> Option<LoadedExtension> {
+    let name = dir.file_name().and_then(|s| s.to_str())?;
+    if name.starts_with('.') {
+        return None;
+    }
+    let manifest = load_manifest(&dir.join("extension.json")).ok()?;
+    if manifest.id != name || !seen.insert(manifest.id.clone()) {
+        return None;
+    }
+    let enabled = cfg.extensions.get(&manifest.id).is_some_and(|e| e.enabled);
+    let missing_requires = check_requires(&manifest.requires);
+    Some(LoadedExtension {
+        manifest,
+        dir,
+        enabled,
+        missing_requires,
+        last_error: None,
+    })
+}
+
+/// Scans `extensions_dir/<id>/extension.json`. Skips dot-dirs, enforces directory
+/// name matching `manifest.id`, deduplicates IDs, and defaults to `enabled = false`.
 pub fn discover_extensions(extensions_dir: &Path, cfg: &ExtensionsConfig) -> Vec<LoadedExtension> {
     let Ok(entries) = std::fs::read_dir(extensions_dir) else {
         return Vec::new();
     };
     let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     dirs.sort();
-    let mut out = Vec::new();
-    for dir in dirs {
-        let manifest_path = dir.join("extension.json");
-        if !manifest_path.is_file() {
-            continue;
-        }
-        if let Ok(manifest) = load_manifest(&manifest_path) {
-            let enabled = cfg.extensions.get(&manifest.id).is_some_and(|e| e.enabled);
-            let missing_requires = check_requires(&manifest.requires);
-            out.push(LoadedExtension {
-                manifest,
-                dir,
-                enabled,
-                missing_requires,
-                last_error: None,
-            });
-        }
-    }
-    out
+    let mut seen = HashSet::new();
+    dirs.into_iter()
+        .filter_map(|dir| load_one_extension(dir, cfg, &mut seen))
+        .collect()
 }
 
 /// Merges non-secret and secret config values for local CLI execution.
@@ -171,6 +180,7 @@ pub fn to_public_extension(
         builtin,
         enabled: ext.enabled,
         description: ext.manifest.description.clone(),
+        command: ext.manifest.command.clone(),
         globs: ext.manifest.globs.clone(),
         entry: ext.manifest.entry.clone(),
         icon_svg: ext.manifest.icon_svg.clone(),
@@ -185,7 +195,8 @@ fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
     write_file_mode(&tmp, bytes, private)?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
@@ -196,14 +207,15 @@ fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> 
 #[cfg(unix)]
 fn write_file_mode(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mode = if private { 0o600 } else { 0o644 };
     let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .write(true)
         .mode(mode)
         .open(path)
+        .map_err(|e| e.to_string())?;
+    f.set_permissions(std::fs::Permissions::from_mode(mode))
         .map_err(|e| e.to_string())?;
     f.write_all(bytes).map_err(|e| e.to_string())
 }
