@@ -432,7 +432,7 @@
           <span class="setting-sub">Keywords (comma or newline separated)</span>
           <textarea
             class="voice-input voice-keywords"
-            rows="3"
+            rows="7"
             value={settings.voiceKeywords}
             placeholder="overlord, agy, codex, tmux..."
             onchange={(e) => { patchVoice({ voiceKeywords: e.currentTarget.value.trim() }); }}
@@ -560,7 +560,7 @@
   .voice-field { display:flex; flex-direction:column; gap:4px; }
   .voice-input { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--fg); font-family:var(--mono); font-size:calc(12px * var(--ui-scale, 1)); box-sizing:border-box; }
   .voice-input:focus { outline:none; border-color:oklch(0.62 0.14 250); }
-  .voice-keywords { resize:vertical; min-height:56px; line-height:1.4; }
+  .voice-keywords { resize:vertical; min-height:140px; line-height:1.45; }
   .voiceprint-box { display:flex; flex-direction:column; gap:8px; padding-top:8px; border-top:1px solid var(--line); }
   .sample-add { display:flex; align-items:center; gap:6px; }
   .sample-list { display:flex; flex-direction:column; gap:4px; max-height:160px; overflow-y:auto; }
