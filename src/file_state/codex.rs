@@ -2,7 +2,7 @@ use super::State;
 use super::log::Log;
 use crate::procs::{self, Agent};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Codex emits each title item separated by ` | ` and truncates a UUID to
 /// 29 characters plus `...`. Only accept a UUID-shaped final item, never a
@@ -136,6 +136,14 @@ pub(super) fn codex_log<'a>(
         return None;
     }
     (id.is_some() || exact.is_some_and(|s| s.contains(found.0)) || unique_pane).then_some(found)
+}
+
+/// Whether the rollout found for a pane is known to be its current thread: the process
+/// holds it open and the title names the thread. An open rollout alone is no proof.
+/// After `/clear` the process keeps the old rollout open until something is typed into
+/// the new thread; only a title that carries the thread id changes at once.
+pub(super) fn is_current_thread(path: &Path, exact: Option<&HashSet<PathBuf>>, title: &str) -> bool {
+    exact.is_some_and(|open| open.contains(path)) && title_thread(title).is_some()
 }
 
 fn rollout_modified_ms(found: Option<(&PathBuf, &Log)>) -> Option<u64> {

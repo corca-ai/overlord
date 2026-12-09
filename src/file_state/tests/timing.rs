@@ -352,6 +352,29 @@ fn codex_approval_prompt_title_marks_a_running_turn_as_needing_the_user() {
 }
 
 #[test]
+fn a_codex_rollout_is_the_current_thread_only_while_open_and_named_by_the_title() {
+    use super::super::codex::is_current_thread;
+    let (first, second) = (
+        "01a236f4-cb45-7670-9ad8-8ee12c0ffee0",
+        "01a236f5-0000-7670-9ad8-8ee12c0ffee0",
+    );
+    let (old, other) = (PathBuf::from(first), PathBuf::from(second));
+    let open = HashSet::from([old.clone()]);
+    let named = "Ready | proj | 01a236f4-cb45-7670-9ad8-8ee12...";
+    assert!(is_current_thread(&old, Some(&open), named));
+    // The default title names no thread: nothing shows whether /clear has happened.
+    for title in ["Fix the bug | proj", "proj", "[ ! ] Action Required | proj"] {
+        assert!(!is_current_thread(&old, Some(&open), title), "{title}");
+    }
+    // Named by the title, but held open by another process or by none that is known.
+    assert!(!is_current_thread(&other, Some(&open), named));
+    assert!(!is_current_thread(&old, None, named));
+    // After /clear the title names the new thread: the rollout still open is not even found.
+    let cleared = "Ready | proj | 01a236f6-1111-7670-9ad8-8ee12...";
+    assert!(codex_log(&two_codex_logs(first, second), "/same", Some(&open), cleared, true).is_none());
+}
+
+#[test]
 fn pi_error_stop_reason_marks_error_state() {
     let mut log = Log::default();
     feed_json(
