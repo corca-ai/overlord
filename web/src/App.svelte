@@ -320,10 +320,11 @@
   }
   function updateFileUrl(target: { host: Host; pane: string }, file: FileRoute | null, replace = false): void {
     if (!same(target, selected)) return;
-    const key = target.host.name + '|' + target.pane;
-    if (file) { paneFiles.set(key, file); routeDrawer = null; } else paneFiles.delete(key);
+    // A file opened from the file browser remembers the listing it came from, so that closing it returns there.
+    const key = target.host.name + '|' + target.pane, held = record(history.state ?? {})['drawer'], from = routeDrawer ? location.search : typeof held === 'string' ? held : '';
+    if (file) { paneFiles.set(key, file); routeDrawer = null; } else { paneFiles.delete(key); routeDrawer = parseDrawerQuery(from); }
     routeFile = file;
-    syncHistory(terminalPath(target.host.name, target.pane, file, file ? null : routeDrawer), { detail: true, host: target.host.name, pane: target.pane }, replace);
+    syncHistory(terminalPath(target.host.name, target.pane, file, file ? null : routeDrawer), { detail: true, host: target.host.name, pane: target.pane, ...(file && from ? { drawer: from } : {}) }, replace);
   }
   function updateDrawerUrl(target: { host: Host; pane: string }, drawer: DrawerRoute | null, replace = false): void {
     if (!same(target, selected)) return;

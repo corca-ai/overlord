@@ -56,7 +56,8 @@
   const canTogglePreview = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed || extFrameUrl !== null));
   const editing = $derived(editable && !previewing);
   const dirty = $derived(editable && draft !== savedText);
-  const rendered = $derived(!extRendered && shown.view === 'markdown' && ready && previewing ? parseMarkdown(draft) : null);
+  // Not before the text has arrived: the place a document was left at is restored when its body mounts, which needs the text to scroll.
+  const rendered = $derived(!extRendered && shown.view === 'markdown' && ready && previewing && draft ? parseMarkdown(draft) : null);
   const htmlRendered = $derived(!extRendered && shown.view === 'html' && ready && previewing);
   const htmlSrcdoc = $derived(htmlRendered && (dirty || !shown.tabUrl) ? injectInspectShim(draft) : '');
   const textual = $derived(ready && shown.view !== 'image' && shown.view !== 'pdf' && !htmlRendered);
