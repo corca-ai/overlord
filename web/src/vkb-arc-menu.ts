@@ -1,4 +1,4 @@
-export type ArcMenuId = 'settings' | 'files' | 'reload';
+export type ArcMenuId = 'voice' | 'settings' | 'files' | 'reload';
 export type ThumbHand = 'left' | 'right';
 
 interface ArcMenuItem {
@@ -44,6 +44,7 @@ export interface ArcEval {
 }
 
 const ARC_MENU_ITEMS: readonly ArcMenuItem[] = [
+  { id: 'voice', label: 'Voice' },
   { id: 'settings', label: 'Settings' },
   { id: 'files', label: 'Files' },
   { id: 'reload', label: 'Reload' },
@@ -89,8 +90,8 @@ interface ArcBuildSpec {
 
 function buildArcItems(spec: ArcBuildSpec): { items: ArcItemLayout[]; firstS: number; stepS: number; maxS: number } {
   const { center, radius, startAngle, dir, scale } = spec;
-  const firstS = 64 * scale;
-  const stepS = 56 * scale;
+  const firstS = 62 * scale;
+  const stepS = 50 * scale;
   const items = ARC_MENU_ITEMS.map((item, index) => {
     const s = firstS + index * stepS;
     const angle = startAngle + dir * (s / radius);

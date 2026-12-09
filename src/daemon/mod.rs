@@ -11,6 +11,7 @@ mod scan;
 mod seen;
 mod subproc;
 mod tailnet;
+mod voice;
 
 #[cfg(test)]
 mod tests;

@@ -67,6 +67,9 @@ test('loadLocalSettings falls back to defaults and clamps out-of-range mobile & 
       desktopEditorFontSize: 9,
       desktopEditorLineHeight: 2,
       mobileRail: true,
+      voiceHosts: '',
+      voiceLanguage: '',
+      voiceKeywords: '',
       updatedAt: 1700000000,
     });
   });

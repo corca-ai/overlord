@@ -27,6 +27,7 @@ export interface PublicExtension {
 
 export interface Capabilities {
   api_version: number;
+  voice: boolean;
   extensions: PublicExtension[];
 }
 
@@ -102,7 +103,7 @@ export function parseCapabilities(raw: unknown): Capabilities {
   const apiVersion = typeof o?.['api_version'] === 'number' ? o['api_version'] : 1;
   const list = Array.isArray(o?.['extensions']) ? o['extensions'] : [];
   const extensions = list.map(parseExtension).filter((e): e is PublicExtension => e !== null);
-  return { api_version: apiVersion, extensions };
+  return { api_version: apiVersion, voice: o?.['voice'] === true, extensions };
 }
 
 const capCache = new Map<string, { caps: Capabilities; at: number }>();

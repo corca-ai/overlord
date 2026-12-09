@@ -3,7 +3,7 @@ use crate::fs_util::{lock, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Settings {
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f64,
@@ -27,6 +27,12 @@ pub struct Settings {
     pub desktop_editor_line_height: f64,
     #[serde(default = "default_mobile_rail")]
     pub mobile_rail: bool,
+    #[serde(default)]
+    pub voice_hosts: String,
+    #[serde(default)]
+    pub voice_language: String,
+    #[serde(default)]
+    pub voice_keywords: String,
     #[serde(default)]
     pub updated_at: u64,
 }
@@ -69,6 +75,9 @@ impl Default for Settings {
             desktop_editor_font_size: default_editor_font_size(),
             desktop_editor_line_height: default_editor_line_height(),
             mobile_rail: default_mobile_rail(),
+            voice_hosts: String::new(),
+            voice_language: String::new(),
+            voice_keywords: String::new(),
             updated_at: 0,
         }
     }
@@ -86,6 +95,10 @@ fn clamp_lh(v: f64, fallback: f64, max: f64) -> f64 {
     (v.clamp(1.0, max) * 10.0).round() / 10.0
 }
 
+fn clamp_str(s: &str, max_chars: usize) -> String {
+    s.trim().chars().take(max_chars).collect()
+}
+
 fn clamp(mut s: Settings) -> Settings {
     s.ui_scale = clamp_scale(s.ui_scale);
     s.term_font_size = s.term_font_size.clamp(9, 22);
@@ -97,6 +110,9 @@ fn clamp(mut s: Settings) -> Settings {
     s.desktop_term_line_height = clamp_lh(s.desktop_term_line_height, 1.0, 1.8);
     s.desktop_editor_font_size = s.desktop_editor_font_size.clamp(9, 22);
     s.desktop_editor_line_height = clamp_lh(s.desktop_editor_line_height, 1.5, 2.0);
+    s.voice_hosts = clamp_str(&s.voice_hosts, 256);
+    s.voice_language = clamp_str(&s.voice_language, 32);
+    s.voice_keywords = clamp_str(&s.voice_keywords, 2048);
     s
 }
 
@@ -121,7 +137,7 @@ fn store() -> &'static Mutex<Settings> {
 }
 
 pub fn get() -> Settings {
-    *lock(store())
+    lock(store()).clone()
 }
 
 /// Applies newer settings using `updated_at` last-write-wins semantics.
@@ -132,7 +148,7 @@ pub fn update(incoming: Settings) -> Settings {
         *cur = next;
         save_disk(&cur);
     }
-    *cur
+    cur.clone()
 }
 
 #[cfg(test)]
@@ -154,36 +170,52 @@ mod tests {
     }
 
     #[test]
-    fn clamp_bounds_mobile_and_desktop_values() {
-        let clamped = clamp(Settings {
+    fn clamp_bounds_mobile_values() {
+        let c = clamp(Settings {
             ui_scale: 0.2,
             term_font_size: 4,
             term_line_height: 0.5,
             editor_font_size: 40,
             editor_line_height: 3.5,
+            mobile_rail: false,
+            updated_at: 42,
+            ..Settings::default()
+        });
+        assert_eq!((c.ui_scale, c.term_font_size, c.term_line_height), (0.85, 9, 1.0));
+        assert_eq!(
+            (c.editor_font_size, c.editor_line_height, c.mobile_rail, c.updated_at),
+            (22, 2.0, false, 42)
+        );
+    }
+
+    #[test]
+    fn clamp_bounds_desktop_values() {
+        let c = clamp(Settings {
             desktop_ui_scale: 2.5,
             desktop_term_font_size: 99,
             desktop_term_line_height: 2.9,
             desktop_editor_font_size: 1,
             desktop_editor_line_height: 0.1,
-            mobile_rail: false,
-            updated_at: 42,
+            ..Settings::default()
         });
-        let expected = Settings {
-            ui_scale: 0.85,
-            term_font_size: 9,
-            term_line_height: 1.0,
-            editor_font_size: 22,
-            editor_line_height: 2.0,
-            desktop_ui_scale: 1.35,
-            desktop_term_font_size: 22,
-            desktop_term_line_height: 1.8,
-            desktop_editor_font_size: 9,
-            desktop_editor_line_height: 1.0,
-            mobile_rail: false,
-            updated_at: 42,
-        };
-        assert_eq!(clamped, expected);
+        assert_eq!(
+            (c.desktop_ui_scale, c.desktop_term_font_size, c.desktop_term_line_height),
+            (1.35, 22, 1.8)
+        );
+        assert_eq!((c.desktop_editor_font_size, c.desktop_editor_line_height), (9, 1.0));
+    }
+
+    #[test]
+    fn clamp_trims_and_bounds_voice_fields() {
+        let clamped = clamp(Settings {
+            voice_hosts: " m5m, m4 ".into(),
+            voice_language: " Korean ".into(),
+            voice_keywords: format!(" {} ", "a".repeat(3000)),
+            ..Settings::default()
+        });
+        assert_eq!(clamped.voice_hosts, "m5m, m4");
+        assert_eq!(clamped.voice_language, "Korean");
+        assert_eq!(clamped.voice_keywords.len(), 2048);
     }
 
     #[test]

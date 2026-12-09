@@ -19,19 +19,20 @@ test('detectSwipeUpHand picks left or right thumb by viewport midpoint', () => {
   assert.equal(right.hand, 'right');
 });
 
-test('buildArcGeometry clamps theta, produces 3 ordered items, and aligns labels', () => {
+test('buildArcGeometry clamps theta, produces 4 ordered items, and aligns labels', () => {
   const geo = buildArcGeometry({ x: 220, y: 500 }, Math.PI / 2, 'right', 390);
   assert.equal(geo.hand, 'right');
   assert.equal(geo.dir, 1);
-  assert.equal(geo.items.length, 3);
+  assert.equal(geo.items.length, 4);
   assert.deepEqual(
     geo.items.map((it) => it.item.id),
-    ['settings', 'files', 'reload'],
+    ['voice', 'settings', 'files', 'reload'],
   );
-  const [first, second, third] = geo.items;
-  assert.ok(first && second && third);
+  const [first, second, third, fourth] = geo.items;
+  assert.ok(first && second && third && fourth);
   assert.ok(first.y > second.y);
   assert.ok(second.y > third.y);
+  assert.ok(third.y > fourth.y);
 });
 
 test('evaluateArcPointer selects nearest item along arc and detects out-of-track', () => {

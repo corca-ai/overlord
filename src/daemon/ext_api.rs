@@ -79,7 +79,11 @@ fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>, id: &str) -
 
 impl Http {
     pub(super) fn api_capabilities(&self) -> Resp {
-        json_resp(200, &crate::ext::capabilities())
+        let mut caps = crate::ext::capabilities();
+        if let Some(obj) = caps.as_object_mut() {
+            obj.insert("voice".into(), Value::Bool(super::voice::voice_available()));
+        }
+        json_resp(200, &caps)
     }
 
     pub(super) fn api_ext_reload(&self, req: &mut Request) -> Resp {

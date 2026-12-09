@@ -5,6 +5,7 @@
   import PaneTree from './PaneTree.svelte';
   import CreateTerminal from './CreateTerminal.svelte';
   import SettingsModal from './SettingsModal.svelte';
+  import VoiceComposer from './VoiceComposer.svelte';
   import { treeOrder, loopNeighbor, selectionDirection } from './tree-order';
   import { parseDrawerQuery, parseFileQuery, parseRoute, syncHistory, terminalPath, type DrawerRoute, type FileRoute } from './route';
   import { mergeVisiblePages, touchWarmPanes } from './warm-panes';
@@ -31,6 +32,9 @@
   let stopped = false;
   let routeFile = $state<FileRoute | null>(null), routeDrawer = $state<DrawerRoute | null>(null); const paneFiles = new Map<string, FileRoute>(), savedFile = (h: string, p: string): FileRoute | null => paneFiles.get(h + '|' + p) ?? null;
   let settings = $state<AppSettings>(loadLocalSettings()), settingsOpen = $state(false), syncNote = $state('');
+  let voiceOpen = $state(false), voiceRef = $state<VoiceComposer>();
+  const hostSummaries = $derived(hosts.map((h) => ({ name: h.name, url: h.url, online: isHostOnline(h) })));
+  function sendVoice(value: string): void { voiceOpen = false; activeVkb()?.text(value, false); activeVkb()?.key('Enter'); }
   const mobileRailActive = $derived(!wide && settings.mobileRail && selected !== null);
   const listVisible = $derived(wide || mobileRailActive || selected === null);
   let sideWidth = $state<number | null>(loadSideWidth());
@@ -518,7 +522,7 @@
   <CreateTerminal host={creation.host.name} kind={creation.kind} basis={creation.basis} panes={hostData[creation.host.name]?.sessions ?? []} onclose={() => { creation = null; }} oncreate={createTerminal} />
 {/if}
 {#if settingsOpen}
-  <SettingsModal {settings} {syncNote} desktop={wide} onchange={updateSettings} onclose={() => { settingsOpen = false; }} />
+  <SettingsModal {settings} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={() => { settingsOpen = false; }} />
 {/if}
 {#if listVisible && moveError}
   <div id="alerts" class="connection-notice" role="status" aria-live="polite">
@@ -546,17 +550,22 @@
 </div>
 {#if vkbVisible && VkbComponent && selected}
   <div class="vkb-dock">
+    {#if voiceOpen}
+      <VoiceComposer bind:this={voiceRef} hosts={hostSummaries} voiceHosts={settings.voiceHosts} language={settings.voiceLanguage} keywords={settings.voiceKeywords}
+        session={hostData[selected.host.name]?.sessions.find((s) => s.pane === selected?.pane) ?? null}
+        onsend={sendVoice} onclose={() => { voiceOpen = false; }} />
+    {/if}
     <VkbComponent bind:this={vkb}
       disabled={!isHostOnline(selected.host) || !hostData[selected.host.name]?.sessions.some((s) => s.pane === selected?.pane)}
       control={vkbControl}
       oncontrol={() => { vkb?.flush(); vkbControl = !vkbControl; }}
       oncopy={() => { activeVkb()?.copy(); }}
-      onpaste={() => { activeVkb()?.paste(); }}
-      onhide={() => { vkb?.flush(); vkbOpen = false; }}
-      ontext={(value, ime) => { activeVkb()?.text(value, ime); }}
-      onkey={(k) => { activeVkb()?.key(k); }}
-      oncompose={(text) => { activeVkb()?.compose(text); }}
-      onmenu={(id) => { vkb?.flush(); if (id === 'settings') settingsOpen = true; else if (id === 'files') activeVkb()?.files(); else location.reload(); }} />
+      onpaste={() => { (voiceOpen && voiceRef ? voiceRef : activeVkb())?.paste(); }}
+      onhide={() => { vkb?.flush(); voiceOpen = false; vkbOpen = false; }}
+      ontext={(value, ime) => { if (voiceOpen && voiceRef) voiceRef.text(value); else activeVkb()?.text(value, ime); }}
+      onkey={(k) => { (voiceOpen && voiceRef ? voiceRef : activeVkb())?.key(k); }}
+      oncompose={(text) => { (voiceOpen && voiceRef ? voiceRef : activeVkb())?.compose(text); }}
+      onmenu={(id) => { vkb?.flush(); if (id === 'voice') voiceOpen = true; else if (id === 'settings') settingsOpen = true; else if (id === 'files') activeVkb()?.files(); else location.reload(); }} />
   </div>
 {/if}
 

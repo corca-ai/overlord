@@ -16,6 +16,9 @@ export interface AppSettings extends TypographySettings {
   desktopEditorFontSize: number;
   desktopEditorLineHeight: number;
   mobileRail: boolean;
+  voiceHosts: string;
+  voiceLanguage: string;
+  voiceKeywords: string;
   updatedAt: number;
 }
 
@@ -35,6 +38,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   desktopEditorFontSize: DEFAULT_TYPOGRAPHY.editorFontSize,
   desktopEditorLineHeight: DEFAULT_TYPOGRAPHY.editorLineHeight,
   mobileRail: true,
+  voiceHosts: '',
+  voiceLanguage: '',
+  voiceKeywords: '',
   updatedAt: 0,
 };
 
@@ -57,6 +63,11 @@ function clampLineHeight(value: number, fallback: number, max: number): number {
 
 function numField(obj: Record<string, unknown>, snake: string, camel: string, fallback: number): number {
   return Number(obj[snake] ?? obj[camel] ?? fallback);
+}
+
+function strField(obj: Record<string, unknown>, snake: string, camel: string, maxLen: number): string {
+  const raw = obj[snake] ?? obj[camel];
+  return typeof raw === 'string' ? raw.trim().slice(0, maxLen) : '';
 }
 
 function normalizeTypography(obj: Record<string, unknown>, prefix: '' | 'desktop'): TypographySettings {
@@ -95,6 +106,9 @@ function normalizeSettings(raw: unknown): AppSettings {
     desktopEditorFontSize: desktop.editorFontSize,
     desktopEditorLineHeight: desktop.editorLineHeight,
     mobileRail,
+    voiceHosts: strField(obj, 'voice_hosts', 'voiceHosts', 256),
+    voiceLanguage: strField(obj, 'voice_language', 'voiceLanguage', 32),
+    voiceKeywords: strField(obj, 'voice_keywords', 'voiceKeywords', 2048),
     updatedAt: Number.isFinite(rawAt) && rawAt > 0 ? Math.floor(rawAt) : 0,
   };
 }
@@ -162,6 +176,9 @@ function toWireBody(s: AppSettings): string {
     desktop_editor_font_size: s.desktopEditorFontSize,
     desktop_editor_line_height: s.desktopEditorLineHeight,
     mobile_rail: s.mobileRail,
+    voice_hosts: s.voiceHosts,
+    voice_language: s.voiceLanguage,
+    voice_keywords: s.voiceKeywords,
     updated_at: s.updatedAt,
   });
 }

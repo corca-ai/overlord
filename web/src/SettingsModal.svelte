@@ -10,15 +10,25 @@
   import { errorMessage } from './protocol';
   import { onEscapeCapture } from './dom-guards';
   import ExtensionsPanel from './ExtensionsPanel.svelte';
+  import { discoverVoiceHosts, VOICE_LANGUAGES } from './voice';
+
+  interface HostEntry {
+    name: string;
+    url: string;
+    online: boolean;
+  }
 
   interface Props {
     settings: AppSettings;
     syncNote: string;
+    hosts?: readonly HostEntry[];
     desktop?: boolean;
     onchange: (next: AppSettings) => void;
     onclose: () => void;
   }
-  let { settings, syncNote, desktop = false, onchange, onclose }: Props = $props();
+  let { settings, syncNote, hosts = [], desktop = false, onchange, onclose }: Props = $props();
+
+  let readyVoiceHosts = $state<string[]>([]);
 
   let selectedTab = $state<'mobile' | 'desktop' | null>(null);
   const activeTab = $derived(selectedTab ?? (desktop ? 'desktop' : 'mobile'));
@@ -40,6 +50,9 @@
   $effect(() => {
     void getPushState().then((s) => {
       pushState = s;
+    });
+    void discoverVoiceHosts(hosts).then((list) => {
+      readyVoiceHosts = list.filter((h) => h.voice).map((h) => h.name);
     });
     return onEscapeCapture((e) => {
       e.preventDefault();
@@ -149,6 +162,10 @@
     onchange({ ...settings, mobileRail: !settings.mobileRail, updatedAt: Date.now() });
   }
 
+  function patchVoice(patch: Partial<Pick<AppSettings, 'voiceHosts' | 'voiceLanguage' | 'voiceKeywords'>>): void {
+    onchange({ ...settings, ...patch, updatedAt: Date.now() });
+  }
+
   function resetFonts(): void {
     const next = patchTypography(settings, editingDesktop, { ...DEFAULT_TYPOGRAPHY });
     onchange(editingDesktop ? next : { ...next, mobileRail: true });
@@ -248,6 +265,47 @@
         </div>
       {/each}
 
+      <section class="voice-section" aria-label="Voice recognition">
+        <div class="setting-info">
+          <span class="setting-title">Voice (Qwen3-ASR)</span>
+          <span class="setting-sub">
+            {readyVoiceHosts.length > 0 ? `Ready: ${readyVoiceHosts.join(', ')}` : 'Swipe up from Space to dictate'}
+          </span>
+        </div>
+        <label class="voice-field">
+          <span class="setting-sub">Input language</span>
+          <select
+            class="voice-input"
+            value={settings.voiceLanguage}
+            onchange={(e) => { patchVoice({ voiceLanguage: e.currentTarget.value }); }}
+          >
+            {#each VOICE_LANGUAGES as lang (lang.value)}
+              <option value={lang.value}>{lang.label}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="voice-field">
+          <span class="setting-sub">Voice hosts (blank = auto round-robin)</span>
+          <input
+            type="text"
+            class="voice-input"
+            value={settings.voiceHosts}
+            placeholder="auto (e.g. m5m, m4)"
+            onchange={(e) => { patchVoice({ voiceHosts: e.currentTarget.value.trim() }); }}
+          />
+        </label>
+        <label class="voice-field">
+          <span class="setting-sub">Keywords (comma or newline separated)</span>
+          <textarea
+            class="voice-input voice-keywords"
+            rows="3"
+            value={settings.voiceKeywords}
+            placeholder="overlord, agy, codex, tmux, m5m..."
+            onchange={(e) => { patchVoice({ voiceKeywords: e.currentTarget.value.trim() }); }}
+          ></textarea>
+        </label>
+      </section>
+
       <ExtensionsPanel />
     </div>
 
@@ -292,4 +350,9 @@
   .sync-note { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1.2; color:var(--dim); }
   .reset-btn { flex:none; min-height:28px; padding:0 10px; border-radius:6px; background:var(--surface); color:var(--fg-muted); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1; }
   .reset-btn:disabled { opacity:0.35; }
+  .voice-section { display:flex; flex-direction:column; gap:10px; padding-top:10px; border-top:1px solid var(--line); }
+  .voice-field { display:flex; flex-direction:column; gap:4px; }
+  .voice-input { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--fg); font-family:var(--mono); font-size:calc(12px * var(--ui-scale, 1)); box-sizing:border-box; }
+  .voice-input:focus { outline:none; border-color:oklch(0.62 0.14 250); }
+  .voice-keywords { resize:vertical; min-height:56px; line-height:1.4; }
 </style>
