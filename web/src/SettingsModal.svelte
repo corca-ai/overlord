@@ -510,17 +510,15 @@
     </div>
 
     <footer class="settings-foot">
+      <button
+        type="button"
+        class="reset-btn"
+        class:danger-armed={armedAction === 'reset-fonts'}
+        disabled={isDefault}
+        onclick={() => { armOrRun('reset-fonts', resetFonts); }}
+      >{armedAction === 'reset-fonts' ? 'Confirm reset?' : 'Reset'}</button>
       <span class="sync-note">{syncNote || 'Synced across all hosts'}</span>
-      <div class="foot-actions">
-        <button
-          type="button"
-          class="reset-btn"
-          class:danger-armed={armedAction === 'reset-fonts'}
-          disabled={isDefault}
-          onclick={() => { armOrRun('reset-fonts', resetFonts); }}
-        >{armedAction === 'reset-fonts' ? 'Confirm reset?' : 'Reset'}</button>
-        {#if !desktop}<button type="button" class="settings-close" aria-label="Close" onclick={onclose}>✕</button>{/if}
-      </div>
+      {#if !desktop}<button type="button" class="settings-close" aria-label="Close" onclick={onclose}>✕</button>{/if}
     </footer>
   </div>
 </div>
@@ -552,8 +550,7 @@
   .stepper-val { min-width:calc(46px * var(--ui-scale, 1)); text-align:center; font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; font-variant-numeric:tabular-nums; color:var(--fg); }
   .settings-foot { flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 14px; border-top:1px solid var(--line); background:var(--termbg); }
   .settings-backdrop.mobile .settings-foot { padding:8px calc(var(--sr) + 14px) max(8px, var(--sb)) calc(var(--sl) + 14px); }
-  .foot-actions { flex:none; display:flex; align-items:center; gap:8px; }
-  .sync-note { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1.2; color:var(--dim); }
+  .sync-note { flex:1; min-width:0; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1.2; color:var(--dim); }
   .reset-btn { flex:none; min-height:28px; padding:0 10px; border-radius:6px; background:var(--surface); color:var(--fg-muted); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1; }
   .reset-btn:disabled { opacity:0.35; }
   .voice-section { display:flex; flex-direction:column; gap:10px; padding-top:10px; border-top:1px solid var(--line); }
