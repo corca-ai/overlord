@@ -67,9 +67,16 @@ fn push_recent_keeps_newest_first_deduplicated_and_capped() {
 
 #[test]
 fn extracts_korean_particle_suffixed_files_claude_pr_link_and_codex_apply_patch() {
-    let text = "README.md에 반영하고 src/main.rs:42에서 확인했습니다. notes.md.bak은 무시.";
+    let text = "README.md에 반영하고 src/main.rs:42에서 확인했습니다. notes.md.bak은 무시. **https://prism.g15e.com**에서 확인.";
     let links = extract_from_text(text);
-    assert_eq!(links, vec![link("file", "README.md"), link("file", "src/main.rs")]);
+    assert_eq!(
+        links,
+        vec![
+            link("file", "README.md"),
+            link("file", "src/main.rs"),
+            link("url", "https://prism.g15e.com"),
+        ]
+    );
 
     let pr_event = json!({
         "type": "pr-link",

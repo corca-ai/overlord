@@ -67,7 +67,7 @@ fn strip_line_and_fragment(raw: &str) -> &str {
 }
 
 fn trim_url(raw: &str) -> &str {
-    let mut s = raw.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '>', ']']);
+    let mut s = raw.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '>', ']', '}', '*', '~', '|']);
     while s.ends_with(')') {
         let opens = s.bytes().filter(|&b| b == b'(').count();
         let closes = s.bytes().filter(|&b| b == b')').count();
@@ -198,7 +198,9 @@ fn extract_bare_urls(text: &str, out: &mut Vec<(usize, RecentLink)>) {
         let start = i + pos;
         let slice = &text[start..];
         let end = slice
-            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | ']'))
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | ']' | '}' | '*' | '~' | '|')
+            })
             .unwrap_or(slice.len());
         if let Some(link) = url_link(&slice[..end]) {
             out.push((start, link));
