@@ -1,5 +1,5 @@
 use super::checkpoint::Checkpoint;
-use super::codex::{CodexTitleTrack, codex_log, reconcile_codex_title_state};
+use super::codex::{CodexTitleTrack, codex_log, is_current_thread, reconcile_codex_title_state};
 use super::log::Log;
 use super::sessions::{
     PiBridge, active_activity, claude, claude_task, collect_codex_daemon_files, collect_direct_open_files,
@@ -277,7 +277,7 @@ impl Tracker {
         let found = codex_log(&self.logs, cwd, exact, title, unique);
         let mut state = found.and_then(|(_, log)| log.state.clone());
         if let Some(state) = &mut state {
-            state.approx = !found.is_some_and(|(path, _)| exact.is_some_and(|s| s.contains(path)));
+            state.approx = !found.is_some_and(|(path, _)| is_current_thread(path, exact, title));
         }
         reconcile_codex_title_state(&mut self.codex_titles, *pid, title, found, &mut state);
         let log = found.map(|(_, l)| l);
