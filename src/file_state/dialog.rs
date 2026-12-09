@@ -22,8 +22,10 @@ const QUESTION_ABOVE: usize = 12;
 /// own status has been busy for a while.
 fn worth_a_look(agent: Agent, state: &State, now: u64) -> bool {
     agent == Agent::Claude
-        && state.kind == "working"
-        && state.source == "claude_session"
+        && matches!(
+            (state.kind, state.source),
+            ("working", "claude_session") | ("idle", "claude_turn_ended")
+        )
         && now.saturating_sub(state.since) >= BUSY_FOR
 }
 
