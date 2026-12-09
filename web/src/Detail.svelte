@@ -557,7 +557,7 @@
   inert={preview || parked} data-preview={preview} data-settled={settled} data-reveal={sliding ? slideReveal : 1}
   id="detail" class="open" class:composing aria-label="Agent terminal">
   {#if notice}<div class="connection-notice" role="status" aria-live="polite">{notice}</div>{/if}
-  {#if showContext || swiping || sliding}<div class="terminal-context" style:transform="translateY(-50%)" transition:fade={{duration:swiping || sliding || clickRotating ? 0 : motionDuration()}} role="status"><strong>{host}:{session?.tmuxSession ?? ''}.{session?.windowIndex ?? ''}.{session?.paneIndex ?? ''} <span class="agent-name {session?.agent ?? ''}">{session?.agent ?? ''}</span></strong><span>{base(session?.cwd ?? '')} {session?.branch || '-'}</span></div>{/if}
+  {#if showContext || swiping || sliding}<div class="terminal-context" style:transform="translateY(-50%)" transition:fade={{duration:swiping || sliding || clickRotating ? 0 : motionDuration()}} role="status"><strong>{host}:{session?.windowIndex ?? ''}.{session?.paneIndex ?? ''} <span class="agent-name {session?.agent ?? ''}">{session?.agent ?? ''}</span></strong><span>{base(session?.cwd ?? '')} {session?.branch || '-'}</span></div>{/if}
   <div class="terminal-face-content" class:split-wide={sidePanelOpen} bind:this={face} style:opacity={sliding ? slideReveal : 1}>
   <div class="terminal-col" bind:this={termCol}>
   <div class="sbar"></div>

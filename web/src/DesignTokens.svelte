@@ -116,7 +116,7 @@
       <h3>Switch Banner &amp; Connection Notice</h3>
       <div class="banner-stage">
         <div class="terminal-context atlas-ctx">
-          <strong>mac-studio:work.0.0 <span class="agent-name claude">claude</span></strong>
+          <strong>mac-studio:0.0 <span class="agent-name claude">claude</span></strong>
           <span>overlord feat/design-atlas</span>
         </div>
       </div>
