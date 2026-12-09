@@ -4,7 +4,7 @@ import { parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, terminalPa
 import { fileQuery } from '../web/src/files';
 import { mergeVisiblePages, touchWarmPanes } from '../web/src/warm-panes';
 import { clampRightPct, clampSideWidth, sidebarMode } from '../web/src/split-pane';
-import { viewportLayout } from '../web/src/viewport';
+import { summonsSystemKeyboard, viewportLayout } from '../web/src/viewport';
 import { FIT, clampZoom, maxZoom, panBy, zoomAt, type Frame } from '../web/src/zoom';
 
 test('terminalPath and parseRoute round-trip host and tmux pane IDs', () => {
@@ -107,6 +107,20 @@ test('software keyboard uses visual viewport, then restores full screen', () => 
   });
   assert.equal(viewportLayout({ ...phone, editing: true }).height, '100vh');
   assert.equal(viewportLayout({ ...phone, fullHeight: 393, height: 340 }).height, '100vh', 'landscape idle');
+});
+
+test('a field typed into by the on-screen keyboard never shortens the shell', () => {
+  // The terminal input keeps focus with inputmode="none"; iOS can leave the visual
+  // viewport at its keyboard-up height after the system keyboard has gone.
+  const stale = { ...phone, height: 480 };
+  assert.equal(summonsSystemKeyboard({ inputMode: 'none' }), false);
+  assert.deepEqual(viewportLayout({ ...stale, editing: summonsSystemKeyboard({ inputMode: 'none' }) }), {
+    height: '100vh',
+    top: '0px',
+    keyboard: false,
+  });
+  assert.equal(summonsSystemKeyboard({ inputMode: '' }), true);
+  assert.equal(viewportLayout({ ...stale, editing: summonsSystemKeyboard({ inputMode: 'text' }) }).keyboard, true);
 });
 
 test('browser tabs use visible viewport rather than extending behind Safari chrome', () => {
