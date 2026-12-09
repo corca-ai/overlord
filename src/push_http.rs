@@ -19,7 +19,9 @@ const CURLOPT_TIMEOUT_MS: c_int = 155;
 const CURLINFO_RESPONSE_CODE: c_int = 0x20_0002;
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
-#[link(name = "curl")]
+// Linux links the runtime library by its soname, so a build needs no libcurl development package.
+#[cfg_attr(target_os = "linux", link(name = "libcurl.so.4", modifiers = "+verbatim"))]
+#[cfg_attr(not(target_os = "linux"), link(name = "curl"))]
 unsafe extern "C" {
     fn curl_global_init(flags: c_long) -> c_int;
     fn curl_easy_init() -> *mut c_void;
