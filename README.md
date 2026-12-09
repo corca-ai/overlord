@@ -1,6 +1,6 @@
 # Overlord
 
-A mobile-first web dashboard for monitoring and controlling terminal coding agents (**Claude Code**, **Codex**, **Antigravity `agy`**, and **Pi**) running inside `tmux` across one or more Macs over Tailscale.
+A mobile-first web dashboard for monitoring and controlling terminal coding agents (**Claude Code**, **Codex**, **Antigravity `agy`**, and **Pi**) running inside `tmux` across one or more macOS or Linux hosts over Tailscale.
 
 Peer-to-peer across hosts with no central hub, read-only native agent detection with no hooks, and demand-only live streaming via `tmux -C` with zero idle polling.
 
@@ -12,15 +12,15 @@ Peer-to-peer across hosts with no central hub, read-only native agent detection 
 
 ## Quick Start
 
-Requires **macOS**, **tmux 3.2+**, and **Tailscale** (`tailscale serve`), or run locally on `127.0.0.1` without Tailscale.
+Requires **macOS** or **Linux**, **tmux 3.2+**, and **Tailscale** (`tailscale serve`), or run locally on `127.0.0.1` without Tailscale.
 
 ```sh
-# Install LaunchAgent + Tailscale HTTPS (single or multi-Mac via ~/.config/overlord/hosts.env)
+# Install LaunchAgent (macOS) or systemd user unit (Linux) + Tailscale HTTPS
 git clone https://github.com/corca-ai/overlord.git && cd overlord
 scripts/install.sh
 ```
 
-For local-only preview without installing a LaunchAgent:
+For local-only preview without installing a user service:
 
 ```sh
 npm ci --ignore-scripts && npm run build && cargo run --release -- daemon --listen 127.0.0.1:7378
