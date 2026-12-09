@@ -462,3 +462,32 @@ fn db_cache_reuses_unchanged_queries_and_invalidates_on_wal_update() {
     );
     assert_eq!(cache.latest_response(&f.db).unwrap().as_deref(), Some("new"));
 }
+
+#[test]
+fn ask_question_surfaces_needs_you_and_zero_timestamp_summary_is_idle() {
+    let f = Fixture::new();
+    let db = f.database();
+    let mut log = Log::default();
+    let at = f.born + 2;
+    f.append_line(
+        at,
+        &format!("Full redraw completed (RerenderAll) for conversation {FIRST} (epoch 0, items 1) in 0s"),
+    );
+    db.execute(
+        "INSERT OR REPLACE INTO conversation_summaries VALUES (?1,'CASCADE_RUN_STATUS_IDLE',0,'0001-01-01 00:00:00+00:00','0001-01-01 00:00:00+00:00')",
+        [FIRST],
+    )
+    .unwrap();
+    log.refresh(&f.log, f.born).unwrap();
+    assert_eq!(log.state(Some(&f.db)).unwrap().kind, "idle");
+    f.row(&db, FIRST, "CASCADE_RUN_STATUS_RUNNING", at + 1);
+    f.append_line(at + 2, "Surfacing ask_question at step 496");
+    log.refresh(&f.log, f.born).unwrap();
+    assert_eq!(log.state(Some(&f.db)).unwrap().kind, "needs_you");
+    f.append_line(
+        at + 5,
+        &format!("AskQuestion response for conversation {FIRST} step 496 (1 responses)"),
+    );
+    log.refresh(&f.log, f.born).unwrap();
+    assert_eq!(log.state(Some(&f.db)).unwrap().kind, "working");
+}

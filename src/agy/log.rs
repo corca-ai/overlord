@@ -123,13 +123,16 @@ impl Log {
         }
     }
 
-    fn handle_surfacing_confirmation(&mut self, line: &str, rest: &str) {
-        if let Some(step) = rest
-            .rsplit_once(" at step ")
-            .and_then(|(_, s)| s.trim().parse::<u64>().ok())
-        {
+    fn handle_surfacing_step(&mut self, line: &str, step_str: &str) {
+        if let Ok(step) = step_str.trim().parse::<u64>() {
             self.waiting
                 .insert(step, log_time(line, self.born).unwrap_or(self.born * 1000));
+        }
+    }
+
+    fn handle_surfacing_confirmation(&mut self, line: &str, rest: &str) {
+        if let Some((_, step_str)) = rest.rsplit_once(" at step ") {
+            self.handle_surfacing_step(line, step_str);
         }
     }
 
@@ -167,9 +170,14 @@ impl Log {
             self.handle_user_message(line, rest);
         } else if let Some(rest) = message.strip_prefix("Surfacing tool confirmation: ") {
             self.handle_surfacing_confirmation(line, rest);
+        } else if let Some(rest) = message.strip_prefix("Surfacing ask_question at step ") {
+            self.handle_surfacing_step(line, rest);
         } else if let Some(rest) = message.strip_prefix("Responding to tool confirmation: ") {
             self.handle_responding_confirmation(rest);
-        } else if let Some(rest) = message.strip_prefix("Tool confirmation for conversation ") {
+        } else if let Some(rest) = message
+            .strip_prefix("Tool confirmation for conversation ")
+            .or_else(|| message.strip_prefix("AskQuestion response for conversation "))
+        {
             self.handle_tool_confirmation(rest);
         }
     }
@@ -286,7 +294,12 @@ impl Log {
             }
             _ => return None,
         };
-        Some(self.make_state(kind, summary.changed_at?, "agy_summary"))
+        let since = summary
+            .changed_at
+            .or_else(|| self.waiting_since())
+            .or(self.sent_at)
+            .unwrap_or(self.born * 1000);
+        Some(self.make_state(kind, since, "agy_summary"))
     }
 
     fn resolve_state(&self, summary: Option<&Summary>) -> Option<State> {

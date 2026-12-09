@@ -36,6 +36,17 @@ pub(super) fn title_run_state(title: &str) -> Option<&'static str> {
     }
 }
 
+const TITLE_IDLE_QUIET_MS: u64 = 15_000;
+const ORPHAN_ROLLOUT_QUIET_MS: u64 = 10 * 60 * 1000;
+
+pub(super) struct CodexTitleTrack {
+    pub(super) born: u64,
+    pub(super) thread_id: String,
+    pub(super) state: State,
+    pub(super) transitioned_to_idle: bool,
+    pub(super) last_modified: i128,
+}
+
 fn title_state(kind: &'static str, since: u64) -> State {
     State {
         kind,
@@ -46,10 +57,44 @@ fn title_state(kind: &'static str, since: u64) -> State {
     }
 }
 
+fn update_title_track<'a>(
+    seen: &'a mut HashMap<i32, CodexTitleTrack>,
+    proc_info: (i32, u64, u64),
+    id: &str,
+    kind: &'static str,
+) -> &'a mut CodexTitleTrack {
+    let (pid, born, now) = proc_info;
+    let entry = seen.entry(pid).or_insert_with(|| CodexTitleTrack {
+        born,
+        thread_id: id.into(),
+        state: title_state(kind, now),
+        transitioned_to_idle: false,
+        last_modified: 0,
+    });
+    let same_thread = entry.born == born
+        && (entry.thread_id == id || entry.thread_id.starts_with(id) || id.starts_with(entry.thread_id.as_str()));
+    if !same_thread {
+        *entry = CodexTitleTrack {
+            born,
+            thread_id: id.into(),
+            state: title_state(kind, now),
+            transitioned_to_idle: false,
+            last_modified: 0,
+        };
+    } else if entry.state.kind != kind {
+        entry.transitioned_to_idle = matches!(entry.state.kind, "working" | "needs_you") && kind == "idle";
+        entry.state = title_state(kind, now);
+    } else if id.len() > entry.thread_id.len() {
+        entry.thread_id = id.into();
+    }
+    entry
+}
+
 // A verified Codex title supplies initial state (Ready / Working / Waiting) before
 // a rollout exists or when a long turn's start fell out of the 4 MiB tail.
+#[cfg(test)]
 pub(super) fn codex_initial_state(
-    seen: &mut HashMap<i32, (u64, String, State)>,
+    seen: &mut HashMap<i32, CodexTitleTrack>,
     pid: i32,
     born: u64,
     title: &str,
@@ -57,16 +102,7 @@ pub(super) fn codex_initial_state(
 ) -> Option<State> {
     let kind = title_run_state(title)?;
     let id = title_thread(title)?;
-    let entry = seen
-        .entry(pid)
-        .or_insert_with(|| (born, id.into(), title_state(kind, now)));
-    let same_thread = entry.0 == born && (entry.1 == id || entry.1.starts_with(id) || id.starts_with(entry.1.as_str()));
-    if !same_thread || entry.2.kind != kind {
-        *entry = (born, id.into(), title_state(kind, now));
-    } else if id.len() > entry.1.len() {
-        entry.1 = id.into();
-    }
-    Some(entry.2.clone())
+    Some(update_title_track(seen, (pid, born, now), id, kind).state.clone())
 }
 
 pub(super) fn codex_log<'a>(
@@ -94,37 +130,62 @@ pub(super) fn codex_log<'a>(
     (id.is_some() || exact.is_some_and(|s| s.contains(found.0)) || unique_pane).then_some(found)
 }
 
-fn rollout_quiet_ms(found: Option<(&PathBuf, &Log)>) -> u64 {
-    found.map_or(u64::MAX, |(_, l)| {
-        let mtime_ms = u64::try_from(l.modified / 1_000_000).unwrap_or(0);
-        crate::now_ms().saturating_sub(mtime_ms)
-    })
+fn rollout_modified_ms(found: Option<(&PathBuf, &Log)>) -> Option<u64> {
+    found.and_then(|(_, l)| u64::try_from(l.modified / 1_000_000).ok())
+}
+
+fn rollout_quiet_ms(found: Option<(&PathBuf, &Log)>, now: u64) -> u64 {
+    rollout_modified_ms(found).map_or(u64::MAX, |mtime_ms| now.saturating_sub(mtime_ms))
+}
+
+fn apply_title_override(
+    st: &mut State,
+    tk: &'static str,
+    transitioned_to_idle: bool,
+    found: Option<(&PathBuf, &Log)>,
+    now: u64,
+) {
+    if st.kind == tk {
+        return;
+    }
+    if tk != "idle" || st.kind != "working" {
+        st.kind = tk;
+        return;
+    }
+    let quiet = rollout_quiet_ms(found, now);
+    if (transitioned_to_idle && quiet >= TITLE_IDLE_QUIET_MS) || quiet >= ORPHAN_ROLLOUT_QUIET_MS {
+        st.kind = "idle";
+        st.source = "codex_title";
+        if let Some(mtime_ms) = rollout_modified_ms(found) {
+            st.since = st.since.max(mtime_ms);
+        }
+    }
 }
 
 pub(super) fn reconcile_codex_title_state(
-    codex_titles: &mut HashMap<i32, (u64, String, State)>,
+    codex_titles: &mut HashMap<i32, CodexTitleTrack>,
     pid: i32,
     title: &str,
     found: Option<(&PathBuf, &Log)>,
     state: &mut Option<State>,
 ) {
-    let title_kind = title_run_state(title);
+    let now = crate::now_ms();
+    let track = title_run_state(title)
+        .zip(title_thread(title))
+        .zip(procs::bsd_info(pid))
+        .map(|((tk, id), info)| {
+            let t = update_title_track(codex_titles, (pid, info.start_secs, now), id, tk);
+            if let Some((_, l)) = found
+                && l.modified != t.last_modified
+            {
+                t.last_modified = l.modified;
+                t.transitioned_to_idle = false;
+            }
+            (tk, t.transitioned_to_idle, t.state.clone())
+        });
     if state.is_none() {
-        let now = crate::now_ms();
-        *state =
-            procs::bsd_info(pid).and_then(|info| codex_initial_state(codex_titles, pid, info.start_secs, title, now));
-        return;
-    }
-    let (Some(st), Some(tk)) = (state.as_mut(), title_kind) else {
-        return;
-    };
-    if st.kind == tk {
-        return;
-    }
-    // If the live TUI says Working/Waiting, trust it immediately.
-    // If the rollout still says working while the TUI says Ready, only
-    // override once the rollout file has been quiet for 15s.
-    if tk != "idle" || st.kind != "working" || rollout_quiet_ms(found) >= 15_000 {
-        st.kind = tk;
+        *state = track.map(|(_, _, s)| s);
+    } else if let (Some(st), Some((tk, transitioned, _))) = (state.as_mut(), track) {
+        apply_title_override(st, tk, transitioned, found, now);
     }
 }

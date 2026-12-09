@@ -1,5 +1,5 @@
 use super::checkpoint::Checkpoint;
-use super::codex::{codex_log, reconcile_codex_title_state};
+use super::codex::{CodexTitleTrack, codex_log, reconcile_codex_title_state};
 use super::log::Log;
 use super::sessions::{
     PiBridge, active_activity, claude, claude_task, collect_codex_daemon_files, collect_direct_open_files,
@@ -25,7 +25,7 @@ pub struct Tracker {
     pub(super) logs: HashMap<PathBuf, Log>,
     claude_paths: HashMap<String, PathBuf>,
     pi_paths: HashMap<String, PathBuf>,
-    codex_titles: HashMap<i32, (u64, String, State)>,
+    codex_titles: HashMap<i32, CodexTitleTrack>,
     agy: crate::agy::Tracker,
     /// Where checkpoints are kept; `None` keeps nothing between runs.
     store: Option<PathBuf>,
@@ -39,7 +39,11 @@ pub struct Tracker {
 
 fn transcript_state(log: &Log, source: &'static str, approx: bool) -> Option<State> {
     log.task.as_ref().map(|task| State {
-        kind: if task.finished_at.is_some() { "idle" } else { "working" },
+        kind: if task.finished_at.is_some() {
+            if log.last_stop_error { "error" } else { "idle" }
+        } else {
+            "working"
+        },
         since: task.finished_at.unwrap_or(task.started_at),
         approx,
         source,

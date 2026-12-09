@@ -160,6 +160,7 @@ impl Log {
             activity: c.activity,
             state,
             task: c.task,
+            last_stop_error: false,
             turn_id: c.turn_id,
             questions: serde_json::from_value(c.questions).ok()?,
         })

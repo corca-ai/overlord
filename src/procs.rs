@@ -379,7 +379,14 @@ mod tests {
             .args(["-c", "sleep 5; :", "overlord-test", &long])
             .spawn()
             .unwrap();
-        let args = argv(child.id() as i32);
+        let mut args = None;
+        for _ in 0..20 {
+            args = argv(child.id() as i32);
+            if args.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let _ = child.kill();
         let _ = child.wait();
         let args = args.expect("argv of a live child");

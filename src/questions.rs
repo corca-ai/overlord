@@ -14,7 +14,7 @@ const REMEMBER: usize = 256;
 fn question_tool(name: &str) -> bool {
     matches!(
         short_tool_name(name),
-        "request_user_input_async" | "request_user_input" | "send_user_message"
+        "request_user_input_async" | "request_user_input" | "send_user_message" | "AskUserQuestion"
     )
 }
 fn reply_items(text: &str) -> Option<Vec<Value>> {
@@ -143,11 +143,72 @@ impl Questions {
         }
     }
     pub fn observe(&mut self, v: &Value) {
+        if v["isSidechain"] == true {
+            return;
+        }
         let p = &v["payload"];
         match v["type"].as_str() {
             Some("event_msg") => self.observe_event_msg(p),
             Some("response_item") => self.observe_response_item(p),
+            Some("assistant") => self.observe_claude_assistant(&v["message"]["content"]),
+            Some("user") => self.observe_claude_user(&v["message"]["content"]),
             _ => {}
+        }
+    }
+    fn resolve_blocking(&mut self) {
+        let ids: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(_, q)| !q.asynchronous)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.resolve(id);
+        }
+    }
+    fn observe_claude_assistant(&mut self, content: &Value) {
+        let Some(blocks) = content.as_array() else { return };
+        for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
+            let (Some(name), Some(id)) = (b["name"].as_str(), b["id"].as_str()) else {
+                continue;
+            };
+            if short_tool_name(name) != "AskUserQuestion" || !self.can_track_call(name, id) {
+                continue;
+            }
+            let Some(questions) = b["input"]["questions"].as_array().filter(|q| !q.is_empty()) else {
+                continue;
+            };
+            let indices = self.pending_indices(id, questions.len());
+            if indices.is_empty() {
+                self.resolve(id.into());
+                continue;
+            }
+            self.pending.insert(
+                id.into(),
+                Pending {
+                    indices,
+                    choices: question_choices(questions),
+                    prompts: question_prompts(questions),
+                    asynchronous: false,
+                    turn: self.turn.clone(),
+                },
+            );
+        }
+    }
+    fn observe_claude_user(&mut self, content: &Value) {
+        if let Some(blocks) = content.as_array() {
+            let mut had_result = false;
+            for b in blocks.iter().filter(|b| b["type"] == "tool_result") {
+                had_result = true;
+                if let Some(id) = b["tool_use_id"].as_str().filter(|id| self.pending.contains_key(*id)) {
+                    self.resolve(id.into());
+                }
+            }
+            if !had_result {
+                self.resolve_blocking();
+            }
+        } else if content.is_string() {
+            self.resolve_blocking();
         }
     }
     fn observe_event_msg(&mut self, p: &Value) {
@@ -332,101 +393,5 @@ impl Questions {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    fn ask(name: &str, id: &str, n: usize) -> Value {
-        json!({"type":"response_item","payload":{"type":"function_call","name":name,"call_id":id,"arguments":json!({"questions":(0..n).map(|i| json!({"title":format!("Question {i}")})).collect::<Vec<_>>()} ).to_string()}})
-    }
-    fn output(id: &str, value: Value) -> Value {
-        json!({"type":"response_item","payload":{"type":"function_call_output","call_id":id,"output":value.to_string()}})
-    }
-    fn reply(id: &str, index: usize) -> Value {
-        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":format!("{OPEN}{}{CLOSE}",json!([{"answer":"실제 답변","questionItemId":json!(["request_user_input_async",id,index]).to_string()}]))}]}})
-    }
-    #[test]
-    fn async_ack_and_continued_work_keep_questions_open_until_every_answer() {
-        let mut q = Questions::default();
-        q.observe(&ask("request_user_input_async", "one", 2));
-        assert_eq!(q.count(), 2);
-        q.observe(&output("one", json!({"accepted":true})));
-        q.observe(&json!({"type":"event_msg","payload":{"type":"task_complete"}}));
-        assert_eq!(q.count(), 2);
-        q.observe(&reply("other", 0));
-        assert_eq!(q.count(), 2);
-        q.observe(&reply("one", 0));
-        q.observe(&ask("request_user_input_async", "one", 2));
-        q.observe(&reply("one", 0));
-        assert_eq!(q.count(), 1);
-        q.observe(&reply("one", 1));
-        q.observe(&ask("request_user_input_async", "one", 2));
-        assert_eq!(q.count(), 0);
-    }
-    #[test]
-    fn plain_option_answers_and_new_turns_do_not_leave_stale_attention() {
-        let mut q = Questions::default();
-        q.observe(&json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"old"}}));
-        q.observe(&ask("request_user_input_async", "old-notice", 1));
-        q.observe(&json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"current"}}));
-        assert_eq!(q.count(), 0, "new user turn supersedes an old unanswered notice");
-        let mut unturned = Questions::default();
-        unturned.observe(&ask("request_user_input_async", "mid-turn", 1));
-        assert_eq!(unturned.count(), 1);
-        unturned.observe(&json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"next"}}));
-        assert_eq!(unturned.count(), 0);
-        let question = json!({"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"device","arguments":json!({"questions":[{"title":"Device?","options":["iPhone","iPad","Mac"]}]}).to_string()}});
-        q.observe(&question);
-        assert_eq!(q.count(), 1);
-        q.observe(&json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"another issue"}]}}));
-        assert_eq!(q.count(), 1);
-        let answer = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":" ipad "}]}});
-        q.observe(&answer);
-        assert_eq!(q.count(), 0);
-    }
-    #[test]
-    fn from_history_resolves_plain_option_answers() {
-        let question = json!({"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"device","arguments":json!({"questions":[{"title":"Device?","options":["iPhone","iPad","Mac"]}]}).to_string()}});
-        let answer = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":" ipad "}]}});
-        let path = std::env::temp_dir().join(format!("overlord-question-answer-{}.jsonl", std::process::id()));
-        let body = [
-            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"current"}}),
-            question,
-            answer,
-        ]
-        .iter()
-        .map(|v| v.to_string() + "\n")
-        .collect::<String>();
-        std::fs::write(&path, body).unwrap();
-        let mut f = File::open(&path).unwrap();
-        let len = f.metadata().unwrap().len();
-        assert_eq!(Questions::from_history(&mut f, len).unwrap().count(), 0);
-        std::fs::remove_file(path).unwrap();
-    }
-    #[test]
-    fn blocking_answers_failures_and_reordered_replies() {
-        let mut q = Questions::default();
-        q.observe(&ask("functions.request_user_input", "sync", 1));
-        q.observe(&output("sync", json!({"answers":{"x":{"answers":["yes"]}}})));
-        assert_eq!(q.count(), 0);
-        q.observe(&ask("request_user_input_async", "bad", 1));
-        q.observe(&output("bad", json!({"accepted":false})));
-        assert_eq!(q.count(), 0);
-        q.observe(&reply("early", 0));
-        q.observe(&ask("request_user_input_async", "early", 1));
-        assert_eq!(q.count(), 0);
-        q.observe(&ask("send_user_message", "question", 1));
-        assert_eq!(q.count(), 1);
-        q.observe(&json!({"type":"event_msg","payload":{"type":"turn_aborted"}}));
-        assert_eq!(q.count(), 0);
-    }
-    #[test]
-    fn reply_preview_shows_only_human_answers_and_hides_broken_control_envelopes() {
-        assert_eq!(reply_text("ordinary request"), None);
-        let text = format!(
-            "{OPEN}{}{CLOSE}",
-            json!([{"answer":"첫 번째 답변"},{"answer":"두 번째 답변"}])
-        );
-        assert_eq!(reply_text(&text), Some(Some("첫 번째 답변 · 두 번째 답변".into())));
-        assert_eq!(reply_text(&format!("{OPEN}broken")), Some(None));
-    }
-}
+#[path = "questions_tests.rs"]
+mod tests;

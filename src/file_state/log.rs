@@ -25,6 +25,7 @@ pub(super) struct Log {
     pub(super) activity: Option<String>,
     pub(super) state: Option<State>,
     pub(super) task: Option<Task>,
+    pub(super) last_stop_error: bool,
     pub(super) turn_id: Option<String>,
     pub(super) questions: crate::questions::Questions,
 }
@@ -48,6 +49,7 @@ impl Log {
         self.latest_response = None;
         if matches!(v["type"].as_str(), Some("user" | "message")) && !is_local_input(v) {
             self.activity = Some("Thinking…".into());
+            self.last_stop_error = false;
             if let Some(at) = at {
                 self.task = Some(Task {
                     started_at: at,
@@ -76,6 +78,8 @@ impl Log {
         }
         if is_assistant_turn_stop(v) || is_interrupt(v) {
             self.activity = None;
+            self.last_stop_error =
+                v["type"] == "message" && v["message"]["role"] == "assistant" && v["message"]["stopReason"] == "error";
             if let (Some(task), Some(at)) = (&mut self.task, at) {
                 task.finish(at);
             }
@@ -198,6 +202,7 @@ impl Log {
         // from the tail rather than show the state of a turn long finished.
         self.state = None;
         self.task = None;
+        self.last_stop_error = false;
         self.turn_id = None;
         self.latest_request = None;
         self.latest_response = None;

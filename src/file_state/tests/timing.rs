@@ -271,3 +271,55 @@ fn open_file_paths_are_native_and_accurate() {
     drop(file);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn codex_stuck_ready_title_does_not_flip_working_rollout_to_idle() {
+    use super::super::codex::{CodexTitleTrack, reconcile_codex_title_state};
+    let (pid, id, now) = (
+        std::process::id() as i32,
+        "01a1f40f-718f-7300-aeea-b8fca3a11ec7",
+        crate::now_ms(),
+    );
+    let (ready, working, path) = (
+        format!("Ready | proj | {id}"),
+        format!("Working | proj | {id}"),
+        PathBuf::from("rollout.jsonl"),
+    );
+    let log = Log {
+        modified: i128::from(now.saturating_sub(30_000)) * 1_000_000,
+        ..Log::default()
+    };
+    let mut st = Some(State {
+        kind: "working",
+        since: now.saturating_sub(60_000),
+        approx: true,
+        source: "codex_rollout",
+        session_id: Some(id.into()),
+    });
+    let mut titles: HashMap<i32, CodexTitleTrack> = HashMap::new();
+    reconcile_codex_title_state(&mut titles, pid, &ready, Some((&path, &log)), &mut st);
+    assert_eq!(st.as_ref().unwrap().kind, "working");
+    reconcile_codex_title_state(&mut titles, pid, &working, Some((&path, &log)), &mut st);
+    reconcile_codex_title_state(&mut titles, pid, &ready, Some((&path, &log)), &mut st);
+    assert_eq!(st.as_ref().unwrap().kind, "idle");
+    assert_eq!(st.as_ref().unwrap().source, "codex_title");
+}
+
+#[test]
+fn pi_error_stop_reason_marks_error_state() {
+    let mut log = Log::default();
+    feed_json(
+        &mut log,
+        json!({"type":"message","timestamp":"2026-12-02T01:00:00Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}),
+    );
+    feed_json(
+        &mut log,
+        json!({"type":"message","timestamp":"2026-12-02T01:00:05Z","message":{"role":"assistant","content":[],"stopReason":"error"}}),
+    );
+    assert!(log.last_stop_error);
+    feed_json(
+        &mut log,
+        json!({"type":"message","timestamp":"2026-12-02T01:00:10Z","message":{"role":"user","content":[{"type":"text","text":"retry"}]}}),
+    );
+    assert!(!log.last_stop_error);
+}
