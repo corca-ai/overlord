@@ -36,6 +36,24 @@
     { id: 'extensions', label: 'Extensions' },
   ];
   let activeSection = $state<SectionId>('general');
+  let bodyEl = $state<HTMLDivElement>();
+  let generalEl = $state<HTMLDivElement>();
+  let voiceEl = $state<HTMLDivElement>();
+  let extensionsEl = $state<HTMLDivElement>();
+
+  function scrollToSection(id: SectionId): void {
+    activeSection = id;
+    const target = id === 'general' ? generalEl : id === 'voice' ? voiceEl : extensionsEl;
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function syncActiveSection(): void {
+    if (!desktop || !bodyEl) return;
+    const top = bodyEl.getBoundingClientRect().top + 36;
+    if (extensionsEl && extensionsEl.getBoundingClientRect().top <= top) activeSection = 'extensions';
+    else if (voiceEl && voiceEl.getBoundingClientRect().top <= top) activeSection = 'voice';
+    else activeSection = 'general';
+  }
 
   let armedReset = $state(false);
   let armTimer: ReturnType<typeof setTimeout> | undefined;
@@ -220,14 +238,14 @@
               class="toc-item"
               class:active={activeSection === sec.id}
               aria-current={activeSection === sec.id ? 'page' : undefined}
-              onclick={() => { activeSection = sec.id; }}
+              onclick={() => { scrollToSection(sec.id); }}
             >{sec.label}</button>
           {/each}
         </nav>
       {/if}
 
-      <div class="settings-body">
-        {#if !desktop || activeSection === 'general'}
+      <div class="settings-body" bind:this={bodyEl} onscroll={syncActiveSection}>
+        <div class="settings-section" bind:this={generalEl}>
           <div class="setting-row">
             <div class="setting-info">
               <span class="setting-title">Push notifications</span>
@@ -302,15 +320,15 @@
               </div>
             </div>
           {/each}
-        {/if}
+        </div>
 
-        {#if !desktop || activeSection === 'voice'}
-          <VoiceSettings {settings} {hosts} standalone={desktop} {onchange} />
-        {/if}
+        <div class="settings-section" bind:this={voiceEl}>
+          <VoiceSettings {settings} {hosts} {onchange} />
+        </div>
 
-        {#if !desktop || activeSection === 'extensions'}
+        <div class="settings-section" bind:this={extensionsEl}>
           <ExtensionsPanel />
-        {/if}
+        </div>
       </div>
     </div>
 
@@ -344,7 +362,8 @@
   .toc-item { width:100%; padding:8px 10px; border-radius:7px; background:transparent; color:var(--dim); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); text-align:left; }
   .toc-item:hover { color:var(--fg); background:var(--surface); }
   .toc-item.active { background:var(--surface); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line-strong); }
-  .settings-body { flex:1; min-height:0; display:flex; flex-direction:column; gap:14px; padding:14px; overflow-y:auto; }
+  .settings-body { flex:1; min-height:0; display:flex; flex-direction:column; gap:18px; padding:14px; overflow-y:auto; }
+  .settings-section { display:flex; flex-direction:column; gap:14px; scroll-margin-top:14px; }
   .settings-main.desktop .settings-body { padding:18px 20px; }
   .settings-backdrop.mobile .settings-body { padding:14px calc(var(--sr) + 14px) 14px calc(var(--sl) + 14px); }
   .profile-tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:3px; border-radius:8px; background:var(--termbg); border:1px solid var(--line); }

@@ -24,11 +24,10 @@
   interface Props {
     settings: AppSettings;
     hosts: readonly HostEntry[];
-    standalone?: boolean;
     onchange: (next: AppSettings) => void;
   }
 
-  let { settings, hosts, standalone = false, onchange }: Props = $props();
+  let { settings, hosts, onchange }: Props = $props();
 
   let readyVoiceHosts = $state<string[]>([]);
   let voiceTargets = $state<VoiceTarget[]>([]);
@@ -171,7 +170,7 @@
   }
 </script>
 
-<section class="voice-section" class:standalone aria-label="Voice recognition">
+<section class="voice-section" aria-label="Voice recognition">
   <div class="setting-info">
     <span class="setting-title">Voice (Qwen3-ASR)</span>
     <span class="setting-sub">
@@ -280,7 +279,6 @@
 
 <style>
   .voice-section { display:flex; flex-direction:column; gap:10px; padding-top:10px; border-top:1px solid var(--line); }
-  .voice-section.standalone { padding-top:0; border-top:0; }
   .setting-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
   .setting-info { display:flex; flex-direction:column; gap:2px; min-width:0; }
   .setting-title { font-family:var(--mono); font-weight:600; font-size:calc(13px * var(--ui-scale, 1)); line-height:1.3; color:var(--fg); }
