@@ -10,11 +10,12 @@
 # Env: OVERLORD_HOSTS (default: current host, or from ~/.config/overlord/hosts.env),
 #      OVERLORD_PORT (public, default 7377), OVERLORD_LOCAL_PORT (default 7378),
 #      OVERLORD_LABEL (LaunchAgent label / systemd unit name, default dev.overlord.daemon),
-#      OVERLORD_SKIP_BUILD=1 (use existing target/release/overlord)
+#      OVERLORD_SKIP_BUILD=1 (use existing target/release/overlord),
+#      OVERLORD_ALLOWED_LOGINS, OVERLORD_PROXY_UID (access limits passed on to the daemon; see SECURITY.md)
 set -eu
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 
@@ -22,12 +23,16 @@ _env_hosts=${OVERLORD_HOSTS:-}
 _env_port=${OVERLORD_PORT:-}
 _env_local_port=${OVERLORD_LOCAL_PORT:-}
 _env_label=${OVERLORD_LABEL:-}
+_env_logins=${OVERLORD_ALLOWED_LOGINS:-}
+_env_proxy_uid=${OVERLORD_PROXY_UID:-}
 # shellcheck source=/dev/null
 [ -f "$HOME/.config/overlord/hosts.env" ] && . "$HOME/.config/overlord/hosts.env"
 [ -n "$_env_hosts" ] && OVERLORD_HOSTS=$_env_hosts
 [ -n "$_env_port" ] && OVERLORD_PORT=$_env_port
 [ -n "$_env_local_port" ] && OVERLORD_LOCAL_PORT=$_env_local_port
 [ -n "$_env_label" ] && OVERLORD_LABEL=$_env_label
+[ -n "$_env_logins" ] && OVERLORD_ALLOWED_LOGINS=$_env_logins
+[ -n "$_env_proxy_uid" ] && OVERLORD_PROXY_UID=$_env_proxy_uid
 
 TS=$(command -v tailscale || true)
 for c in /opt/homebrew/bin/tailscale /usr/local/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
@@ -70,7 +75,7 @@ Description=Overlord dashboard daemon
 
 [Service]
 ExecStart="$BIN" daemon --listen 127.0.0.1:$LOCAL_PORT$1
-Environment="PATH=$(printf %s "$PATH" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"
+Environment="PATH=$(printf %s "$PATH" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"$UNIT_ENV
 Restart=always
 RestartSec=1
 KillMode=process
@@ -132,6 +137,16 @@ fi
 SUFFIX=$(tailscale status --json 2>/dev/null | sed -n 's/.*"MagicDNSSuffix": *"\([^"]*\)".*/\1/p' | head -1)
 [ -n "$SUFFIX" ] || { echo "cannot determine tailnet MagicDNS suffix" >&2; exit 1; }
 
+# Access limits reach the daemon through its environment.
+UNIT_ENV=""
+PLIST_ENV=""
+for setting in "OVERLORD_ALLOWED_LOGINS=${OVERLORD_ALLOWED_LOGINS:-}" "OVERLORD_PROXY_UID=${OVERLORD_PROXY_UID:-}"; do
+  [ -n "${setting#*=}" ] || continue
+  UNIT_ENV="$UNIT_ENV
+Environment=\"$setting\""
+  PLIST_ENV="$PLIST_ENV<key>${setting%%=*}</key><string>${setting#*=}</string>"
+done
+
 PEER_ARGS=""
 UNIT_PEER_ARGS=""
 for h in $HOSTS; do
@@ -159,6 +174,7 @@ else
   <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Standard</string>
   <key>AbandonProcessGroup</key><true/>
+  <key>EnvironmentVariables</key><dict>$PLIST_ENV</dict>
   <key>StandardErrorPath</key><string>$HOME/Library/Logs/overlord.log</string>
 </dict>
 </plist>

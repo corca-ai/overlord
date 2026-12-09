@@ -117,7 +117,11 @@ impl Http {
             .as_ref()
             .filter(|o| self.allowed_origins.contains(&o.to_ascii_lowercase()))
             .cloned();
-        let refusal = self.check_access(&req, origin.as_deref(), allowed_origin.as_deref());
+        let refusal = self
+            .access
+            .refusal(req.remote_addr().copied(), header(&req, "Tailscale-User-Login"))
+            .map(|reason| err(403, reason))
+            .or_else(|| self.check_access(&req, origin.as_deref(), allowed_origin.as_deref()));
         if refusal.is_none() && req.method() == &Method::Get && req.url().split('?').next() == Some("/api/live") {
             self.start_live(req, allowed_origin);
             return;

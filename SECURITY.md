@@ -16,7 +16,17 @@ Even within a tailnet, Overlord applies defense-in-depth protections:
 3. **Sandboxed HTML previews (`/view/`)**: Local HTML files opened through the built-in viewer are served with strict sandboxing headers (`Content-Security-Policy` + `X-Frame-Options` / iframe `sandbox` restrictions) so previewed documents cannot access Overlord APIs or exfiltrate data.
 4. **File access guards**: File endpoints validate canonical paths, reject unsafe traversal, enforce size limits for text/binary previews, and respect `.gitignore` when listing project trees.
 5. **Web Push (VAPID + RFC 8291)**: Push keys and subscriptions are stored locally under `~/.overlord/` with owner-only permissions. Set `OVERLORD_VAPID_SUBJECT` (e.g. `mailto:you@example.com` or `https://your.domain`) if you want a custom VAPID `sub` contact claim instead of the default placeholder.
-6. **Zero-panic Rust backend**: `clippy` denies `unwrap`, `expect`, and `panic` in production code paths to prevent remote crashes from malformed inputs.
+6. **Local peer check (Linux)**: A loopback connection is served only when the connecting socket belongs to the daemon's own user or to the `tailscale serve` proxy (the owner of `/run/tailscale/tailscaled.sock`, or `OVERLORD_PROXY_UID`); the owner is read from `/proc/net/tcp`. Other local users get `403`, so a shared machine's other accounts cannot read or type into your panes through the port.
+7. **Tailnet login allowlist (optional)**: With `OVERLORD_ALLOWED_LOGINS` set (space- or comma-separated logins), a request forwarded by the proxy is served only when its `Tailscale-User-Login` header names one of them, which also refuses tagged devices because they carry no login. Peer daemons polling each other through `tailscale serve` are subject to the same rule.
+8. **Zero-panic Rust backend**: `clippy` denies `unwrap`, `expect`, and `panic` in production code paths to prevent remote crashes from malformed inputs.
+
+### Limits of the peer check and login allowlist
+
+- **Not a boundary against the daemon's own OS user**: anything running as that user can reach the port, send any header, and control `tmux` directly anyway.
+- **`root` is trusted**: it normally runs the proxy, and can read every pane regardless.
+- **macOS has no peer check**: the system publishes no socket-owner table, so every local user can still reach the loopback port there. The login allowlist applies on macOS only to requests that carry `Tailscale-User-Login`; a request without the header is treated as local, so tagged devices are not refused.
+- **Loopback only**: connections arriving on a non-loopback address (a daemon deliberately bound elsewhere) are not classified.
+- **The header is trusted from the proxy alone**: `tailscale serve` sets it itself, and on Linux no other local user can deliver it.
 
 ## Reporting a Vulnerability
 

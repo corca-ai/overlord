@@ -5,6 +5,7 @@ mod ext_api;
 mod files_api;
 mod http_util;
 mod input;
+mod peer;
 mod routes;
 mod scan;
 mod seen;
@@ -59,6 +60,7 @@ struct Http {
     tailnet_cache: Mutex<Option<(Instant, Value)>>,
     allowed_hosts: HashSet<String>,
     allowed_origins: HashSet<String>,
+    access: peer::Access,
 }
 
 fn build_allowed_sets(cfg: &Config) -> (HashSet<String>, HashSet<String>) {
@@ -103,6 +105,7 @@ fn build_http(cfg: Config, states: States) -> Arc<Http> {
         .map(|(_, url)| url.clone())
         .collect();
     Arc::new(Http {
+        access: peer::Access::from_env(&cfg.listen),
         cfg,
         states,
         scan_cache: Mutex::new(ScanCache::default()),
