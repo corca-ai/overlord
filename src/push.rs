@@ -156,14 +156,18 @@ fn prune_expired(expired: &[String]) {
     }
 }
 
-pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
-    let (vapid, subs) = {
-        let s = lock(store());
-        (s.vapid.clone(), s.subs.clone())
-    };
-    if subs.is_empty() {
-        return 0;
+fn load_push_targets() -> Option<(VapidKeys, Vec<Subscription>)> {
+    if !crate::ext::is_enabled("web-push") {
+        return None;
     }
+    let s = lock(store());
+    (!s.subs.is_empty()).then(|| (s.vapid.clone(), s.subs.clone()))
+}
+
+pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
+    let Some((vapid, subs)) = load_push_targets() else {
+        return 0;
+    };
     let Ok(payload) = serde_json::to_vec(&json!({ "title": title, "body": body, "url": url, "tag": tag })) else {
         return 0;
     };
@@ -190,6 +194,8 @@ pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
 
 #[derive(Clone, PartialEq, Eq)]
 struct PaneSnapshot {
+    agent: String,
+    cwd: String,
     state: String,
     pending: u64,
     bell: u64,
@@ -220,7 +226,8 @@ fn session_preview(v: &Value) -> String {
 }
 
 fn snapshot_from_session(v: &Value) -> Option<(String, PaneSnapshot)> {
-    let is_shell = v.get("agent").and_then(Value::as_str) == Some("shell");
+    let agent = v.get("agent").and_then(Value::as_str).unwrap_or("shell").to_string();
+    let is_shell = agent == "shell";
     let pane = v.get("pane")?.as_str()?.to_string();
     let state = v.get("state").and_then(Value::as_str).unwrap_or("idle").to_string();
     let pending = v
@@ -229,11 +236,13 @@ fn snapshot_from_session(v: &Value) -> Option<(String, PaneSnapshot)> {
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let bell = v.get("bell").and_then(Value::as_u64).unwrap_or(0);
-    let cwd = v.get("cwd").and_then(Value::as_str).unwrap_or("");
-    let proj = cwd.rsplit('/').next().unwrap_or(cwd).to_string();
+    let cwd = v.get("cwd").and_then(Value::as_str).unwrap_or("").to_string();
+    let proj = cwd.rsplit('/').next().unwrap_or(&cwd).to_string();
     Some((
         pane,
         PaneSnapshot {
+            agent,
+            cwd,
             state,
             pending,
             bell,
@@ -252,28 +261,45 @@ fn notif_body(preview: &str, fallback: &str) -> String {
     if preview.is_empty() { fallback } else { preview }.to_string()
 }
 
-fn transition_notification(host: &str, prev: &PaneSnapshot, cur: &PaneSnapshot) -> Option<(bool, String, String)> {
-    if !cur.is_shell {
-        let newly_needs =
-            (cur.state == "needs_you" && prev.state != "needs_you") || (cur.pending > 0 && prev.pending == 0);
-        if newly_needs {
-            return Some((
-                true,
-                format!("{host} · {} needs you", cur.proj),
-                notif_body(&cur.preview, "Waiting for your response"),
-            ));
-        }
-        if is_active_state(&prev.state) && cur.state == "idle" {
-            return Some((
-                false,
-                format!("{host} · {} finished", cur.proj),
-                notif_body(&cur.preview, "Task completed"),
-            ));
-        }
+fn agent_transition(host: &str, prev: &PaneSnapshot, cur: &PaneSnapshot) -> Option<(&'static str, String, String)> {
+    let newly_needs = (cur.state == "needs_you" && prev.state != "needs_you") || (cur.pending > 0 && prev.pending == 0);
+    if newly_needs {
+        return Some((
+            "needs_you",
+            format!("{host} · {} needs you", cur.proj),
+            notif_body(&cur.preview, "Waiting for your response"),
+        ));
+    }
+    if cur.state == "error" && prev.state != "error" {
+        return Some((
+            "error",
+            format!("{host} · {} error", cur.proj),
+            notif_body(&cur.preview, "Agent encountered an error"),
+        ));
+    }
+    if is_active_state(&prev.state) && cur.state == "idle" {
+        return Some((
+            "idle",
+            format!("{host} · {} finished", cur.proj),
+            notif_body(&cur.preview, "Task completed"),
+        ));
+    }
+    None
+}
+
+fn transition_notification(
+    host: &str,
+    prev: &PaneSnapshot,
+    cur: &PaneSnapshot,
+) -> Option<(&'static str, String, String)> {
+    if !cur.is_shell
+        && let Some(hit) = agent_transition(host, prev, cur)
+    {
+        return Some(hit);
     }
     if cur.bell > prev.bell && cur.is_shell == prev.is_shell {
         return Some((
-            false,
+            "bell",
             format!("{host} · {} finished", cur.proj),
             notif_body(&cur.preview, "Terminal bell"),
         ));
@@ -297,23 +323,30 @@ impl PushDedup {
         }
     }
 
-    fn check(&mut self, key: &str, prev: &PaneSnapshot, cur: &PaneSnapshot, now: Instant) -> Option<(String, String)> {
+    fn check(
+        &mut self,
+        key: &str,
+        prev: &PaneSnapshot,
+        cur: &PaneSnapshot,
+        now: Instant,
+    ) -> Option<(&'static str, String, String)> {
         self.reset_if_resumed(key, prev, cur);
         let host = key.split('|').next().unwrap_or("");
-        let (is_needs, title, body) = transition_notification(host, prev, cur)?;
+        let (event, title, body) = transition_notification(host, prev, cur)?;
+        let urgent = matches!(event, "needs_you" | "error");
         let within_cooldown = self
             .last_pushed
             .get(key)
             .is_some_and(|t| now.saturating_duration_since(*t) < PUSH_DEDUP_WINDOW);
         let idle_new_bell = prev.state == "idle" && cur.state == "idle" && cur.bell > prev.bell;
-        if !is_needs && (within_cooldown || (self.turn_notified.contains(key) && !idle_new_bell)) {
+        if !urgent && (within_cooldown || (self.turn_notified.contains(key) && !idle_new_bell)) {
             return None;
         }
         if !cur.is_shell && !is_active_state(&cur.state) && cur.state != "running" {
             self.turn_notified.insert(key.to_string());
         }
         self.last_pushed.insert(key.to_string(), now);
-        Some((title, body))
+        Some((event, title, body))
     }
 
     fn clear(&mut self) {
@@ -325,6 +358,19 @@ impl PushDedup {
         self.turn_notified.retain(|k| live.contains_key(k));
         self.last_pushed.retain(|k, _| live.contains_key(k));
     }
+}
+
+fn ext_notify_tx() -> &'static std::sync::mpsc::SyncSender<overlord_core::StateTransition> {
+    static TX: OnceLock<std::sync::mpsc::SyncSender<overlord_core::StateTransition>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<overlord_core::StateTransition>(64);
+        let _ = std::thread::Builder::new().name("ext-notify".into()).spawn(move || {
+            while let Ok(transition) = rx.recv() {
+                crate::ext::notify_external(&transition);
+            }
+        });
+        tx
+    })
 }
 
 #[derive(Default)]
@@ -344,10 +390,23 @@ impl WatcherState {
 
     fn check_transition(&mut self, host: &str, pane: &str, key: &str, cur: &PaneSnapshot) {
         let Some(prev) = self.seen.get(key) else { return };
-        let Some((title, body)) = self.dedup.check(key, prev, cur, Instant::now()) else {
+        let Some((event, title, body)) = self.dedup.check(key, prev, cur, Instant::now()) else {
             return;
         };
-        if client_recently_active() {
+        if crate::ext::has_external_notifiers() {
+            let transition = overlord_core::StateTransition {
+                host: host.into(),
+                pane: pane.into(),
+                agent: cur.agent.clone(),
+                cwd: cur.cwd.clone(),
+                from: prev.state.clone(),
+                to: event.into(),
+                message: Some(body.clone()),
+                timestamp: crate::now_ms(),
+            };
+            let _ = ext_notify_tx().try_send(transition);
+        }
+        if client_recently_active() || !crate::ext::is_enabled("web-push") || !has_subscriptions() {
             return;
         }
         let url = format!("/t/{host}/{}", pane.trim_start_matches('%'));
@@ -379,7 +438,7 @@ impl WatcherState {
     fn poll_once(&mut self, self_name: &str, peers: &[(String, String)], local_sessions: &dyn Fn() -> Vec<Value>) {
         let mut next = HashMap::new();
         self.observe_host(self_name, local_sessions(), &mut next);
-        let skip_peers = client_recently_active();
+        let skip_peers = client_recently_active() && !crate::ext::has_external_notifiers();
         for (peer_name, peer_url) in peers.iter().filter(|(_, u)| !u.is_empty()) {
             match (!skip_peers)
                 .then(|| fetch_peer_sessions(&mut self.http, peer_url))
@@ -395,15 +454,26 @@ impl WatcherState {
     }
 }
 
+pub fn wake_watcher() {
+    let _guard = lock(store());
+    SUB_WAKE.notify_all();
+}
+
+fn should_watch() -> bool {
+    (crate::ext::is_enabled("web-push") && has_subscriptions()) || crate::ext::has_external_notifiers()
+}
+
 fn wait_for_subscriptions() {
     let guard = lock(store());
     let _guard = SUB_WAKE
-        .wait_while(guard, |s| s.subs.is_empty())
+        .wait_while(guard, |s| {
+            !(crate::ext::is_enabled("web-push") && !s.subs.is_empty()) && !crate::ext::has_external_notifiers()
+        })
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 }
 
-/// Spawns a background watcher that monitors local + peer sessions whenever at least
-/// one Web Push subscription is registered on this daemon.
+/// Spawns a background watcher that monitors local + peer sessions whenever Web Push
+/// subscriptions or external notifier extensions are active on this daemon.
 pub fn spawn_watcher(
     self_name: String,
     peers: Vec<(String, String)>,
@@ -412,7 +482,7 @@ pub fn spawn_watcher(
     let _ = std::thread::Builder::new().name("push-watcher".into()).spawn(move || {
         let mut state = WatcherState::default();
         loop {
-            if !has_subscriptions() {
+            if !should_watch() {
                 state.reset();
                 wait_for_subscriptions();
             }

@@ -8,7 +8,7 @@ use super::scan::Session;
 use crate::fs_util::{lock, write_atomic};
 
 pub(super) fn stop_fingerprint(s: &Session) -> Option<String> {
-    if s.agent.is_none() {
+    if !s.has_agent() {
         return (s.bell > 0).then(|| format!("bell|shell|{}", s.bell));
     }
     let state = s.state.as_ref().map(|x| x.kind).unwrap_or("running");
@@ -125,7 +125,7 @@ impl IdleSettle {
         let mut live = HashSet::new();
         let mut settling = HashSet::new();
         for s in sessions {
-            if s.agent.is_some() {
+            if s.has_agent() {
                 live.insert(s.pane.id.as_str());
                 self.update_pane(s, now, &mut settling);
             }

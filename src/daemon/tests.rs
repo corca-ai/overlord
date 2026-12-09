@@ -71,6 +71,7 @@ fn test_session(pane: &str, agent: Option<procs::Agent>, kind: Option<&'static s
         pane: test_pane(pane),
         pid: 1,
         agent,
+        ext_agent: None,
         cwd: "/tmp".into(),
         branch: None,
         started: None,

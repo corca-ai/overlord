@@ -2,6 +2,8 @@ use super::*;
 
 fn snap(state: &str, pending: u64, bell: u64, preview: &str) -> PaneSnapshot {
     PaneSnapshot {
+        agent: "claude".into(),
+        cwd: "/tmp/overlord".into(),
         state: state.into(),
         pending,
         bell,
@@ -13,6 +15,8 @@ fn snap(state: &str, pending: u64, bell: u64, preview: &str) -> PaneSnapshot {
 
 fn shell_snap(bell: u64) -> PaneSnapshot {
     PaneSnapshot {
+        agent: "shell".into(),
+        cwd: "/tmp/overlord".into(),
         state: "running".into(),
         pending: 0,
         bell,
@@ -31,18 +35,18 @@ fn active_state_and_transition_notifications() {
     assert_eq!(
         transition_notification("mac", &snap("working", 0, 0, ""), &snap("needs_you", 0, 0, "")),
         Some((
-            true,
+            "needs_you",
             "mac · overlord needs you".into(),
             "Waiting for your response".into()
         ))
     );
     assert_eq!(
         transition_notification("mac", &snap("working", 0, 0, ""), &snap("working", 1, 0, "Approve?")),
-        Some((true, "mac · overlord needs you".into(), "Approve?".into()))
+        Some(("needs_you", "mac · overlord needs you".into(), "Approve?".into()))
     );
     assert_eq!(
         transition_notification("mac", &snap("working", 0, 0, ""), &snap("idle", 0, 0, "")),
-        Some((false, "mac · overlord finished".into(), "Task completed".into()))
+        Some(("idle", "mac · overlord finished".into(), "Task completed".into()))
     );
     assert_eq!(
         transition_notification("mac", &snap("idle", 0, 0, ""), &snap("idle", 0, 0, "")),
@@ -50,6 +54,18 @@ fn active_state_and_transition_notifications() {
     );
     assert_eq!(
         transition_notification("mac", &snap("needs_you", 1, 0, ""), &snap("needs_you", 1, 0, "")),
+        None
+    );
+}
+
+#[test]
+fn error_transition_notifies() {
+    assert_eq!(
+        transition_notification("mac", &snap("working", 0, 0, ""), &snap("error", 0, 0, "API 500")),
+        Some(("error", "mac · overlord error".into(), "API 500".into()))
+    );
+    assert_eq!(
+        transition_notification("mac", &snap("error", 0, 0, "API 500"), &snap("error", 0, 0, "API 500")),
         None
     );
 }
@@ -112,7 +128,7 @@ fn dedup_prevents_double_push_for_needs_you_and_bell_and_resets_next_turn() {
     // Turn 2 finishes 5s later with both idle + bell in same poll -> exactly 1 push.
     assert_eq!(
         dedup.check("mac|%1", &work1, &idle2, t0 + Duration::from_secs(7)),
-        Some(("mac · overlord finished".into(), "Done turn 2".into()))
+        Some(("idle", "mac · overlord finished".into(), "Done turn 2".into()))
     );
 }
 
@@ -127,7 +143,7 @@ fn shell_bell_pushes_once_with_cooldown() {
 
     assert_eq!(
         dedup.check("mac|%9", &b0, &b1, t0),
-        Some(("mac · overlord finished".into(), "Terminal bell".into()))
+        Some(("bell", "mac · overlord finished".into(), "Terminal bell".into()))
     );
     // Rapid second bell within 30s cooldown is suppressed.
     assert!(dedup.check("mac|%9", &b1, &b2, t0 + Duration::from_secs(5)).is_none());
@@ -149,7 +165,7 @@ fn dedup_allows_needs_you_after_bell_and_fast_turns_after_cooldown() {
     assert!(dedup.check("mac|%1", &work0, &work_bell, t0).is_some());
     assert_eq!(
         dedup.check("mac|%1", &work_bell, &need, t0 + Duration::from_secs(2)),
-        Some(("mac · overlord needs you".into(), "Approve?".into()))
+        Some(("needs_you", "mac · overlord needs you".into(), "Approve?".into()))
     );
     // Fast turn (<12s) completing with a bell after cooldown notifies cleanly.
     assert!(

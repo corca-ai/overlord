@@ -48,6 +48,7 @@ pub(super) struct Session {
     pub(super) pane: tmux::Pane,
     pub(super) pid: i32,
     pub(super) agent: Option<procs::Agent>,
+    pub(super) ext_agent: Option<String>,
     pub(super) cwd: String,
     pub(super) branch: Option<String>,
     pub(super) started: Option<u64>,
@@ -61,8 +62,41 @@ pub(super) struct Session {
     pub(super) bell: u64,
 }
 
-fn build_session(pane: tmux::Pane) -> Session {
-    let found = procs::find_agent(pane.pid, 3);
+impl Session {
+    pub(super) fn has_agent(&self) -> bool {
+        self.agent.is_some() || self.ext_agent.is_some()
+    }
+}
+
+struct BuiltinAgentFlags {
+    claude: bool,
+    codex: bool,
+    agy: bool,
+    pi: bool,
+}
+
+impl BuiltinAgentFlags {
+    fn snapshot() -> Self {
+        Self {
+            claude: crate::ext::is_enabled("claude"),
+            codex: crate::ext::is_enabled("codex"),
+            agy: crate::ext::is_enabled("agy"),
+            pi: crate::ext::is_enabled("pi"),
+        }
+    }
+
+    fn allows(&self, agent: procs::Agent) -> bool {
+        match agent {
+            procs::Agent::Claude => self.claude,
+            procs::Agent::Codex => self.codex,
+            procs::Agent::Agy => self.agy,
+            procs::Agent::Pi => self.pi,
+        }
+    }
+}
+
+fn build_session(pane: tmux::Pane, enabled: &BuiltinAgentFlags) -> Session {
+    let found = procs::find_agent(pane.pid, 3).filter(|(_, a)| enabled.allows(*a));
     let pid = found.map_or(pane.pid, |(pid, _)| pid);
     let agent = found.map(|(_, agent)| agent);
     let cwd = procs::cwd(pid).unwrap_or_else(|| pane.path.clone());
@@ -71,6 +105,7 @@ fn build_session(pane: tmux::Pane) -> Session {
         pane,
         pid,
         agent,
+        ext_agent: None,
         cwd,
         branch: None,
         started,
@@ -108,8 +143,26 @@ fn populate_branches(sessions: &mut [Session]) {
     }
 }
 
+fn apply_external_agents(sessions: &mut [Session]) {
+    for s in sessions.iter_mut().filter(|s| s.agent.is_none()) {
+        if let Some(ext) = crate::ext::agent::observe_external_agent(&s.pane.id, s.pid, &s.cwd) {
+            s.ext_agent = Some(ext.agent_id);
+            s.state = ext.obs.state;
+            s.latest_request = ext.obs.latest_request;
+            s.latest_response = ext.obs.latest_response;
+            s.activity = ext.obs.activity;
+            s.task = ext.obs.task;
+            s.pending_questions = ext.obs.pending_questions;
+        }
+    }
+}
+
 pub(super) fn scan(states: &States) -> Vec<Session> {
-    let mut sessions: Vec<Session> = tmux::list_panes().into_iter().map(build_session).collect();
+    let enabled = BuiltinAgentFlags::snapshot();
+    let mut sessions: Vec<Session> = tmux::list_panes()
+        .into_iter()
+        .map(|p| build_session(p, &enabled))
+        .collect();
     assign_bells(&mut sessions);
     populate_branches(&mut sessions);
     let agents: Vec<_> = sessions
@@ -125,6 +178,7 @@ pub(super) fn scan(states: &States) -> Vec<Session> {
         s.task = observed.task;
         s.pending_questions = observed.pending_questions;
     }
+    apply_external_agents(&mut sessions);
     sessions
 }
 
@@ -234,7 +288,7 @@ pub(super) fn session_json(s: &Session, seen: &HashMap<String, String>, settling
         "window_index": s.pane.window,
         "pane_index": s.pane.pane,
         "position": { "top": s.pane.top, "left": s.pane.left },
-        "agent": s.agent.map_or("shell", procs::Agent::as_str),
+        "agent": s.agent.map(procs::Agent::as_str).or(s.ext_agent.as_deref()).unwrap_or("shell"),
         "pid": s.pid,
         "cwd": &s.cwd,
         "branch": &s.branch,

@@ -10,35 +10,52 @@
   import { previewScrolls, type SaveResult, type Shown } from './files';
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import type { EditorHandle } from './cm-editor';
+  import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
+  import ExtPreviewFrame from './ExtPreviewFrame.svelte';
   interface Props {
     shown: Shown;
+    hostUrl?: string;
     cwd?: string;
     active?: boolean;
     vkbOpen?: boolean;
-    initialPreview?: boolean;
+    initialPreview?: boolean | undefined;
     onclose: () => void;
     onsave?: (path: string, content: string, expectedEtag?: string, force?: boolean) => Promise<SaveResult>;
     onreload?: (path: string) => Promise<{ text: string; etag: string }>;
+    onopenfile?: (path: string) => void;
     oneditor?: (handle: EditorHandle | null) => void;
     oneditmode?: (active: boolean) => void;
     onpreviewchange?: (previewing: boolean) => void;
     onvkbopen?: (() => void) | undefined;
     onrefocus?: (() => void) | undefined;
   }
-  let { shown, cwd = '', active = true, vkbOpen = false, initialPreview, onclose, onsave, onreload, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
+  let { shown, hostUrl = '', cwd = '', active = true, vkbOpen = false, initialPreview, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
   let copied = $state(''), previewing = $state(false), draft = $state(''), savedText = $state(''), saving = $state(false), saveState = $state('');
   let etag = $state(''), conflict = $state(false), confirmDiscard = $state(false), headerHidden = $state(false), iframeRestoring = $state(false);
   let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), inspectRefocus = false;
   let localEditor: EditorHandle | null = null;
   let zoom = $state.raw<Zoom>(FIT), copyTimer: ReturnType<typeof setTimeout> | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
+  let caps = $state.raw<Capabilities | null>(null), userToggledPreview = false;
+  $effect(() => {
+    const base = hostUrl;
+    caps = null;
+    if (!shown.path) return;
+    let cancelled = false;
+    const unsub = subscribeCapabilities(base, (next) => { if (!cancelled) caps = next; });
+    void getHostCapabilities(base).then((next) => { if (!cancelled) caps = next; });
+    return () => { cancelled = true; unsub(); };
+  });
   const ready = $derived(shown.status === 'ready');
+  const extPreviewer = $derived(ready && shown.path && shown.view !== 'image' && shown.view !== 'pdf' ? findPreviewerExtension(caps, shown.path) : null);
+  const extFrameUrl = $derived(extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null);
+  const extRendered = $derived(extFrameUrl !== null && previewing);
   const htmlSourceAllowed = $derived(shown.view === 'html' && ready && shown.text.length <= 2 * 1024 * 1024);
   const editable = $derived(ready && !!shown.path && (shown.view === 'markdown' || shown.view === 'code' || shown.view === 'text' || htmlSourceAllowed));
-  const canTogglePreview = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed));
+  const canTogglePreview = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed || extFrameUrl !== null));
   const editing = $derived(editable && !previewing);
   const dirty = $derived(editable && draft !== savedText);
-  const rendered = $derived(shown.view === 'markdown' && ready && previewing ? parseMarkdown(draft) : null);
-  const htmlRendered = $derived(shown.view === 'html' && ready && previewing);
+  const rendered = $derived(!extRendered && shown.view === 'markdown' && ready && previewing ? parseMarkdown(draft) : null);
+  const htmlRendered = $derived(!extRendered && shown.view === 'html' && ready && previewing);
   const htmlSrcdoc = $derived(htmlRendered && (dirty || !shown.tabUrl) ? injectInspectShim(draft) : '');
   const textual = $derived(ready && shown.view !== 'image' && shown.view !== 'pdf' && !htmlRendered);
   const touch = isCoarsePointer();
@@ -46,6 +63,7 @@
   $effect(() => {
     if (shown.src !== trackedSrc) {
       trackedSrc = shown.src;
+      userToggledPreview = false;
       zoom = FIT;
       previewing = initialPreview ?? shown.view === 'html';
       draft = '';
@@ -66,6 +84,14 @@
       etag = shown.etag ?? '';
     }
   });
+  $effect(() => {
+    if (initialPreview === undefined && extFrameUrl !== null && !userToggledPreview && !dirty) previewing = true;
+  });
+  function handleExtOpenFile(reqPath: string): void {
+    if (dirty) { confirmDiscard = true; return; }
+    const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
+    if (safe) onopenfile?.(safe);
+  }
   function setInspect(next: boolean, fromTerminal = false): void {
     if (!htmlRendered) { inspecting = false; return; }
     if (next) inspectRefocus = fromTerminal || document.activeElement?.id === 'terminal-input';
@@ -338,6 +364,10 @@
   </header>
   {#if shown.status === 'loading'}<div class="file-body"><p role="status">Loading…</p></div>
   {:else if shown.status === 'failed'}<div class="file-body"><p role="alert">{shown.note}</p></div>
+  {:else if extRendered && extFrameUrl}
+    <div class="file-body">
+      <ExtPreviewFrame src={extFrameUrl} title={shown.title} path={shown.path} content={editable ? draft : shown.text} mime={shown.mime ?? 'text/plain'} {active} oncopy={(text) => { void copy('text', text); }} onopenfile={handleExtOpenFile} />
+    </div>
   {:else if shown.view === 'image'}
     <div class="file-body image" class:zoomed={zoom.scale > 1} use:zoomable><img src={shown.src} alt={shown.title} draggable="false" style:transform={`translate(${zoom.x}px,${zoom.y}px) scale(${zoom.scale})`} /></div>
   {:else if shown.view === 'pdf'}<div class="file-body"><iframe src={shown.src} title={shown.title}></iframe></div>
@@ -387,7 +417,7 @@
         </button>
       {/if}
       {#if canTogglePreview}
-        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={previewing ? 'Edit' : 'Preview'} title={previewing ? 'Edit' : 'Preview'} onclick={() => { previewing = !previewing; headerHidden = false; onpreviewchange?.(previewing); }}>
+        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={previewing ? 'Edit' : 'Preview'} title={previewing ? 'Edit' : 'Preview'} onclick={() => { userToggledPreview = true; previewing = !previewing; headerHidden = false; onpreviewchange?.(previewing); }}>
           {#if previewing}
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
           {:else}

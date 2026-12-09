@@ -78,7 +78,10 @@ pub fn run_cli(
     serde_json::from_slice(&out_bytes).map_err(|e| format!("invalid stdout JSON: {e}"))
 }
 
+const FILE_DROP_MAX_AGE: Duration = Duration::from_secs(300);
+
 /// Reads an atomic file-drop agent observation from `<state_dir>/<ext_id>/<pane>.json`.
+/// Rejects symlinks/FIFOs and drops stale files older than `FILE_DROP_MAX_AGE`.
 pub fn read_file_drop(state_dir: &Path, ext_id: &str, pane: &str) -> Option<Observation> {
     if !crate::manifest::is_valid_id(ext_id) {
         return None;
@@ -88,6 +91,18 @@ pub fn read_file_drop(state_dir: &Path, ext_id: &str, pane: &str) -> Option<Obse
         return None;
     }
     let path = state_dir.join(ext_id).join(format!("{safe_pane}.json"));
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    if meta
+        .modified()
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > FILE_DROP_MAX_AGE)
+    {
+        return None;
+    }
     let file = std::fs::File::open(&path).ok()?;
     let bytes = read_bounded(file, 64 * 1024).ok()?;
     serde_json::from_slice(&bytes).ok()
