@@ -54,16 +54,26 @@ fn mime_for(path: &std::path::Path) -> &'static str {
     }
 }
 
-fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>) -> String {
-    let mut ancestors: Vec<&str> = allowed_origins.iter().map(String::as_str).collect();
-    ancestors.sort_unstable();
-    let list = if ancestors.is_empty() {
+fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>, id: &str) -> String {
+    let mut origins: Vec<&str> = allowed_origins.iter().map(String::as_str).collect();
+    origins.sort_unstable();
+    let ancestors = if origins.is_empty() {
         "'self'".to_string()
     } else {
-        format!("'self' {}", ancestors.join(" "))
+        format!("'self' {}", origins.join(" "))
     };
+    let theme: String = origins
+        .iter()
+        .map(|o| format!("{o}/ext/theme.css"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let scoped: String = origins
+        .iter()
+        .map(|o| format!("{o}/ext/{id}/"))
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
-        "sandbox allow-scripts; default-src 'self' 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors {list}"
+        "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline' {theme} {scoped}; script-src 'unsafe-inline' {scoped}; img-src data: blob: {scoped}; font-src {scoped}; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors {ancestors}"
     )
 }
 
@@ -115,7 +125,7 @@ impl Http {
         let csp = if mime == "image/svg+xml" {
             EXT_SVG_CSP.to_string()
         } else {
-            ext_html_csp(&self.allowed_origins)
+            ext_html_csp(&self.allowed_origins, id)
         };
         with_headers(
             Response::from_data(bytes),

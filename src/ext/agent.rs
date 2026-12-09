@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_POLL_MS: u64 = 10_000;
 const MIN_POLL_MS: u64 = 5_000;
+const MAX_POLL_MS: u64 = 300_000;
 
 pub struct ExternalAgentObs {
     pub agent_id: String,
@@ -26,6 +27,10 @@ type CacheEntry = (Instant, Option<Observation>);
 fn cli_cache() -> &'static Mutex<HashMap<CacheKey, CacheEntry>> {
     static CACHE: OnceLock<Mutex<HashMap<CacheKey, CacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn clear_cli_cache() {
+    lock(cli_cache()).clear();
 }
 
 fn static_kind(kind: &str) -> Option<&'static str> {
@@ -81,6 +86,29 @@ fn matches_argv(pid: i32, needles: &[String]) -> bool {
     false
 }
 
+fn parse_cli_obs(id: &str, res: Result<Value, String>) -> Option<Observation> {
+    match res {
+        Ok(v) if v.is_object() => match serde_json::from_value::<overlord_core::Observation>(v) {
+            Ok(o) => {
+                set_last_error(id, None);
+                Some(convert_observation(o, "ext_cli"))
+            }
+            Err(e) => {
+                set_last_error(id, Some(format!("invalid observation: {e}")));
+                None
+            }
+        },
+        Ok(_) => {
+            set_last_error(id, Some("stdout must be a JSON object".into()));
+            None
+        }
+        Err(e) => {
+            set_last_error(id, Some(e));
+            None
+        }
+    }
+}
+
 fn poll_cli_agent(
     manifest: &ExtensionManifest,
     dir: &Path,
@@ -89,7 +117,12 @@ fn poll_cli_agent(
 ) -> Option<Observation> {
     let (pane, pid, cwd) = target;
     let cmd = manifest.command.as_deref()?;
-    let ttl = Duration::from_millis(manifest.poll_ms.unwrap_or(DEFAULT_POLL_MS).max(MIN_POLL_MS));
+    let ttl = Duration::from_millis(
+        manifest
+            .poll_ms
+            .unwrap_or(DEFAULT_POLL_MS)
+            .clamp(MIN_POLL_MS, MAX_POLL_MS),
+    );
     let key = (manifest.id.clone(), pane.to_string());
     if let Some((at, cached)) = lock(cli_cache()).get(&key)
         && at.elapsed() < ttl
@@ -97,25 +130,29 @@ fn poll_cli_agent(
         return cached.clone();
     }
     let input = json!({ "pane": pane, "pid": pid, "cwd": cwd, "config": config, "now_ms": crate::now_ms() });
-    let obs = match run_cli(dir, cmd, &input, manifest.timeout_ms, DEFAULT_MAX_STDOUT) {
-        Ok(v) if v.is_object() => {
-            set_last_error(&manifest.id, None);
-            serde_json::from_value::<overlord_core::Observation>(v)
-                .ok()
-                .map(|o| convert_observation(o, "ext_cli"))
-        }
-        Ok(_) => None,
-        Err(e) => {
-            set_last_error(&manifest.id, Some(e));
-            None
-        }
-    };
+    let obs = parse_cli_obs(
+        &manifest.id,
+        run_cli(dir, cmd, &input, manifest.timeout_ms, DEFAULT_MAX_STDOUT),
+    );
     let mut map = lock(cli_cache());
     if map.len() > 256 {
         map.clear();
     }
     map.insert(key, (Instant::now(), obs.clone()));
     obs
+}
+
+fn try_file_drop(state_dir: &Path, manifest: &ExtensionManifest, pane: &str) -> Option<ExternalAgentObs> {
+    let raw = read_file_drop(state_dir, &manifest.id, pane)?;
+    let agent_id = raw
+        .agent_id
+        .clone()
+        .filter(|id| overlord_core::manifest::is_valid_id(id))
+        .unwrap_or_else(|| manifest.id.clone());
+    Some(ExternalAgentObs {
+        agent_id,
+        obs: convert_observation(raw, "ext_file_drop"),
+    })
 }
 
 /// Observes a non-builtin pane against enabled external `agent` extensions.
@@ -126,16 +163,16 @@ pub fn observe_external_agent(pane: &str, pid: i32, cwd: &str) -> Option<Externa
     }
     let state_dir = ext_state_dir();
     for (manifest, dir, config) in &agents {
-        if let Some(raw) = read_file_drop(&state_dir, &manifest.id, pane) {
-            let agent_id = raw.agent_id.clone().unwrap_or_else(|| manifest.id.clone());
-            return Some(ExternalAgentObs {
-                agent_id,
-                obs: convert_observation(raw, "ext_file_drop"),
-            });
-        }
-        if let Some(pm) = &manifest.process_match
-            && matches_argv(pid, &pm.argv_contains)
+        let matched_proc = manifest
+            .process_match
+            .as_ref()
+            .is_some_and(|pm| matches_argv(pid, &pm.argv_contains));
+        if (manifest.process_match.is_none() || matched_proc)
+            && let Some(obs) = try_file_drop(&state_dir, manifest, pane)
         {
+            return Some(obs);
+        }
+        if matched_proc {
             let obs = poll_cli_agent(manifest, dir, config, (pane, pid, cwd)).unwrap_or_default();
             return Some(ExternalAgentObs {
                 agent_id: manifest.id.clone(),

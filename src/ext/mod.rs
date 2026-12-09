@@ -7,9 +7,9 @@ pub mod cli;
 use crate::fs_util::lock;
 use overlord_core::config::{resolve_runtime_config, to_public_extension};
 use overlord_core::{
-    API_VERSION, DEFAULT_MAX_STDOUT, ExtSecrets, ExtensionEntry, ExtensionKind, ExtensionManifest, ExtensionsConfig,
-    LoadedExtension, PublicExtension, StateTransition, discover_extensions, load_extensions_config, load_secrets,
-    run_cli, save_extensions_config, save_secrets,
+    API_VERSION, ConfigFieldType, DEFAULT_MAX_STDOUT, ExtSecrets, ExtensionEntry, ExtensionKind, ExtensionManifest,
+    ExtensionsConfig, LoadedExtension, PublicExtension, StateTransition, discover_extensions, load_extensions_config,
+    load_secrets, run_cli, save_extensions_config, save_secrets,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -149,6 +149,7 @@ pub fn reload() -> Value {
     reg.reload_in_place();
     let out = json!({ "api_version": API_VERSION, "extensions": reg.all_public() });
     drop(reg);
+    agent::clear_cli_cache();
     crate::push::wake_watcher();
     out
 }
@@ -175,11 +176,16 @@ pub fn has_external_notifiers() -> bool {
         .any(|e| e.enabled && e.manifest.kind == ExtensionKind::Notifier && e.missing_requires.is_empty())
 }
 
-fn apply_secrets(reg: &mut Registry, id: &str, secret_values: BTreeMap<String, String>) -> Result<(), String> {
+fn save_updated_secrets(
+    current: &ExtSecrets,
+    id: &str,
+    secret_values: BTreeMap<String, String>,
+) -> Result<Option<ExtSecrets>, String> {
     if secret_values.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let sec = reg.secrets.secrets.entry(id.into()).or_default();
+    let mut next = current.clone();
+    let sec = next.secrets.entry(id.into()).or_default();
     for (k, v) in secret_values {
         if v.is_empty() {
             sec.remove(&k);
@@ -187,11 +193,20 @@ fn apply_secrets(reg: &mut Registry, id: &str, secret_values: BTreeMap<String, S
             sec.insert(k, v);
         }
     }
-    save_secrets(&secrets_path(), &reg.secrets)
+    save_secrets(&secrets_path(), &next)?;
+    Ok(Some(next))
 }
 
 pub fn is_builtin_id(id: &str) -> bool {
     BUILTINS.iter().any(|b| b.id == id)
+}
+
+fn value_matches_type(val: &Value, kind: ConfigFieldType) -> bool {
+    match kind {
+        ConfigFieldType::Bool => val.is_boolean(),
+        ConfigFieldType::String => val.is_string(),
+        ConfigFieldType::Number => val.is_number(),
+    }
 }
 
 fn validate_config_update(
@@ -205,10 +220,11 @@ fn validate_config_update(
     let Some(m) = manifest else {
         return Err("built-in extension has no configurable fields".into());
     };
-    for key in values.keys() {
+    for (key, val) in values {
         match m.config.get(key) {
-            Some(spec) if !spec.secret => {}
-            Some(_) => return Err(format!("config field {key:?} is secret; send via secrets")),
+            Some(spec) if !spec.secret && value_matches_type(val, spec.field_type) => {}
+            Some(spec) if spec.secret => return Err(format!("config field {key:?} is secret; send via secrets")),
+            Some(_) => return Err(format!("config field {key:?} has wrong value type")),
             None => return Err(format!("unknown config field {key:?}")),
         }
     }
@@ -218,6 +234,26 @@ fn validate_config_update(
         }
     }
     Ok(())
+}
+
+fn save_updated_config(
+    current: &ExtensionsConfig,
+    id: &str,
+    is_builtin: bool,
+    enabled: Option<bool>,
+    values: BTreeMap<String, Value>,
+) -> Result<ExtensionsConfig, String> {
+    let mut next = current.clone();
+    let entry = next.extensions.entry(id.into()).or_insert_with(|| ExtensionEntry {
+        enabled: is_builtin,
+        config: BTreeMap::new(),
+    });
+    if let Some(en) = enabled {
+        entry.enabled = en;
+    }
+    entry.config.extend(values);
+    save_extensions_config(&extensions_config_path(), &next)?;
+    Ok(next)
 }
 
 pub fn update_extension(
@@ -239,19 +275,15 @@ pub fn update_extension(
     {
         return Err(format!("missing dependencies: {}", ext.missing_requires.join(", ")));
     }
-    let entry = reg.cfg.extensions.entry(id.into()).or_insert_with(|| ExtensionEntry {
-        enabled: is_builtin,
-        config: BTreeMap::new(),
-    });
-    if let Some(en) = enabled {
-        entry.enabled = en;
+    let next_cfg = save_updated_config(&reg.cfg, id, is_builtin, enabled, values)?;
+    if let Some(next_sec) = save_updated_secrets(&reg.secrets, id, secret_values)? {
+        reg.secrets = next_sec;
     }
-    entry.config.extend(values);
-    save_extensions_config(&extensions_config_path(), &reg.cfg)?;
-    apply_secrets(&mut reg, id, secret_values)?;
+    reg.cfg = next_cfg;
     reg.reload_in_place();
     let out = json!({ "api_version": API_VERSION, "extensions": reg.all_public() });
     drop(reg);
+    agent::clear_cli_cache();
     crate::push::wake_watcher();
     Ok(out)
 }
@@ -310,10 +342,26 @@ pub fn notify_external(event: &StateTransition) {
     }
 }
 
+fn redact_error(mut msg: String, secrets: Option<&BTreeMap<String, String>>) -> String {
+    if let Some(map) = secrets {
+        for secret in map.values() {
+            if !secret.is_empty() {
+                msg = msg.replace(secret, "[REDACTED]");
+            }
+        }
+    }
+    if msg.chars().count() > 512 {
+        msg = msg.chars().take(512).collect();
+        msg.push('…');
+    }
+    msg
+}
+
 pub(super) fn set_last_error(id: &str, err: Option<String>) {
     let mut reg = lock(registry());
+    let cleaned = err.map(|m| redact_error(m, reg.secrets.secrets.get(id)));
     if let Some(ext) = reg.external.iter_mut().find(|e| e.manifest.id == id) {
-        ext.last_error = err;
+        ext.last_error = cleaned;
     }
 }
 

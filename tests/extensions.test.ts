@@ -6,6 +6,7 @@ import {
   parseCapabilities,
   parsePreviewerMessage,
   previewerFrameUrl,
+  resolveSafeOpenPath,
 } from '../web/src/extensions';
 
 test('parseCapabilities strips secret values and skips malformed entries without throwing', () => {
@@ -82,13 +83,30 @@ test('previewerFrameUrl builds safe encoded URLs and rejects traversal or dotfil
     ],
   });
   assert.equal(
-    previewerFrameUrl('https://m4.ts.net', caps.extensions[0]!),
+    previewerFrameUrl('https://m4.ts.net/', caps.extensions[0]!),
     'https://m4.ts.net/ext/csv-view/dist/index.html',
   );
   assert.equal(previewerFrameUrl('', caps.extensions[0]!), '/ext/csv-view/dist/index.html');
+  assert.equal(previewerFrameUrl('', { ...caps.extensions[0]!, id: '../evil' }), null);
   assert.equal(previewerFrameUrl('', caps.extensions[1]!), null);
   assert.equal(previewerFrameUrl('', caps.extensions[2]!), null);
   assert.equal(previewerFrameUrl('', caps.extensions[3]!), null);
+});
+
+test('resolveSafeOpenPath resolves relative paths and confines to cwd', () => {
+  assert.equal(
+    resolveSafeOpenPath('sibling.csv', '/work/proj/data/a.csv', '/work/proj'),
+    '/work/proj/data/sibling.csv',
+  );
+  assert.equal(resolveSafeOpenPath('../other.csv', '/work/proj/data/a.csv', '/work/proj'), '/work/proj/other.csv');
+  assert.equal(
+    resolveSafeOpenPath('/work/proj/sub/b.csv', '/work/proj/data/a.csv', '/work/proj'),
+    '/work/proj/sub/b.csv',
+  );
+  assert.equal(resolveSafeOpenPath('../../etc/passwd', '/work/proj/data/a.csv', '/work/proj'), null);
+  assert.equal(resolveSafeOpenPath('/etc/passwd', '/work/proj/data/a.csv', '/work/proj'), null);
+  assert.equal(resolveSafeOpenPath('~/.ssh/id_rsa', '/work/proj/data/a.csv', '/work/proj'), null);
+  assert.equal(resolveSafeOpenPath('', '/work/proj/data/a.csv', '/work/proj'), null);
 });
 
 test('parsePreviewerMessage accepts allowlisted messages and rejects invalid payloads', () => {

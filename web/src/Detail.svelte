@@ -81,7 +81,7 @@
   const sidePanelOpen = $derived(wide && !preview && (filePreview !== null || routeDrawer !== null));
   const hasSideContent = $derived((routeDrawer !== null && !preview && !filePreview) || filePreview !== null);
   let rightPct = $state(loadRightPct());
-  let initialFilePreview = $state(false), syncedRoutePath = '';
+  let initialFilePreview = $state<boolean | undefined>(undefined), syncedRoutePath = '';
   const notice = $derived(detailNotice(connectionNotice, host, queued, message));
   let box = $state<HTMLDivElement>(), root = $state<HTMLDivElement>(), canvas = $state<HTMLCanvasElement>(), textarea = $state<HTMLTextAreaElement>();
   let watcher: ScreenWatch | null = null, controller: ReturnType<typeof gestures> | null = null;
@@ -322,11 +322,11 @@
   /** `written`: the path as the terminal has it, which the answer was remembered under. */
   function showFile(info: FileInfo, written: string, line = 0, startPreview?: boolean): void {
     const view = viewOf(info);
-    initialFilePreview = startPreview ?? view === 'html';
+    initialFilePreview = startPreview ?? (view === 'html' ? true : undefined);
     syncedRoutePath = info.path;
     const opened = openPanel({ title: baseName(info.path), detail: fileSize(info.size), path: info.path, mime: info.mime, view, status: 'loading', note: '',
       src: '', tabUrl: view === 'html' ? viewUrl(url, pane, info.path) : '', blob: null, text: '', line, tab: opensInTab(info), bottom: false });
-    onfilechange?.({ path: info.path, line, preview: initialFilePreview });
+    onfilechange?.({ path: info.path, line, preview: initialFilePreview ?? false });
     if (!info.previewable) { filePreview = { ...opened, status: 'failed', note: `Too large to preview (${fileSize(info.size)})` }; return; }
     const request = new AbortController(); loading = request;
     void loadFilePreview(info, written, opened, request);

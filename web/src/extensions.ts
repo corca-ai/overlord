@@ -107,35 +107,57 @@ export function parseCapabilities(raw: unknown): Capabilities {
 
 const capCache = new Map<string, { caps: Capabilities; at: number }>();
 const capInflight = new Map<string, Promise<Capabilities | null>>();
+const capListeners = new Map<string, Set<(caps: Capabilities) => void>>();
 const CAP_TTL_MS = 30_000;
 
-export async function fetchCapabilities(baseUrl = ''): Promise<Capabilities> {
-  const caps = parseCapabilities(await api(baseUrl, '/api/capabilities'));
-  capCache.set(baseUrl, { caps, at: Date.now() });
+function storeCapabilities(baseUrl: string, caps: Capabilities): Capabilities {
+  const key = baseUrl.replace(/\/+$/, '');
+  capCache.set(key, { caps, at: Date.now() });
+  capListeners.get(key)?.forEach((fn) => {
+    fn(caps);
+  });
   return caps;
 }
 
+export function subscribeCapabilities(baseUrl: string, fn: (caps: Capabilities) => void): () => void {
+  const key = baseUrl.replace(/\/+$/, '');
+  let set = capListeners.get(key);
+  if (!set) {
+    set = new Set();
+    capListeners.set(key, set);
+  }
+  set.add(fn);
+  return () => {
+    set.delete(fn);
+    if (set.size === 0) capListeners.delete(key);
+  };
+}
+
+export async function fetchCapabilities(baseUrl = ''): Promise<Capabilities> {
+  return storeCapabilities(baseUrl, parseCapabilities(await api(baseUrl, '/api/capabilities')));
+}
+
 export async function getHostCapabilities(baseUrl = ''): Promise<Capabilities | null> {
-  const cached = capCache.get(baseUrl);
+  const key = baseUrl.replace(/\/+$/, '');
+  const cached = capCache.get(key);
   if (cached && Date.now() - cached.at < CAP_TTL_MS) return cached.caps;
-  let pending = capInflight.get(baseUrl);
+  let pending = capInflight.get(key);
   if (!pending) {
-    pending = fetchCapabilities(baseUrl)
+    pending = fetchCapabilities(key)
       .catch(() => null)
       .finally(() => {
-        capInflight.delete(baseUrl);
+        capInflight.delete(key);
       });
-    capInflight.set(baseUrl, pending);
+    capInflight.set(key, pending);
   }
   return pending;
 }
 
 export async function reloadExtensions(baseUrl = ''): Promise<Capabilities> {
-  const caps = parseCapabilities(
-    await api(baseUrl, '/api/ext/reload', { method: 'POST', headers: HEADERS, body: '{}' }),
+  return storeCapabilities(
+    baseUrl,
+    parseCapabilities(await api(baseUrl, '/api/ext/reload', { method: 'POST', headers: HEADERS, body: '{}' })),
   );
-  capCache.set(baseUrl, { caps, at: Date.now() });
-  return caps;
 }
 
 export interface ExtensionPatch {
@@ -146,11 +168,12 @@ export interface ExtensionPatch {
 }
 
 export async function updateExtensionConfig(patch: ExtensionPatch, baseUrl = ''): Promise<Capabilities> {
-  const caps = parseCapabilities(
-    await api(baseUrl, '/api/ext/config', { method: 'POST', headers: HEADERS, body: JSON.stringify(patch) }),
+  return storeCapabilities(
+    baseUrl,
+    parseCapabilities(
+      await api(baseUrl, '/api/ext/config', { method: 'POST', headers: HEADERS, body: JSON.stringify(patch) }),
+    ),
   );
-  capCache.set(baseUrl, { caps, at: Date.now() });
-  return caps;
 }
 
 function matchSegment(pattern: string, text: string): boolean {
@@ -196,12 +219,43 @@ export function findPreviewerExtension(caps: Capabilities | null, path: string):
   return null;
 }
 
+const VALID_EXT_ID = /^[a-z0-9][a-z0-9_-]*$/;
+
 export function previewerFrameUrl(baseUrl: string, ext: PublicExtension): string | null {
-  if (ext.kind !== 'previewer' || !ext.enabled || !ext.entry) return null;
+  if (ext.kind !== 'previewer' || !ext.enabled || !ext.entry || !VALID_EXT_ID.test(ext.id)) return null;
   const segments = ext.entry.replace(/^\/+/, '').split('/').filter(Boolean);
   if (segments.length === 0 || segments.some((s) => s === '.' || s === '..' || s.startsWith('.'))) return null;
+  const base = baseUrl.replace(/\/+$/, '');
   const encoded = segments.map(encodeURIComponent).join('/');
-  return `${baseUrl}/ext/${encodeURIComponent(ext.id)}/${encoded}`;
+  return `${base}/ext/${encodeURIComponent(ext.id)}/${encoded}`;
+}
+
+function normalizePosix(raw: string): string | null {
+  if (!raw.startsWith('/') || raw.includes('\0')) return null;
+  const out: string[] = [];
+  for (const seg of raw.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (out.length === 0) return null;
+      out.pop();
+    } else {
+      out.push(seg);
+    }
+  }
+  return '/' + out.join('/');
+}
+
+/** Resolves a previewer `open-file` request against the open file's directory and confines it within `cwd`. */
+export function resolveSafeOpenPath(requested: string, currentFile: string, cwd: string): string | null {
+  const trimmed = requested.trim();
+  if (!trimmed || trimmed.startsWith('~') || trimmed.includes('\0')) return null;
+  const baseDir = currentFile.includes('/') ? currentFile.slice(0, currentFile.lastIndexOf('/')) || '/' : cwd;
+  const rawAbs = trimmed.startsWith('/') ? trimmed : `${baseDir.replace(/\/+$/, '')}/${trimmed}`;
+  const resolved = normalizePosix(rawAbs);
+  if (!resolved) return null;
+  const normCwd = cwd ? normalizePosix(cwd) : null;
+  if (normCwd && resolved !== normCwd && !resolved.startsWith(`${normCwd}/`)) return null;
+  return resolved;
 }
 
 export type PreviewerMessage =

@@ -10,7 +10,7 @@
   import { previewScrolls, type SaveResult, type Shown } from './files';
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import type { EditorHandle } from './cm-editor';
-  import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, type Capabilities } from './extensions';
+  import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
   import ExtPreviewFrame from './ExtPreviewFrame.svelte';
   interface Props {
     shown: Shown;
@@ -18,7 +18,7 @@
     cwd?: string;
     active?: boolean;
     vkbOpen?: boolean;
-    initialPreview?: boolean;
+    initialPreview?: boolean | undefined;
     onclose: () => void;
     onsave?: (path: string, content: string, expectedEtag?: string, force?: boolean) => Promise<SaveResult>;
     onreload?: (path: string) => Promise<{ text: string; etag: string }>;
@@ -38,13 +38,15 @@
   let caps = $state.raw<Capabilities | null>(null), userToggledPreview = false;
   $effect(() => {
     const base = hostUrl;
+    caps = null;
     if (!shown.path) return;
     let cancelled = false;
+    const unsub = subscribeCapabilities(base, (next) => { if (!cancelled) caps = next; });
     void getHostCapabilities(base).then((next) => { if (!cancelled) caps = next; });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; unsub(); };
   });
   const ready = $derived(shown.status === 'ready');
-  const extPreviewer = $derived(ready && shown.path ? findPreviewerExtension(caps, shown.path) : null);
+  const extPreviewer = $derived(ready && shown.path && shown.view !== 'image' && shown.view !== 'pdf' ? findPreviewerExtension(caps, shown.path) : null);
   const extFrameUrl = $derived(extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null);
   const extRendered = $derived(extFrameUrl !== null && previewing);
   const htmlSourceAllowed = $derived(shown.view === 'html' && ready && shown.text.length <= 2 * 1024 * 1024);
@@ -83,8 +85,13 @@
     }
   });
   $effect(() => {
-    if (extFrameUrl !== null && !userToggledPreview && !dirty) previewing = true;
+    if (initialPreview === undefined && extFrameUrl !== null && !userToggledPreview && !dirty) previewing = true;
   });
+  function handleExtOpenFile(reqPath: string): void {
+    if (dirty) { confirmDiscard = true; return; }
+    const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
+    if (safe) onopenfile?.(safe);
+  }
   function setInspect(next: boolean, fromTerminal = false): void {
     if (!htmlRendered) { inspecting = false; return; }
     if (next) inspectRefocus = fromTerminal || document.activeElement?.id === 'terminal-input';
@@ -359,7 +366,7 @@
   {:else if shown.status === 'failed'}<div class="file-body"><p role="alert">{shown.note}</p></div>
   {:else if extRendered && extFrameUrl}
     <div class="file-body">
-      <ExtPreviewFrame src={extFrameUrl} title={shown.title} path={shown.path} content={editable ? draft : shown.text} mime={shown.mime ?? 'text/plain'} {active} oncopy={(text) => { void copy('text', text); }} {onopenfile} />
+      <ExtPreviewFrame src={extFrameUrl} title={shown.title} path={shown.path} content={editable ? draft : shown.text} mime={shown.mime ?? 'text/plain'} {active} oncopy={(text) => { void copy('text', text); }} onopenfile={handleExtOpenFile} />
     </div>
   {:else if shown.view === 'image'}
     <div class="file-body image" class:zoomed={zoom.scale > 1} use:zoomable><img src={shown.src} alt={shown.title} draggable="false" style:transform={`translate(${zoom.x}px,${zoom.y}px) scale(${zoom.scale})`} /></div>
