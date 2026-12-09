@@ -55,18 +55,26 @@
     return [start, end];
   }
 
-  function applyEdit(nextValue: string, caret: number): void {
+  function focusCaret(caret: number): void {
+    if (!textarea) return;
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(caret, caret);
+    textarea.scrollTop = textarea.scrollHeight;
+  }
+
+  function applyEdit(nextValue: string, caret: number, focus = false): void {
     draft = nextValue;
     void tick().then(() => {
       if (!textarea) return;
-      textarea.setSelectionRange(caret, caret);
+      if (focus) focusCaret(caret);
+      else textarea.setSelectionRange(caret, caret);
     });
   }
 
   export function text(value: string): void {
     composing = '';
     const res = applyComposerText(draft, selectionRange(), value);
-    applyEdit(res.value, res.caret);
+    applyEdit(res.value, res.caret, true);
   }
 
   export function key(k: string): void {
@@ -76,7 +84,7 @@
       close();
       return;
     }
-    if (res) applyEdit(res.value, res.caret);
+    if (res) applyEdit(res.value, res.caret, true);
   }
 
   export function compose(value: string): void {
@@ -137,6 +145,7 @@
 
   async function stopAndFinalize(): Promise<void> {
     if (phase !== 'recording') return;
+    focusCaret(draft.length);
     const active = streamHandle;
     streamHandle = null;
     stopTimer();
@@ -151,7 +160,7 @@
       const res = await active.finish();
       if (destroyed) return;
       const merged = mergeStreamText(streamPrefix, res.text);
-      applyEdit(merged, merged.length);
+      applyEdit(merged, merged.length, true);
       status = `${res.host} · ${(res.elapsedMs / 1000).toFixed(2)}s`;
     } catch (e: unknown) {
       if (!destroyed) {
