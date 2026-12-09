@@ -282,9 +282,66 @@ export async function fetchSpeakerStatus(targets: readonly VoiceTarget[]): Promi
   return null;
 }
 
-export function speakerSampleUrl(baseUrl: string, id: string): string {
-  const base = baseUrl.replace(/\/+$/, '');
-  return `${base}/api/transcribe/speaker/sample?id=${encodeURIComponent(id)}`;
+export interface SamplePlayback {
+  stop: () => void;
+}
+
+async function decodeAndStart(
+  ctx: AudioContext,
+  url: string,
+  isStopped: () => boolean,
+  onEnd: () => void,
+): Promise<AudioBufferSourceNode | null> {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const buf = await ctx.decodeAudioData(await resp.arrayBuffer());
+  if (isStopped()) return null;
+  const node = ctx.createBufferSource();
+  node.buffer = buf;
+  node.connect(ctx.destination);
+  node.onended = onEnd;
+  node.start();
+  return node;
+}
+
+function closePlayback(ctx: AudioContext, source: AudioBufferSourceNode | null): void {
+  try {
+    source?.stop();
+  } catch {
+    /* already stopped */
+  }
+  void ctx.close().catch(() => {});
+}
+
+export function playSpeakerSample(
+  baseUrl: string,
+  id: string,
+  onDone: () => void,
+  onError: (msg: string) => void,
+): SamplePlayback {
+  const ctx = new AudioContext();
+  if (ctx.state === 'suspended') void ctx.resume();
+  const url = `${baseUrl.replace(/\/+$/, '')}/api/transcribe/speaker/sample?id=${encodeURIComponent(id)}`;
+  let stopped = false;
+  let source: AudioBufferSourceNode | null = null;
+  const stop = (): void => {
+    stopped = true;
+    closePlayback(ctx, source);
+    source = null;
+  };
+  const onEnd = (): void => {
+    stop();
+    onDone();
+  };
+  const onFail = (e: unknown): void => {
+    if (stopped) return;
+    stop();
+    onError(errorMessage(e));
+  };
+  void decodeAndStart(ctx, url, () => stopped, onEnd).then((n) => {
+    source = n;
+  }, onFail);
+  return { stop };
 }
 
 export async function recordPcmSample(seconds: number, onTick?: (remainingSec: number) => void): Promise<Int16Array> {

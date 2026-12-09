@@ -16,9 +16,10 @@
     deleteSpeakerSample,
     enrollSpeakerSample,
     fetchSpeakerStatus,
+    playSpeakerSample,
     recordPcmSample,
     renameSpeakerSample,
-    speakerSampleUrl,
+    type SamplePlayback,
     type SpeakerStatus,
   } from './voice-stream';
 
@@ -45,7 +46,7 @@
   let enrollNote = $state('');
   let newSampleLabel = $state('');
   let playingId = $state<string | null>(null);
-  let audioEl: HTMLAudioElement | null = null;
+  let playback: SamplePlayback | null = null;
 
   let selectedTab = $state<'mobile' | 'desktop' | null>(null);
   const activeTab = $derived(selectedTab ?? (desktop ? 'desktop' : 'mobile'));
@@ -85,10 +86,8 @@
   });
 
   function stopPlayback(): void {
-    if (audioEl) {
-      audioEl.pause();
-      audioEl = null;
-    }
+    playback?.stop();
+    playback = null;
     playingId = null;
   }
 
@@ -99,22 +98,24 @@
     }
     stopPlayback();
     if (!speakerStatus) return;
-    const player = new Audio(speakerSampleUrl(speakerStatus.url, id));
-    audioEl = player;
     playingId = id;
-    player.addEventListener('ended', () => {
-      if (playingId === id) playingId = null;
-    });
-    player.addEventListener('error', () => {
-      if (playingId === id) {
-        playingId = null;
-        enrollNote = 'Playback failed';
-      }
-    });
-    void player.play().catch((e: unknown) => {
-      playingId = null;
-      enrollNote = errorMessage(e);
-    });
+    playback = playSpeakerSample(
+      speakerStatus.url,
+      id,
+      () => {
+        if (playingId === id) {
+          playingId = null;
+          playback = null;
+        }
+      },
+      (msg) => {
+        if (playingId === id) {
+          playingId = null;
+          playback = null;
+          enrollNote = msg;
+        }
+      },
+    );
   }
 
   async function togglePush(): Promise<void> {
