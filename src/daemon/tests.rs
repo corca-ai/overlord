@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use super::http_util::percent_decode;
-use super::input::{idle_refusal, input_refusal, runs_session};
+use super::input::{idle_refusal, input_refusal, reported_input, runs_session};
 use super::scan::{Session, session_json};
 use super::seen::{IdleSettle, stop_fingerprint, sync_seen};
 use super::subproc::output_within;
@@ -88,6 +88,7 @@ fn test_session(pane: &str, agent: Option<procs::Agent>, kind: Option<&'static s
         activity: None,
         task: None,
         pending_questions: 0,
+        input_clear: None,
         bell: 0,
     }
 }
@@ -223,6 +224,41 @@ fn input_is_taken_only_when_the_adapter_reports_it_clear() {
         input_refusal(None),
         Some("agent does not report whether its input is clear")
     );
+}
+
+#[test]
+fn an_external_agent_speaks_for_its_own_input() {
+    let screen = tmux::Screen {
+        cursor: tmux::Cursor::default(),
+        text: "any prompt".into(),
+        width: 80,
+        height: 1,
+        mouse: false,
+        mode: String::new(),
+    };
+    let external = |pane: &str, clear: Option<bool>| {
+        let mut s = test_session(pane, None, Some("idle"), 10);
+        s.ext_agent = Some("some-agent".into());
+        s.input_clear = clear;
+        s
+    };
+    let sessions = [
+        external("%1", Some(true)),
+        external("%2", Some(false)),
+        external("%3", None),
+    ];
+    for (pane, clear) in [("%1", Some(true)), ("%2", Some(false)), ("%3", None), ("%4", None)] {
+        assert_eq!(reported_input(&sessions, pane, &screen), clear, "{pane}");
+    }
+    // With its session and exactness reported, the same guards admit it as a built-in.
+    let mut vouched = external("%5", Some(true));
+    vouched.state.as_mut().unwrap().session_id = Some("s-1".into());
+    let mut guessed = external("%6", Some(true));
+    guessed.state.as_mut().unwrap().session_id = Some("s-1".into());
+    guessed.state.as_mut().unwrap().approx = true;
+    let sessions = [vouched, guessed];
+    assert!(runs_session(&sessions, "%5", "s-1") && idle_refusal(&sessions, "%5").is_none());
+    assert!(!runs_session(&sessions, "%6", "s-1") && idle_refusal(&sessions, "%6").is_some());
 }
 
 fn contract_session() -> Session {

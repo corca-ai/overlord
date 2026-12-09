@@ -69,4 +69,7 @@ pub struct Observation {
     pub activity: Option<String>,
     pub task: Option<Task>,
     pub pending_questions: usize,
+    /// Whether the input is clear, as an external adapter reports it. The built-in
+    /// adapters leave it unset and read the screen when asked (`input_clear`).
+    pub input_clear: Option<bool>,
 }

@@ -24,6 +24,16 @@ pub struct Observation {
     pub latest_response: Option<String>,
     #[serde(default)]
     pub pending_questions: usize,
+    /// The agent's own id for the conversation in the pane.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// The adapter identified this pane's agent and its session itself, not by a guess.
+    #[serde(default)]
+    pub exact: bool,
+    /// Whether the agent's input has focus and holds nothing; absent when the adapter
+    /// cannot tell.
+    #[serde(default)]
+    pub input_clear: Option<bool>,
 }
 
 /// State transition emitted by core to `Notifier` extensions.

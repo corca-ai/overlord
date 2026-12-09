@@ -81,16 +81,24 @@ pub(super) fn input_refusal(clear: Option<bool>) -> Option<&'static str> {
     }
 }
 
+/// What the adapter of the agent in `pane` says of its input on `screen`. A built-in
+/// adapter reads the screen here; an external one was handed it for this scan and
+/// answered with its observation.
+pub(super) fn reported_input(sessions: &[Session], pane: &str, screen: &tmux::Screen) -> Option<bool> {
+    let session = sessions.iter().find(|s| s.pane.id == pane)?;
+    match session.agent {
+        Some(agent) => crate::file_state::input_clear(agent, screen),
+        None => session.input_clear,
+    }
+}
+
 /// `expect_idle`: the agent waits for a new message and holds no unsent draft a paste
-/// would be joined to. The screen is read only now, and only the adapter interprets it.
-fn check_idle(sessions: &[Session], pane: &str) -> Result<(), (u16, String)> {
+/// would be joined to. Only the adapter interprets the screen.
+fn check_idle(sessions: &[Session], pane: &str, screen: &tmux::Screen) -> Result<(), (u16, String)> {
     if let Some(why) = idle_refusal(sessions, pane) {
         return Err((409, why.into()));
     }
-    let agent = sessions.iter().find(|s| s.pane.id == pane).and_then(|s| s.agent);
-    let screen = tmux::capture(pane, 1, true).map_err(|e| (409, e))?;
-    let clear = agent.and_then(|agent| crate::file_state::input_clear(agent, &screen));
-    input_refusal(clear).map_or(Ok(()), |why| Err((409, why.into())))
+    input_refusal(reported_input(sessions, pane, screen)).map_or(Ok(()), |why| Err((409, why.into())))
 }
 
 fn is_prefix_key(k: &KeysReq) -> bool {
@@ -152,17 +160,31 @@ impl Http {
             Ok(_) => return Err((409, "pane is in a tmux mode".into())),
             Err(e) => return Err((409, e)),
         }
-        self.invalidate_scan();
-        let sessions = self.cached_scan();
+        // The screen is read once, and only when the input itself is in question.
+        let screen = match k.expect_idle {
+            true => Some(tmux::capture(&k.pane, 1, true).map_err(|e| (409, e))?),
+            false => None,
+        };
+        let sessions = self.scan_for_guard(&k.pane, screen.as_ref());
         if let Some(expected) = k.expect_session_id.as_deref()
             && !runs_session(&sessions, &k.pane, expected)
         {
             return Err((409, "pane does not run the expected session".into()));
         }
-        if k.expect_idle {
-            check_idle(&sessions, &k.pane)?;
+        match &screen {
+            Some(screen) => check_idle(&sessions, &k.pane, screen),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// A scan no older than this request. An external adapter that answers from a
+    /// cache is asked again for it, and is handed the screen it cannot read itself.
+    fn scan_for_guard(&self, pane: &str, screen: Option<&tmux::Screen>) -> std::sync::Arc<Vec<Session>> {
+        crate::ext::agent::expect_fresh(pane, screen);
+        self.invalidate_scan();
+        let sessions = self.cached_scan();
+        crate::ext::agent::forget_fresh(pane);
+        sessions
     }
 
     fn dispatch_keys(&self, k: &KeysReq) -> Result<(), (u16, String)> {

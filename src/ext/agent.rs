@@ -24,6 +24,25 @@ pub struct ExternalAgentObs {
 type CacheKey = (String, String);
 type CacheEntry = (Instant, Option<Observation>);
 
+/// Panes a guarded input request is about to scan, each with the screen captured for
+/// it when the request asks about the input.
+fn fresh_requests() -> &'static Mutex<HashMap<String, Option<Value>>> {
+    static REQUESTS: OnceLock<Mutex<HashMap<String, Option<Value>>>> = OnceLock::new();
+    REQUESTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The next observation of `pane` decides whether input is sent: an adapter with a
+/// command is run for it instead of answered from its cache, and receives `screen`
+/// (an ANSI capture of the pane and its cursor) to say whether the input is clear.
+pub fn expect_fresh(pane: &str, screen: Option<&crate::tmux::Screen>) {
+    let screen = screen.and_then(|s| serde_json::to_value(s).ok());
+    lock(fresh_requests()).insert(pane.to_string(), screen);
+}
+
+pub fn forget_fresh(pane: &str) {
+    lock(fresh_requests()).remove(pane);
+}
+
 fn cli_cache() -> &'static Mutex<HashMap<CacheKey, CacheEntry>> {
     static CACHE: OnceLock<Mutex<HashMap<CacheKey, CacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -47,9 +66,10 @@ fn convert_observation(raw: overlord_core::Observation, source: &'static str) ->
     let state = raw.state.as_deref().and_then(static_kind).map(|kind| State {
         kind,
         since: raw.state_at.unwrap_or_else(crate::now_ms),
-        approx: true,
+        // Only an adapter that vouches for its match can satisfy a caller that names a session.
+        approx: !raw.exact,
         source,
-        session_id: None,
+        session_id: raw.session_id.filter(|id| !id.is_empty() && id.len() <= 128),
     });
     let task = raw.task.map(|t| Task {
         started_at: t.started_at,
@@ -62,6 +82,7 @@ fn convert_observation(raw: overlord_core::Observation, source: &'static str) ->
         latest_response: raw.latest_response,
         activity: raw.activity,
         pending_questions: raw.pending_questions,
+        input_clear: raw.input_clear,
     }
 }
 
@@ -124,12 +145,17 @@ fn poll_cli_agent(
             .clamp(MIN_POLL_MS, MAX_POLL_MS),
     );
     let key = (manifest.id.clone(), pane.to_string());
-    if let Some((at, cached)) = lock(cli_cache()).get(&key)
+    let fresh = lock(fresh_requests()).remove(pane);
+    if fresh.is_none()
+        && let Some((at, cached)) = lock(cli_cache()).get(&key)
         && at.elapsed() < ttl
     {
         return cached.clone();
     }
-    let input = json!({ "pane": pane, "pid": pid, "cwd": cwd, "config": config, "now_ms": crate::now_ms() });
+    let mut input = json!({ "pane": pane, "pid": pid, "cwd": cwd, "config": config, "now_ms": crate::now_ms() });
+    if let Some(Some(screen)) = fresh {
+        input["screen"] = screen;
+    }
     let obs = parse_cli_obs(
         &manifest.id,
         run_cli(dir, cmd, &input, manifest.timeout_ms, DEFAULT_MAX_STDOUT),
@@ -162,12 +188,17 @@ pub fn observe_external_agent(pane: &str, pid: i32, cwd: &str) -> Option<Externa
         return None;
     }
     let state_dir = ext_state_dir();
+    let guarded = lock(fresh_requests()).contains_key(pane);
     for (manifest, dir, config) in &agents {
         let matched_proc = manifest
             .process_match
             .as_ref()
             .is_some_and(|pm| matches_argv(pid, &pm.argv_contains));
-        if (manifest.process_match.is_none() || matched_proc)
+        // A snapshot dropped by a hook cannot be asked anything: for a guarded request
+        // the command is run when there is one, and the snapshot is used when there is not.
+        let ask = guarded && matched_proc && manifest.command.is_some();
+        if !ask
+            && (manifest.process_match.is_none() || matched_proc)
             && let Some(obs) = try_file_drop(&state_dir, manifest, pane)
         {
             return Some(obs);
@@ -181,4 +212,76 @@ pub fn observe_external_agent(pane: &str, pid: i32, cwd: &str) -> Option<Externa
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(v: Value) -> overlord_core::Observation {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn an_external_observation_is_exact_only_when_the_adapter_says_so() {
+        let vouched = raw(json!({"state":"idle","session_id":"s-1","exact":true,"input_clear":false}));
+        let obs = convert_observation(vouched, "ext_cli");
+        let state = obs.state.unwrap();
+        assert_eq!((state.approx, state.session_id.as_deref()), (false, Some("s-1")));
+        assert_eq!(obs.input_clear, Some(false));
+        // What the adapter leaves out is a guess, and nothing is said of the input.
+        let bare = convert_observation(raw(json!({"state":"idle","session_id":"s-1"})), "ext_cli");
+        assert!(bare.state.unwrap().approx);
+        assert_eq!(bare.input_clear, None);
+        for unusable in [String::new(), "x".repeat(129)] {
+            let obs = convert_observation(
+                raw(json!({"state":"idle","session_id":unusable,"exact":true})),
+                "ext_cli",
+            );
+            assert_eq!(obs.state.unwrap().session_id, None);
+        }
+    }
+
+    fn one_row_screen() -> crate::tmux::Screen {
+        crate::tmux::Screen {
+            cursor: crate::tmux::Cursor::default(),
+            text: "❯ ".into(),
+            width: 80,
+            height: 1,
+            mouse: false,
+            mode: String::new(),
+        }
+    }
+
+    /// Answers `input_clear` only when it is handed a screen, and counts its runs.
+    const COMMAND: &str = r#"echo run >> runs; if grep -q '"screen"'; then echo '{"state":"idle","input_clear":true}'; else echo '{"state":"idle"}'; fi"#;
+
+    #[test]
+    fn a_guarded_request_runs_the_command_again_and_hands_it_the_screen() {
+        let dir = std::env::temp_dir().join(format!("overlord-ext-fresh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest: ExtensionManifest =
+            serde_json::from_value(json!({"api_version":1,"id":"fresh-test","kind":"agent","command":COMMAND}))
+                .unwrap();
+        let poll = || poll_cli_agent(&manifest, &dir, &json!({}), ("%990001", 1, "/tmp")).unwrap();
+        let runs = || std::fs::read_to_string(dir.join("runs")).unwrap().lines().count();
+        assert_eq!(poll().input_clear, None);
+        assert_eq!(
+            (poll().input_clear, runs()),
+            (None, 1),
+            "the second answer came from the cache"
+        );
+        expect_fresh("%990001", None);
+        assert_eq!((poll().input_clear, runs()), (None, 2), "asked again, without a screen");
+        let screen = one_row_screen();
+        expect_fresh("%990001", Some(&screen));
+        assert_eq!((poll().input_clear, runs()), (Some(true), 3));
+        // The request is spent: the next scan is an ordinary one again.
+        assert_eq!((poll().input_clear, runs()), (Some(true), 3));
+        expect_fresh("%990001", Some(&screen));
+        forget_fresh("%990001");
+        poll();
+        assert_eq!(runs(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

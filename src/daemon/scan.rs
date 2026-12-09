@@ -59,6 +59,8 @@ pub(super) struct Session {
     pub(super) activity: Option<String>,
     pub(super) task: Option<crate::file_state::Task>,
     pub(super) pending_questions: usize,
+    /// Whether the input is clear, when the adapter reported it with its observation.
+    pub(super) input_clear: Option<bool>,
     pub(super) bell: u64,
 }
 
@@ -115,6 +117,7 @@ fn build_session(pane: tmux::Pane, enabled: &BuiltinAgentFlags) -> Session {
         activity: None,
         task: None,
         pending_questions: 0,
+        input_clear: None,
         bell: 0,
     }
 }
@@ -153,6 +156,7 @@ fn apply_external_agents(sessions: &mut [Session]) {
             s.activity = ext.obs.activity;
             s.task = ext.obs.task;
             s.pending_questions = ext.obs.pending_questions;
+            s.input_clear = ext.obs.input_clear;
         }
     }
 }
