@@ -60,6 +60,16 @@ fn owner(table: &str, client: SocketAddr, port: u16) -> Option<u32> {
     }
 }
 
+/// Whether the client the proxy forwards for is this machine itself. The proxy sets
+/// `X-Forwarded-For` to the address the connection came from and discards any value
+/// the client sent, and only an address of this machine can be bound here.
+fn same_host(forwarded: &str) -> bool {
+    let source = forwarded.rsplit(',').next().unwrap_or_default().trim();
+    source
+        .parse::<IpAddr>()
+        .is_ok_and(|ip| std::net::UdpSocket::bind((ip, 0)).is_ok())
+}
+
 fn parse_logins(list: &str) -> Vec<String> {
     list.split(|c: char| c == ',' || c.is_whitespace())
         .filter(|login| !login.is_empty())
@@ -124,9 +134,29 @@ impl Access {
         }
     }
 
-    /// Why a request from `client` is refused, given its `Tailscale-User-Login` header.
-    pub(super) fn refusal(&self, client: Option<SocketAddr>, login: Option<&str>) -> Option<&'static str> {
-        self.admits(&self.classify(client), login).err()
+    /// A proxied request that began on this machine comes from some local user the
+    /// proxy cannot tell apart, and carries the machine owner's login whoever sent it.
+    fn local_through_proxy(&self, peer: &Peer, forwarded: Option<&str>) -> bool {
+        match (peer, forwarded) {
+            (Peer::Proxy, Some(forwarded)) => same_host(forwarded),
+            (Peer::Proxy, None) => !self.logins.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// Why a request from `client` is refused, given its `Tailscale-User-Login` and
+    /// `X-Forwarded-For` headers.
+    pub(super) fn refusal(
+        &self,
+        client: Option<SocketAddr>,
+        login: Option<&str>,
+        forwarded: Option<&str>,
+    ) -> Option<&'static str> {
+        let peer = self.classify(client);
+        if self.local_through_proxy(&peer, forwarded) {
+            return Some("local user not allowed");
+        }
+        self.admits(&peer, login).err()
     }
 }
 
@@ -215,6 +245,34 @@ mod tests {
         assert_eq!(same.peer_of(Some(1000)), Peer::Proxy);
     }
 
+    #[test]
+    fn a_proxied_request_that_began_on_this_machine_is_a_local_user() {
+        assert!(same_host("127.0.0.1"));
+        assert!(same_host("192.0.2.7, ::1"), "the proxy's own entry is the last one");
+        assert!(
+            !same_host("192.0.2.7"),
+            "an address of another machine cannot be bound here"
+        );
+        assert!(!same_host("127.0.0.1, 192.0.2.7"));
+        assert!(!same_host("") && !same_host("somewhere"));
+    }
+
+    #[test]
+    fn only_the_proxy_can_forward_for_a_local_user() {
+        let (open, limited) = (access(""), access("alice@example.com"));
+        for access in [&open, &limited] {
+            assert!(access.local_through_proxy(&Peer::Proxy, Some("127.0.0.1")));
+            assert!(!access.local_through_proxy(&Peer::Proxy, Some("192.0.2.7")));
+            assert!(!access.local_through_proxy(&Peer::Own, Some("127.0.0.1")));
+            assert!(!access.local_through_proxy(&Peer::Unknown, None));
+        }
+        assert!(
+            limited.local_through_proxy(&Peer::Proxy, None),
+            "an allowlist needs the origin"
+        );
+        assert!(!open.local_through_proxy(&Peer::Proxy, None));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_real_loopback_connection_from_this_process_is_its_own() {
@@ -228,13 +286,13 @@ mod tests {
             logins: Vec::new(),
         };
         assert_eq!(me.classify(stream.local_addr().ok()), Peer::Own);
-        assert_eq!(me.refusal(stream.local_addr().ok(), None), None);
+        assert_eq!(me.refusal(stream.local_addr().ok(), None, None), None);
         let stranger = Access {
             own_uid: u32::MAX - 1,
             ..me
         };
         assert_eq!(
-            stranger.refusal(stream.local_addr().ok(), None),
+            stranger.refusal(stream.local_addr().ok(), None, None),
             Some("local user not allowed")
         );
         assert_eq!(stranger.classify(Some("192.0.2.1:9".parse().unwrap())), Peer::Unknown);
