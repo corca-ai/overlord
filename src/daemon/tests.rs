@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use super::http_util::percent_decode;
-use super::input::{idle_refusal, runs_session};
+use super::input::{idle_refusal, input_refusal, runs_session};
 use super::scan::{Session, session_json};
 use super::seen::{IdleSettle, stop_fingerprint, sync_seen};
 use super::subproc::output_within;
@@ -213,6 +213,16 @@ fn only_an_idle_agent_without_a_pending_question_takes_a_new_message() {
     ] {
         assert_eq!(idle_refusal(&sessions, pane), Some(why), "{pane}");
     }
+}
+
+#[test]
+fn input_is_taken_only_when_the_adapter_reports_it_clear() {
+    assert_eq!(input_refusal(Some(true)), None);
+    assert_eq!(input_refusal(Some(false)), Some("agent input is not clear"));
+    assert_eq!(
+        input_refusal(None),
+        Some("agent does not report whether its input is clear")
+    );
 }
 
 fn contract_session() -> Session {

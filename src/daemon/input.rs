@@ -34,7 +34,7 @@ struct KeysReq {
     /// Send only while the pane still runs the agent session the caller means.
     #[serde(default)]
     expect_session_id: Option<String>,
-    /// Send only while the agent in the pane waits for a new message.
+    /// Send only while the agent in the pane waits for a new message with a clear input.
     #[serde(default)]
     expect_idle: bool,
 }
@@ -67,6 +67,30 @@ pub(super) fn idle_refusal(sessions: &[Session], pane: &str) -> Option<&'static 
         Some(_) if s.pending_questions > 0 => Some("agent waits for an answer"),
         Some(_) => None,
     }
+}
+
+/// Why input would not start a message of its own, given what the agent's adapter says
+/// of its input (`Some(true)`: clear). An adapter that says nothing is refused like one
+/// that reports a draft: the caller asked for a guarantee, and an agent nobody can vouch
+/// for must not pass as if it had been checked.
+pub(super) fn input_refusal(clear: Option<bool>) -> Option<&'static str> {
+    match clear {
+        Some(true) => None,
+        Some(false) => Some("agent input is not clear"),
+        None => Some("agent does not report whether its input is clear"),
+    }
+}
+
+/// `expect_idle`: the agent waits for a new message and holds no unsent draft a paste
+/// would be joined to. The screen is read only now, and only the adapter interprets it.
+fn check_idle(sessions: &[Session], pane: &str) -> Result<(), (u16, String)> {
+    if let Some(why) = idle_refusal(sessions, pane) {
+        return Err((409, why.into()));
+    }
+    let agent = sessions.iter().find(|s| s.pane.id == pane).and_then(|s| s.agent);
+    let screen = tmux::capture(pane, 1, true).map_err(|e| (409, e))?;
+    let clear = agent.and_then(|agent| crate::file_state::input_clear(agent, &screen));
+    input_refusal(clear).map_or(Ok(()), |why| Err((409, why.into())))
 }
 
 fn is_prefix_key(k: &KeysReq) -> bool {
@@ -135,10 +159,8 @@ impl Http {
         {
             return Err((409, "pane does not run the expected session".into()));
         }
-        if k.expect_idle
-            && let Some(why) = idle_refusal(&sessions, &k.pane)
-        {
-            return Err((409, why.into()));
+        if k.expect_idle {
+            check_idle(&sessions, &k.pane)?;
         }
         Ok(())
     }
