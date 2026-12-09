@@ -14,7 +14,8 @@ const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
 
 /// `guarded`: source and configuration files. Outside the agent's own directory
 /// they are served only from paths without a hidden component, which keeps
-/// credentials (`~/.ssh`, `~/.codex/auth.json`, `~/.config/…`) out of reach.
+/// credentials (`~/.ssh`, `~/.codex/auth.json`, `~/.config/…`) out of reach,
+/// or from under a directory listed in `OVERLORD_FILE_ROOTS`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kind {
     pub name: &'static str,
@@ -84,9 +85,31 @@ impl Found {
     }
 }
 
+/// `OVERLORD_FILE_ROOTS`: absolute directories, separated like `PATH`, under which
+/// guarded files are served although the path has a hidden component. None by default.
+fn extra_roots() -> Vec<PathBuf> {
+    std::env::var_os("OVERLORD_FILE_ROOTS")
+        .map(|list| std::env::split_paths(&list).collect())
+        .unwrap_or_default()
+}
+
+/// Whether `path`, already canonical, lies under one of `roots`. A root is compared in
+/// its canonical form, so a link inside a root that leads out of it admits nothing.
+fn under_root(path: &Path, roots: &[PathBuf]) -> bool {
+    roots
+        .iter()
+        .filter(|root| root.is_absolute())
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .any(|root| path.starts_with(root))
+}
+
 /// The existing regular file that `name` refers to when written in a terminal
 /// whose working directory is `cwd`: absolute, `~/…`, or relative to `cwd`.
 pub fn locate(cwd: &Path, home: Option<&Path>, name: &str) -> Option<Found> {
+    locate_with(cwd, home, name, &extra_roots())
+}
+
+fn locate_with(cwd: &Path, home: Option<&Path>, name: &str, roots: &[PathBuf]) -> Option<Found> {
     if name.is_empty() || name.len() > 4096 || name.contains('\0') {
         return None;
     }
@@ -105,7 +128,7 @@ pub fn locate(cwd: &Path, home: Option<&Path>, name: &str) -> Option<Found> {
                 .to_str()
                 .is_none_or(|name| name.starts_with('.') && name != "." && name != "..")
         });
-        if hidden && !project.is_some_and(|project| path.starts_with(project)) {
+        if hidden && !project.is_some_and(|project| path.starts_with(project)) && !under_root(&path, roots) {
             return None;
         }
     }
@@ -270,6 +293,56 @@ mod tests {
             "../work/secret.env",
         ] {
             assert!(f.find(missing).is_none(), "{missing:?}");
+        }
+    }
+
+    /// A home with a hidden cache directory to list as a root, and a credential beside it.
+    fn rooted() -> (Fixture, [PathBuf; 1]) {
+        let f = Fixture::new();
+        for path in [
+            ".cache/app/run.log",
+            ".cache/app/sub/state.json",
+            ".cache/other/run.log",
+            ".ssh/config.json",
+        ] {
+            f.write(&f.home, path, b"x");
+        }
+        let root = [f.home.join(".cache/app")];
+        (f, root)
+    }
+
+    #[test]
+    fn guarded_files_under_a_hidden_path_are_served_only_inside_a_listed_root() {
+        let (f, root) = rooted();
+        std::os::unix::fs::symlink(f.home.join(".ssh/config.json"), f.home.join(".cache/app/escape.json")).unwrap();
+        let find = |name: &str, roots: &[PathBuf]| locate_with(&f.cwd, Some(&f.home), name, roots);
+        for inside in [
+            "~/.cache/app/run.log",
+            "~/.cache/app/sub/state.json",
+            "~/.cache/app/sub/../run.log",
+        ] {
+            assert!(find(inside, &root).is_some_and(|file| file.kind.guarded), "{inside}");
+            assert!(find(inside, &[]).is_none(), "{inside} without the root");
+        }
+        // Outside the root, a link out of the root, and a path that only passes through it.
+        for outside in [
+            "~/.cache/other/run.log",
+            "~/.ssh/config.json",
+            "~/.cache/app/escape.json",
+            "~/.cache/app/../other/run.log",
+        ] {
+            assert!(find(outside, &root).is_none(), "{outside}");
+        }
+    }
+
+    #[test]
+    fn a_listed_root_is_canonical_and_a_relative_or_missing_one_admits_nothing() {
+        let (f, _) = rooted();
+        std::os::unix::fs::symlink(f.home.join(".cache/app"), f.home.join("linked-root")).unwrap();
+        let find = |roots: &[PathBuf]| locate_with(&f.cwd, Some(&f.home), "~/.cache/app/run.log", roots);
+        assert!(find(&[f.home.join("linked-root")]).is_some());
+        for useless in [PathBuf::from(".cache/app"), PathBuf::new(), f.home.join(".cache/none")] {
+            assert!(find(std::slice::from_ref(&useless)).is_none(), "{useless:?}");
         }
     }
 
