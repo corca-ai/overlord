@@ -395,6 +395,7 @@ dependencies = [
  "getrandom",
  "hkdf",
  "libc",
+ "overlord-core",
  "p256",
  "rusqlite",
  "serde",

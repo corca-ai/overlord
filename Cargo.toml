@@ -19,6 +19,7 @@ base64 = "0.22"
 getrandom = "0.2"
 hkdf = "0.12"
 libc = "0.2.191"
+overlord-core = { version = "0.1.0", path = "crates/overlord-core" }
 p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
 rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

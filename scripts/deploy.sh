@@ -3,9 +3,16 @@
 # Streams compressed binary over a single SSH connection and restarts LaunchAgent via kickstart.
 #
 #   scripts/deploy.sh                 # build UI + release binary, then deploy in parallel
+#   scripts/deploy.sh --extensions    # also mirror ~/.config/overlord/extensions/ (excludes secrets)
 #   OVERLORD_SKIP_BUILD=1 scripts/deploy.sh
 #   scripts/deploy.sh host-a host-b   # deploy to specific hosts
 set -eu
+
+SYNC_EXTENSIONS=0
+if [ "${1:-}" = "--extensions" ]; then
+  SYNC_EXTENSIONS=1
+  shift
+fi
 
 _env_hosts=${OVERLORD_HOSTS:-}
 _env_label=${OVERLORD_LABEL:-}
@@ -37,7 +44,13 @@ deploy_one() {
   else
     gzip -1 < "$BIN_SRC" | ssh -o ConnectTimeout=5 -o BatchMode=yes "$host" \
       "/bin/sh -eu -c 'mkdir -p \"\$HOME/.local/bin\" && tmp=\$(mktemp \"\$HOME/.local/bin/overlord.XXXXXX\") && { gunzip > \"\$tmp\" && chmod 755 \"\$tmp\" && mv -f \"\$tmp\" \"\$HOME/.local/bin/overlord\" || { rm -f \"\$tmp\"; exit 1; }; } && launchctl kickstart -k \"gui/\$(id -u)/\$1\"' _ '$LABEL'"
-    echo "[$host] deployed"
+    if [ "$SYNC_EXTENSIONS" = 1 ] && [ -d "$HOME/.config/overlord/extensions" ]; then
+      tar -C "$HOME/.config/overlord" -czf - extensions | ssh -o ConnectTimeout=5 -o BatchMode=yes "$host" \
+        "/bin/sh -eu -c 'mkdir -p \"\$HOME/.config/overlord\" && tar -C \"\$HOME/.config/overlord\" -xzf -'"
+      echo "[$host] deployed + synced extensions"
+    else
+      echo "[$host] deployed"
+    fi
   fi
 }
 

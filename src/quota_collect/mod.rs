@@ -191,6 +191,7 @@ pub fn collect() -> Value {
             t4.join().ok().flatten(),
         )
     });
-    let accounts: Vec<Value> = [r_codex, r_claude, r_google, r_go].into_iter().flatten().collect();
+    let mut accounts: Vec<Value> = [r_codex, r_claude, r_google, r_go].into_iter().flatten().collect();
+    accounts.extend(crate::ext::collect_external_quotas());
     json!({ "accounts": accounts, "updated_at": env.now_ms })
 }
