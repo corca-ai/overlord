@@ -1121,6 +1121,17 @@ body.split-resizing iframe {
   letter-spacing: 0.04em;
   color: var(--dim);
 }
+/* A table takes the width its text asks for and scrolls sideways, rather than
+   narrow columns breaking inside words; a cell of prose still wraps. */
+.markdown table {
+  width: max-content;
+  min-width: 100%;
+}
+.markdown th,
+.markdown td {
+  max-width: 22em;
+  overflow-wrap: break-word;
+}
 .markdown th:first-child,
 .markdown td:first-child {
   padding-left: 0;
