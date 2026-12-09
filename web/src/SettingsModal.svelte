@@ -47,6 +47,25 @@
   let newSampleLabel = $state('');
   let playingId = $state<string | null>(null);
   let playback: SamplePlayback | null = null;
+  let armedAction = $state<string | null>(null);
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function disarm(): void {
+    clearTimeout(armTimer);
+    armTimer = undefined;
+    armedAction = null;
+  }
+
+  function armOrRun(key: string, action: () => void): void {
+    if (armedAction === key) {
+      disarm();
+      action();
+      return;
+    }
+    disarm();
+    armedAction = key;
+    armTimer = setTimeout(disarm, 3500);
+  }
 
   let selectedTab = $state<'mobile' | 'desktop' | null>(null);
   const activeTab = $derived(selectedTab ?? (desktop ? 'desktop' : 'mobile'));
@@ -81,6 +100,7 @@
       e.preventDefault();
       e.stopPropagation();
       stopPlayback();
+      disarm();
       onclose();
     });
   });
@@ -428,7 +448,13 @@
                 </span>
               </div>
               {#if speakerStatus.samples > 0}
-                <button type="button" class="reset-btn" disabled={enrollBusy} onclick={() => { void clearVoiceSamples(); }}>Clear all</button>
+                <button
+                  type="button"
+                  class="reset-btn"
+                  class:danger-armed={armedAction === 'clear-samples'}
+                  disabled={enrollBusy}
+                  onclick={() => { armOrRun('clear-samples', () => { void clearVoiceSamples(); }); }}
+                >{armedAction === 'clear-samples' ? 'Confirm clear?' : 'Clear all'}</button>
               {/if}
             </div>
             <div class="sample-add">
@@ -467,10 +493,11 @@
                     <button
                       type="button"
                       class="sample-btn del"
+                      class:danger-armed={armedAction === `del:${item.id}`}
                       disabled={enrollBusy}
                       aria-label={`Delete ${item.label || item.id}`}
-                      onclick={() => { void removeVoiceSample(item.id); }}
-                    >✕</button>
+                      onclick={() => { armOrRun(`del:${item.id}`, () => { void removeVoiceSample(item.id); }); }}
+                    >{armedAction === `del:${item.id}` ? 'Del?' : '✕'}</button>
                   </div>
                 {/each}
               </div>
@@ -485,7 +512,13 @@
     <footer class="settings-foot">
       <span class="sync-note">{syncNote || 'Synced across all hosts'}</span>
       <div class="foot-actions">
-        <button type="button" class="reset-btn" disabled={isDefault} onclick={resetFonts}>Reset</button>
+        <button
+          type="button"
+          class="reset-btn"
+          class:danger-armed={armedAction === 'reset-fonts'}
+          disabled={isDefault}
+          onclick={() => { armOrRun('reset-fonts', resetFonts); }}
+        >{armedAction === 'reset-fonts' ? 'Confirm reset?' : 'Reset'}</button>
         {#if !desktop}<button type="button" class="settings-close" aria-label="Close" onclick={onclose}>✕</button>{/if}
       </div>
     </footer>
@@ -534,6 +567,8 @@
   .sample-row { display:flex; align-items:center; gap:6px; padding:4px 6px; border-radius:7px; background:var(--surface); }
   .sample-btn { flex:none; width:24px; height:24px; border-radius:5px; background:var(--termbg); color:var(--fg); font-size:11px; display:flex; align-items:center; justify-content:center; }
   .sample-btn.del { color:var(--dim); }
+  .sample-btn.del.danger-armed { width:auto; padding:0 6px; }
+  .danger-armed { background:oklch(0.52 0.19 25); color:oklch(0.98 0 0); }
   .sample-btn:disabled { opacity:0.35; }
   .sample-label { flex:1; min-width:0; padding:2px 4px; border:0; border-radius:4px; background:transparent; color:var(--fg); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); }
   .sample-label:focus { outline:none; background:var(--termbg); }
