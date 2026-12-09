@@ -8,6 +8,7 @@ use tiny_http::Request;
 
 use super::Http;
 use super::http_util::{Resp, err, json_resp, with_mutation};
+use super::scan::Session;
 use crate::fs_util::lock;
 use crate::tmux;
 
@@ -30,6 +31,19 @@ struct KeysReq {
     raw: bool,
     #[serde(default)]
     id: Option<String>,
+    /// Send only while the pane still runs the agent session the caller means.
+    #[serde(default)]
+    expect_session_id: Option<String>,
+}
+
+/// Whether `pane` runs an agent whose session is `expected`: after a CLI exits, its
+/// pane is a shell that would execute whatever was meant for the agent.
+pub(super) fn runs_session(sessions: &[Session], pane: &str, expected: &str) -> bool {
+    sessions.iter().any(|s| {
+        s.pane.id == pane
+            && s.has_agent()
+            && s.state.as_ref().and_then(|state| state.session_id.as_deref()) == Some(expected)
+    })
 }
 
 fn is_prefix_key(k: &KeysReq) -> bool {
@@ -73,34 +87,49 @@ impl Http {
             }
             match self.dispatch_keys(&k) {
                 Ok(()) => json_resp(200, &json!({ "ok": true })),
-                Err(e) => err(400, &e),
+                Err((code, e)) => err(code, &e),
             }
         })
     }
 
-    fn dispatch_keys(&self, k: &KeysReq) -> Result<(), String> {
-        let mut recent = lock(&self.input);
-        let Some(id) = k.id.as_deref().filter(|id| !id.is_empty() && id.len() <= 80) else {
-            let (mutated, res) = self.send(k);
-            if mutated {
-                crate::live::invalidate(&k.pane);
-            }
-            return res;
+    /// With `expect_session_id`, re-detects the pane under the input lock and refuses
+    /// input the named agent session would not receive.
+    fn check_expected_session(&self, k: &KeysReq) -> Result<(), (u16, String)> {
+        let Some(expected) = k.expect_session_id.as_deref() else {
+            return Ok(());
         };
-        if recent.iter().any(|seen| seen == id) {
+        // Copy mode and its kin take the keys themselves instead of the agent.
+        match tmux::screen_info(&k.pane) {
+            Ok(info) if info.mode.is_empty() => {}
+            Ok(_) => return Err((409, "pane is in a tmux mode".into())),
+            Err(e) => return Err((409, e)),
+        }
+        self.invalidate_scan();
+        if runs_session(&self.cached_scan(), &k.pane, expected) {
+            Ok(())
+        } else {
+            Err((409, "pane does not run the expected session".into()))
+        }
+    }
+
+    fn dispatch_keys(&self, k: &KeysReq) -> Result<(), (u16, String)> {
+        let mut recent = lock(&self.input);
+        let id = k.id.as_deref().filter(|id| !id.is_empty() && id.len() <= 80);
+        if id.is_some_and(|id| recent.iter().any(|seen| seen == id)) {
             return Ok(());
         }
+        self.check_expected_session(k)?;
         let (mutated, res) = self.send(k);
         if mutated {
             crate::live::invalidate(&k.pane);
         }
-        if mutated || res.is_ok() {
+        if let Some(id) = id.filter(|_| mutated || res.is_ok()) {
             if recent.len() == 256 {
                 recent.pop_front();
             }
             recent.push_back(id.to_string());
         }
-        res
+        res.map_err(|e| (400, e))
     }
 
     fn handle_prefix(&self, k: &KeysReq) -> Option<(bool, Result<(), String>)> {
