@@ -1,5 +1,5 @@
 use super::log::Log;
-use super::{State, Task};
+use super::{RecentLink, State, Task};
 use crate::procs::Agent;
 use serde_json::Value;
 use std::fs::File;
@@ -37,6 +37,8 @@ pub(super) struct Checkpoint {
     pub(super) task: Option<Task>,
     pub(super) turn_id: Option<String>,
     pub(super) questions: Value,
+    #[serde(default)]
+    pub(super) recent_links: Vec<RecentLink>,
 }
 
 fn fnv(bytes: &[u8]) -> u64 {
@@ -134,6 +136,7 @@ impl Log {
             task: self.task.clone(),
             turn_id: self.turn_id.clone(),
             questions: serde_json::to_value(&self.questions).ok()?,
+            recent_links: self.recent_links.clone(),
         })
     }
 
@@ -163,6 +166,7 @@ impl Log {
             last_stop_error: false,
             turn_id: c.turn_id,
             questions: serde_json::from_value(c.questions).ok()?,
+            recent_links: c.recent_links,
         })
     }
 }

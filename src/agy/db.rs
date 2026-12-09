@@ -5,6 +5,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::proto::{byte_fields, request_text};
+use crate::file_state::RecentLink;
+use crate::file_state::links::{MAX_TRACKED_LINKS, extract_from_text, push_recent};
 
 #[derive(Clone)]
 pub(super) struct Summary {
@@ -43,6 +45,7 @@ pub(super) struct DbCache {
     summaries: HashMap<(PathBuf, String), (DbStamp, Option<Summary>)>,
     requests: HashMap<PathBuf, (DbStamp, Option<String>)>,
     responses: HashMap<PathBuf, (DbStamp, Option<String>)>,
+    links: HashMap<PathBuf, (DbStamp, Vec<RecentLink>)>,
 }
 
 impl DbCache {
@@ -55,6 +58,7 @@ impl DbCache {
         };
         self.requests.retain(|p, _| keep(p));
         self.responses.retain(|p, _| keep(p));
+        self.links.retain(|p, _| keep(p));
     }
 
     pub(super) fn summary(&mut self, path: &Path, id: &str) -> rusqlite::Result<Option<Summary>> {
@@ -91,6 +95,18 @@ impl DbCache {
         }
         let fresh = latest_response(path)?;
         self.responses.insert(path.to_path_buf(), (stamp, fresh.clone()));
+        Ok(fresh)
+    }
+
+    pub(super) fn recent_links(&mut self, path: &Path) -> rusqlite::Result<Vec<RecentLink>> {
+        let stamp = db_stamp(path);
+        if let Some((cached_stamp, cached)) = self.links.get(path)
+            && *cached_stamp == stamp
+        {
+            return Ok(cached.clone());
+        }
+        let fresh = recent_links(path)?;
+        self.links.insert(path.to_path_buf(), (stamp, fresh.clone()));
         Ok(fresh)
     }
 }
@@ -172,7 +188,7 @@ enum AssistantRow {
     Abort,
 }
 
-fn decode_assistant_row(payload: Option<Vec<u8>>, format: i64) -> AssistantRow {
+fn decode_assistant_raw(payload: Option<Vec<u8>>, format: i64) -> AssistantRow {
     if format != 0 {
         return AssistantRow::Abort;
     }
@@ -192,12 +208,22 @@ fn decode_assistant_row(payload: Option<Vec<u8>>, format: i64) -> AssistantRow {
         if let Some(text) = parts
             .last()
             .and_then(|b| std::str::from_utf8(b).ok())
-            .and_then(crate::file_state::request_prefix)
+            .filter(|t| !t.trim().is_empty())
         {
-            return AssistantRow::Text(text);
+            return AssistantRow::Text(text.to_owned());
         }
     }
     AssistantRow::Skip
+}
+
+fn decode_assistant_row(payload: Option<Vec<u8>>, format: i64) -> AssistantRow {
+    match decode_assistant_raw(payload, format) {
+        AssistantRow::Text(raw) => match crate::file_state::request_prefix(&raw) {
+            Some(text) => AssistantRow::Text(text),
+            None => AssistantRow::Skip,
+        },
+        other => other,
+    }
 }
 
 // ASSISTANT_MESSAGE is step 15 / envelope field 20. Fields 1 and 8
@@ -216,4 +242,23 @@ pub(super) fn latest_response(path: &Path) -> rusqlite::Result<Option<String>> {
         }
     }
     Ok(None)
+}
+
+pub(super) fn recent_links(path: &Path) -> rusqlite::Result<Vec<RecentLink>> {
+    let db = open(path)?;
+    let mut statement = db.prepare(
+        "SELECT CASE WHEN length(step_payload)<=1048576 THEN step_payload END,step_format FROM steps WHERE step_type=15 ORDER BY idx DESC LIMIT 24",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut texts = Vec::new();
+    while let Some(row) = rows.next()? {
+        if let AssistantRow::Text(text) = decode_assistant_raw(row.get(0)?, row.get(1)?) {
+            texts.push(text);
+        }
+    }
+    let mut links = Vec::new();
+    for text in texts.into_iter().rev() {
+        push_recent(&mut links, extract_from_text(&text), MAX_TRACKED_LINKS);
+    }
+    Ok(links)
 }

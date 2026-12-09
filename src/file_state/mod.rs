@@ -4,6 +4,7 @@
 mod activity;
 mod checkpoint;
 mod codex;
+pub(crate) mod links;
 mod log;
 mod parse;
 mod sessions;
@@ -13,6 +14,8 @@ mod tracker;
 mod tests;
 
 pub(crate) use activity::{clip_activity, format_activity, short_tool_name};
+pub(crate) use links::sanitize_links;
+pub use overlord_core::RecentLink;
 pub(crate) use parse::request_prefix;
 pub use tracker::Tracker;
 
@@ -67,4 +70,5 @@ pub struct Observation {
     pub activity: Option<String>,
     pub task: Option<Task>,
     pub pending_questions: usize,
+    pub recent_links: Vec<RecentLink>,
 }

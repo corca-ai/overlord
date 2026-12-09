@@ -30,6 +30,7 @@ function makeSession(partial: Partial<Session> & Pick<Session, 'pane' | 'agent' 
     latestResponse: '',
     activity: '',
     pendingQuestions: 0,
+    recentLinks: [],
     unseen: false,
     tool: '',
     message: '',

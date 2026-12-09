@@ -208,22 +208,27 @@ fn assistant_content_value(v: &Value) -> Option<&Value> {
     }
 }
 
-pub(super) fn assistant_response(v: &Value) -> Option<String> {
+pub(super) fn assistant_raw_text(v: &Value) -> Option<String> {
     if v["isSidechain"] == true || v["isMeta"] == true {
         return None;
     }
     let content = assistant_content_value(v)?;
-    let text = if let Some(s) = content.as_str() {
-        s.to_owned()
-    } else {
+    if let Some(s) = content.as_str() {
+        return Some(s.to_owned());
+    }
+    Some(
         content
             .as_array()?
             .iter()
             .filter(|b| matches!(b["type"].as_str(), Some("text" | "output_text")))
             .filter_map(|b| b["text"].as_str())
             .collect::<Vec<_>>()
-            .join(" ")
-    };
+            .join("\n"),
+    )
+}
+
+pub(super) fn assistant_response(v: &Value) -> Option<String> {
+    let text = assistant_raw_text(v)?;
     request_prefix(&text)
 }
 

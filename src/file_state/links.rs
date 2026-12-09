@@ -1,0 +1,354 @@
+//! Shared extraction and core validation of recent file paths and web URLs
+//! mentioned in agent conversations and tool calls.
+
+use overlord_core::RecentLink;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::Path;
+
+pub(crate) const MAX_RECENT_LINKS: usize = 10;
+pub(crate) const MAX_TRACKED_LINKS: usize = 32;
+
+const MAX_URL_LEN: usize = 2048;
+const PATH_KEYS: &[&str] = &[
+    "file_path",
+    "path",
+    "Path",
+    "TargetFile",
+    "target_file",
+    "notebook_path",
+];
+const URL_KEYS: &[&str] = &["url", "Url"];
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+}
+
+fn strip_line_and_fragment(raw: &str) -> &str {
+    let s = raw.split('#').next().unwrap_or(raw);
+    let s = s.split('?').next().unwrap_or(s);
+    if let Some((head, tail)) = s.rsplit_once(':')
+        && !tail.is_empty()
+        && tail.bytes().all(|b| b.is_ascii_digit())
+    {
+        if let Some((head2, mid)) = head.rsplit_once(':')
+            && !mid.is_empty()
+            && mid.bytes().all(|b| b.is_ascii_digit())
+        {
+            return head2;
+        }
+        return head;
+    }
+    s
+}
+
+fn trim_url(raw: &str) -> &str {
+    let mut s = raw.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '>', ']']);
+    while s.ends_with(')') {
+        let opens = s.bytes().filter(|&b| b == b'(').count();
+        let closes = s.bytes().filter(|&b| b == b')').count();
+        if closes > opens {
+            s = &s[..s.len() - 1];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn is_valid_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else {
+        return false;
+    };
+    !rest.is_empty()
+        && url.len() <= MAX_URL_LEN
+        && !url.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        && rest.bytes().next().is_some_and(|b| b != b'/')
+}
+
+fn file_link(raw: &str) -> Option<RecentLink> {
+    let trimmed = raw.trim().trim_matches(|c| matches!(c, '<' | '>' | '"' | '\''));
+    let decoded = if let Some(rest) = trimmed.strip_prefix("file://") {
+        let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
+        percent_decode(strip_line_and_fragment(path_part))
+    } else {
+        let base = strip_line_and_fragment(trimmed);
+        if base.contains('%') {
+            percent_decode(base)
+        } else {
+            base.to_owned()
+        }
+    };
+    if decoded.is_empty() || crate::files::kind(Path::new(&decoded)).is_none() {
+        return None;
+    }
+    Some(RecentLink {
+        kind: "file".into(),
+        target: decoded,
+    })
+}
+
+fn url_link(raw: &str) -> Option<RecentLink> {
+    let clean = trim_url(raw.trim().trim_matches(|c| matches!(c, '<' | '>')));
+    is_valid_url(clean).then(|| RecentLink {
+        kind: "url".into(),
+        target: clean.to_owned(),
+    })
+}
+
+fn markdown_target_end(rest: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (idx, ch) in rest.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(idx),
+            ')' => depth -= 1,
+            '\n' | '\r' => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn extract_markdown_links(text: &str, out: &mut Vec<(usize, RecentLink)>) {
+    let mut i = 0;
+    while let Some(rel) = text[i..].find("](") {
+        let start = i + rel + 2;
+        let Some(end) = markdown_target_end(&text[start..]) else {
+            i = start;
+            continue;
+        };
+        let target = text[start..start + end].trim();
+        let link = if target.starts_with("http://") || target.starts_with("https://") {
+            url_link(target)
+        } else {
+            file_link(target)
+        };
+        if let Some(link) = link {
+            out.push((start, link));
+        }
+        i = start + end + 1;
+    }
+}
+
+fn extract_backticks(text: &str, out: &mut Vec<(usize, RecentLink)>) {
+    let mut offset = 0usize;
+    while offset < text.len() {
+        let Some(rel) = text[offset..].find('`') else {
+            break;
+        };
+        let open = offset + rel + 1;
+        if text[open..].starts_with("``") {
+            let after_fence = open + 2;
+            offset = text[after_fence..]
+                .find("```")
+                .map_or(text.len(), |end| after_fence + end + 3);
+            continue;
+        }
+        let Some(close_rel) = text[open..].find('`') else {
+            break;
+        };
+        let inside = &text[open..open + close_rel];
+        if !inside.contains('\n') && inside.len() <= 512 {
+            if let Some(link) = url_link(inside) {
+                out.push((open, link));
+            } else if let Some(link) = file_link(inside) {
+                out.push((open, link));
+            }
+        }
+        offset = open + close_rel + 1;
+    }
+}
+
+fn extract_bare_urls(text: &str, out: &mut Vec<(usize, RecentLink)>) {
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let next = match (rest.find("https://"), rest.find("http://")) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let Some(pos) = next else { break };
+        let start = i + pos;
+        let slice = &text[start..];
+        let end = slice
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | ']'))
+            .unwrap_or(slice.len());
+        if let Some(link) = url_link(&slice[..end]) {
+            out.push((start, link));
+        }
+        i = start + end.max(1);
+    }
+}
+
+fn extract_bare_files(text: &str, out: &mut Vec<(usize, RecentLink)>) {
+    let mut offset = 0usize;
+    for part in text.split_whitespace() {
+        let pos = text[offset..].find(part).map_or(offset, |r| offset + r);
+        offset = pos + part.len();
+        let trimmed = part.trim_matches(|c: char| {
+            matches!(
+                c,
+                '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`' | ',' | ';'
+            )
+        });
+        let trimmed = trimmed.trim_end_matches('.');
+        if trimmed.contains("://") || !trimmed.contains('.') {
+            continue;
+        }
+        if let Some(link) = file_link(trimmed) {
+            out.push((pos, link));
+        }
+    }
+}
+
+/// Extracts file paths and web URLs from raw agent markdown/text in order of appearance.
+pub(crate) fn extract_from_text(text: &str) -> Vec<RecentLink> {
+    let mut found = Vec::new();
+    extract_markdown_links(text, &mut found);
+    extract_backticks(text, &mut found);
+    extract_bare_urls(text, &mut found);
+    extract_bare_files(text, &mut found);
+    found.sort_by_key(|(pos, _)| *pos);
+    found.into_iter().map(|(_, link)| link).collect()
+}
+
+/// Extracts file paths and URLs from JSON tool-call arguments.
+pub(crate) fn extract_from_tool_args(args: &Value) -> Vec<RecentLink> {
+    let mut out = Vec::new();
+    let Some(obj) = args.as_object() else {
+        return out;
+    };
+    for key in PATH_KEYS {
+        if let Some(val) = obj.get(*key).and_then(Value::as_str)
+            && let Some(link) = file_link(val)
+        {
+            out.push(link);
+        }
+    }
+    for key in URL_KEYS {
+        if let Some(val) = obj.get(*key).and_then(Value::as_str)
+            && let Some(link) = url_link(val)
+        {
+            out.push(link);
+        }
+    }
+    out
+}
+
+/// Extracts file paths and URLs from tool calls inside a Claude, Codex, or Pi transcript event.
+pub(crate) fn extract_from_event_tools(v: &Value) -> Vec<RecentLink> {
+    let mut out = Vec::new();
+    let p = &v["payload"];
+    if v["type"] == "response_item"
+        && matches!(p["type"].as_str(), Some("function_call" | "custom_tool_call"))
+        && let Some(raw) = p["arguments"].as_str().or_else(|| p["input"].as_str())
+        && let Ok(args) = serde_json::from_str::<Value>(raw)
+    {
+        out.extend(extract_from_tool_args(&args));
+    }
+    let blocks = v["message"]["content"].as_array().or_else(|| p["content"].as_array());
+    if let Some(blocks) = blocks {
+        for b in blocks {
+            if matches!(b["type"].as_str(), Some("tool_use" | "toolCall")) {
+                let args = if b["input"].is_object() {
+                    &b["input"]
+                } else {
+                    &b["arguments"]
+                };
+                out.extend(extract_from_tool_args(args));
+            }
+        }
+    }
+    out
+}
+
+/// Pushes links into a newest-first deduplicated list capped at `limit`.
+pub(crate) fn push_recent(list: &mut Vec<RecentLink>, items: impl IntoIterator<Item = RecentLink>, limit: usize) {
+    for item in items {
+        if let Some(pos) = list
+            .iter()
+            .position(|existing| existing.kind == item.kind && existing.target == item.target)
+        {
+            list.remove(pos);
+        }
+        list.insert(0, item);
+        if list.len() > limit {
+            list.truncate(limit);
+        }
+    }
+}
+
+fn normalize_link(
+    item: &RecentLink,
+    cwd: &Path,
+    canonical_cwd: Option<&Path>,
+    home: Option<&Path>,
+) -> Option<RecentLink> {
+    match item.kind.as_str() {
+        "url" => url_link(&item.target),
+        "file" => {
+            let found = crate::files::locate(cwd, home, &item.target)?;
+            let target = canonical_cwd
+                .and_then(|root| found.path.strip_prefix(root).ok())
+                .unwrap_or(&found.path)
+                .to_string_lossy()
+                .into_owned();
+            Some(RecentLink {
+                kind: "file".into(),
+                target,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Core validation and normalization of adapter-reported links:
+/// - `file` links must resolve through `crate::files::locate()` (exists, previewable, guarded).
+/// - `url` links must use `http://` or `https://` with no control/whitespace chars.
+/// - Deduplicates after normalization and caps at `MAX_RECENT_LINKS`.
+pub(crate) fn sanitize_links(cwd: &str, raw: &[RecentLink]) -> Vec<RecentLink> {
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let cwd_path = Path::new(cwd);
+    let canonical_cwd = std::fs::canonicalize(cwd_path).ok();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(MAX_RECENT_LINKS);
+    for item in raw {
+        if out.len() >= MAX_RECENT_LINKS {
+            break;
+        }
+        if let Some(link) = normalize_link(item, cwd_path, canonical_cwd.as_deref(), home.as_deref())
+            && seen.insert((link.kind.clone(), link.target.clone()))
+        {
+            out.push(link);
+        }
+    }
+    out
+}

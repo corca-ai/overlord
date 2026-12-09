@@ -11,6 +11,7 @@
   import { gestures } from './gestures';
   import DetailOverlays, { type LinkMenu } from './DetailOverlays.svelte';
   import DetailToolbar from './DetailToolbar.svelte';
+  import RecentLinksRail from './RecentLinksRail.svelte';
   import { terminalInput, type SendResult, type TerminalCommand } from './terminal-input';
   import { awaitingEcho } from './ansi';
   import { sameLink } from './links';
@@ -571,6 +572,9 @@
     <div class="ime-fallback" aria-hidden="true"><span>{compositionText}</span></div>
   {/if}
   </div>
+  {#if session?.recentLinks?.length && !preview}
+    <RecentLinksRail links={session.recentLinks} onopenfile={(path) => { void openProjectFile(path); }} />
+  {/if}
   {#if !virtualKeyboard}
     <DetailToolbar {enabled} {preview} copyMode={snapshot?.mode === 'copy-mode'} live={status === 'live'} {control} {textarea} shifted={() => keyboard?.shifted() ?? false} {onback} onfollow={() => { controller?.follow(); }} ontext={showScreenText} onpaste={() => { void pasteClipboard(); }} ontogglecontrol={() => { control = !control; }} onkey={(k) => keyboard?.key(k) ?? Promise.resolve(false)} {onvkbflush} />
   {/if}

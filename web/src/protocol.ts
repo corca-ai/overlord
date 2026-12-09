@@ -31,6 +31,10 @@ export interface Task {
   started_at: number;
   finished_at: number | null;
 }
+export interface RecentLink {
+  kind: 'file' | 'url';
+  target: string;
+}
 export interface Session {
   pane: string;
   target: string;
@@ -47,6 +51,7 @@ export interface Session {
   state_at: number;
   state_approx: boolean;
   pendingQuestions: number;
+  recentLinks: RecentLink[];
   unseen: boolean;
   latestRequest: string;
   latestResponse: string;
@@ -186,6 +191,20 @@ function parsePendingQuestions(r: Record<string, unknown>): number {
     throw new Error('invalid pending question count');
   return pendingQuestions;
 }
+function parseRecentLinks(raw: unknown): RecentLink[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RecentLink[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const kind = r['kind'];
+    const target = r['target'];
+    if ((kind === 'file' || kind === 'url') && typeof target === 'string' && target) {
+      out.push({ kind, target });
+    }
+  }
+  return out;
+}
 function parseSession(item: unknown): Session {
   const r = record(item);
   const target = text(r['target']);
@@ -194,6 +213,7 @@ function parseSession(item: unknown): Session {
     position: parsePanePosition(r['position'], paneIndex),
     task: parseSessionTask(r['task']),
     pendingQuestions: parsePendingQuestions(r),
+    recentLinks: parseRecentLinks(field(r, 'recent_links', 'recentLinks')),
     pane: text(r['pane']),
     target,
     agent: text(r['agent']),

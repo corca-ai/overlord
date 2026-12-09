@@ -74,6 +74,15 @@ fn fetch_activity(home: Option<&Path>, id: Option<&str>, show: bool) -> Option<S
     tool::latest_activity(&p.join("brain").join(id).join(".system_generated/logs/transcript.jsonl"))
 }
 
+fn fetch_links(cache: &mut db::DbCache, home: Option<&Path>, id: Option<&str>) -> Vec<crate::file_state::RecentLink> {
+    let Some((p, id)) = home.zip(id) else {
+        return Vec::new();
+    };
+    cache
+        .recent_links(&p.join("conversations").join(format!("{id}.db")))
+        .unwrap_or_default()
+}
+
 fn build_observation(log: &mut Log, cache: &mut db::DbCache, home: Option<&Path>) -> Observation {
     let db_path = home.map(|p| p.join("conversation_summaries.db"));
     let latest_request = fetch_request_preview(log, cache, home);
@@ -86,12 +95,14 @@ fn build_observation(log: &mut Log, cache: &mut db::DbCache, home: Option<&Path>
         .is_some_and(|s| s.kind == "working" && s.source == "agy_log");
     let latest_response = fetch_response(cache, home, log.id.as_deref(), pending);
     let activity = fetch_activity(home, log.id.as_deref(), show_activity);
+    let recent_links = fetch_links(cache, home, log.id.as_deref());
     Observation {
         state,
         task,
         latest_request,
         latest_response,
         activity,
+        recent_links,
         ..Observation::default()
     }
 }

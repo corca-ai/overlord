@@ -11,6 +11,15 @@ pub struct Task {
     pub finished_at: Option<u64>,
 }
 
+/// A file path or web URL recently mentioned or touched by an agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentLink {
+    /// `"file"` or `"url"`.
+    pub kind: String,
+    /// File path (relative to cwd or absolute) or `http(s)://` URL.
+    pub target: String,
+}
+
 /// Abstract agent observation owned by core; adapters translate agent-specific
 /// files or titles into this uniform model.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +33,8 @@ pub struct Observation {
     pub latest_response: Option<String>,
     #[serde(default)]
     pub pending_questions: usize,
+    #[serde(default)]
+    pub recent_links: Vec<RecentLink>,
 }
 
 /// State transition emitted by core to `Notifier` extensions.

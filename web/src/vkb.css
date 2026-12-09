@@ -1,13 +1,14 @@
 .vkb {
   container-type: inline-size;
-  --kh: clamp(41px, 10.2cqi, 120px);
+  --kh-base: clamp(41px, 10.2cqi, 120px);
+  --kh: var(--kh-base);
   --kf: clamp(14px, 3.6cqi, 32px);
   --khint: clamp(8px, 2.1cqi, 18px);
   flex: none;
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   padding: 6px calc(var(--sr) + 3px) max(38px, calc(var(--sb) + 28px)) calc(var(--sl) + 3px);
   background: var(--bg);
   user-select: none;
@@ -60,7 +61,8 @@
 /* Keep iPad landscape keyboard height unchanged when the left panel narrows. */
 @media (min-width: 900px) and (pointer: coarse) {
   .vkb {
-    --kh: clamp(41px, 5.3vw, 74px);
+    --kh-base: clamp(41px, 5.3vw, 74px);
+    --kh: var(--kh-base);
     --kf: clamp(14px, 1.87vw, 26px);
     --khint: clamp(8px, 1.09vw, 15px);
   }
@@ -71,6 +73,7 @@
   width: 100%;
 }
 .vkb-mid {
+  --kh: calc(var(--kh-base) - 4px);
   width: 100%;
   overflow-x: clip;
   overflow-y: visible;
@@ -90,7 +93,7 @@
 }
 .vkb-emoji-box {
   width: 100%;
-  height: calc(var(--kh) * 4 + 18px);
+  height: calc(var(--kh) * 4 + 8px);
   overflow: hidden;
   touch-action: none;
 }
@@ -147,14 +150,14 @@
   --u: calc((100% - 27px) / 10);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .vkb-letters {
   --u: calc((100% - 27px) / 10);
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .vkb-page-dots {
   position: absolute;

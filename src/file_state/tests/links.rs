@@ -1,0 +1,102 @@
+use crate::file_state::RecentLink;
+use crate::file_state::links::{extract_from_event_tools, extract_from_text, push_recent, sanitize_links};
+use serde_json::json;
+
+#[test]
+fn extracts_markdown_file_links_with_percent_encoded_spaces_and_urls() {
+    let text = "Updated [IFC 기반 에이전트 공유 지식 메모리.md](file:///tmp/IFC%20기반%20에이전트%20공유%20지식%20메모리.md#L10) and see https://github.com/corca-ai/overlord/pull/24.";
+    let links = extract_from_text(text);
+    assert_eq!(
+        links,
+        vec![
+            RecentLink {
+                kind: "file".into(),
+                target: "/tmp/IFC 기반 에이전트 공유 지식 메모리.md".into(),
+            },
+            RecentLink {
+                kind: "url".into(),
+                target: "https://github.com/corca-ai/overlord/pull/24".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn extracts_backtick_paths_and_skips_code_fences() {
+    let text = "Check `src/main.rs:42` and `My Notes.md`.\n```sh\necho ignore.md\n```\nAlso README.md.";
+    let links = extract_from_text(text);
+    assert!(links.iter().any(|l| l.kind == "file" && l.target == "src/main.rs"));
+    assert!(links.iter().any(|l| l.kind == "file" && l.target == "My Notes.md"));
+    assert!(links.iter().any(|l| l.kind == "file" && l.target == "README.md"));
+}
+
+#[test]
+fn extracts_tool_call_file_and_url_arguments() {
+    let claude = json!({
+        "type": "assistant",
+        "message": {
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "/repo/src/lib.rs"}},
+                {"type": "tool_use", "name": "WebFetch", "input": {"url": "https://example.com/docs"}}
+            ]
+        }
+    });
+    let links = extract_from_event_tools(&claude);
+    assert_eq!(
+        links,
+        vec![
+            RecentLink {
+                kind: "file".into(),
+                target: "/repo/src/lib.rs".into(),
+            },
+            RecentLink {
+                kind: "url".into(),
+                target: "https://example.com/docs".into(),
+            },
+        ]
+    );
+}
+
+fn link(kind: &str, target: &str) -> RecentLink {
+    RecentLink {
+        kind: kind.into(),
+        target: target.into(),
+    }
+}
+
+#[test]
+fn push_recent_keeps_newest_first_deduplicated_and_capped() {
+    let mut list = Vec::new();
+    push_recent(
+        &mut list,
+        [link("file", "a.md"), link("file", "b.md"), link("file", "a.md")],
+        2,
+    );
+    assert_eq!(list, vec![link("file", "a.md"), link("file", "b.md")]);
+}
+
+#[test]
+fn sanitize_links_validates_files_urls_dedups_and_caps_at_ten() {
+    let dir = std::env::temp_dir().join(format!("overlord-links-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let spaced = dir.join("IFC 기반 메모리.md");
+    std::fs::write(&spaced, "# hi").unwrap();
+
+    let mut raw = vec![
+        link("file", &spaced.to_string_lossy()),
+        link("file", "IFC 기반 메모리.md"),
+        link("file", "missing.md"),
+        link("url", "javascript:alert(1)"),
+    ];
+    raw.extend((0..12).map(|i| link("url", &format!("https://example.com/{i}"))));
+
+    let cleaned = sanitize_links(&dir.to_string_lossy(), &raw);
+    assert_eq!(cleaned.len(), 10);
+    assert_eq!(cleaned[0], link("file", "IFC 기반 메모리.md"));
+    assert!(cleaned.iter().all(|l| l.target != "missing.md"));
+    assert!(cleaned.iter().all(|l| !l.target.starts_with("javascript:")));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

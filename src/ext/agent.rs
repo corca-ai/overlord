@@ -62,6 +62,7 @@ fn convert_observation(raw: overlord_core::Observation, source: &'static str) ->
         latest_response: raw.latest_response,
         activity: raw.activity,
         pending_questions: raw.pending_questions,
+        recent_links: raw.recent_links,
     }
 }
 

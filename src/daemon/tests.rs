@@ -88,6 +88,7 @@ fn test_session(pane: &str, agent: Option<procs::Agent>, kind: Option<&'static s
         activity: None,
         task: None,
         pending_questions: 0,
+        recent_links: Vec::new(),
         bell: 0,
     }
 }

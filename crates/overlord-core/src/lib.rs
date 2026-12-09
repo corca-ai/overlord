@@ -17,5 +17,5 @@ pub use manifest::{API_VERSION, ConfigFieldSpec, ConfigFieldType, ExtensionKind,
 pub use runner::{DEFAULT_MAX_STDOUT, read_file_drop, run_cli};
 pub use traits::{
     AgentAdapter, MetricCollector, MetricSeries, Notifier, Observation, ProcessInfo, ProcessInspector, QuotaProvider,
-    StateTransition, Task,
+    RecentLink, StateTransition, Task,
 };
