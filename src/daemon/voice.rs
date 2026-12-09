@@ -15,7 +15,11 @@ use crate::push_http::HttpClient;
 const DEFAULT_VOICE_URL: &str = "http://127.0.0.1:7379";
 const HEALTH_TTL: Duration = Duration::from_secs(10);
 const MAX_AUDIO_JSON_BYTES: usize = 12 * 1024 * 1024;
+const MAX_CHUNK_JSON_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CTRL_JSON_BYTES: usize = 16 * 1024;
 const TRANSCRIBE_TIMEOUT_MS: i64 = 45_000;
+const CHUNK_TIMEOUT_MS: i64 = 20_000;
+const CANCEL_TIMEOUT_MS: i64 = 5_000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +31,29 @@ struct TranscribeReq {
     language: String,
     #[serde(default)]
     context: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamStartReq {
+    #[serde(default)]
+    language: String,
+    #[serde(default)]
+    context: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamChunkReq {
+    stream_id: String,
+    #[serde(default)]
+    pcm_s16le_base64: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamCancelReq {
+    stream_id: String,
 }
 
 #[derive(Serialize)]
@@ -76,22 +103,14 @@ pub(super) fn voice_available() -> bool {
     ok
 }
 
-fn forward_transcribe(base: &str, body: &TranscribeReq) -> Result<Value, (u16, String)> {
-    let ctx: String = body.context.trim().chars().take(2000).collect();
-    let payload = serde_json::to_vec(&UpstreamReq {
-        audio_base64: &body.audio_base64,
-        mime: if body.mime.is_empty() { "audio/webm" } else { &body.mime },
-        language: body.language.trim(),
-        context: &ctx,
-    })
-    .map_err(|e| (500, format!("encode failed: {e}")))?;
+fn forward_json(base: &str, path: &str, payload: &[u8], timeout_ms: i64) -> Result<Value, (u16, String)> {
     let mut client = HttpClient::new().ok_or_else(|| (500, "http client unavailable".to_string()))?;
     let (status, resp) = client
         .post(
-            &format!("{base}/transcribe"),
+            &format!("{base}{path}"),
             &["Content-Type: application/json"],
-            &payload,
-            TRANSCRIBE_TIMEOUT_MS,
+            payload,
+            timeout_ms,
         )
         .map_err(|e| {
             *lock(health_cache()) = Some((Instant::now(), false));
@@ -99,11 +118,33 @@ fn forward_transcribe(base: &str, body: &TranscribeReq) -> Result<Value, (u16, S
         })?;
     let parsed: Value = serde_json::from_str(&resp).unwrap_or_else(|_| json!({ "error": resp }));
     if (200..=299).contains(&status) {
-        Ok(parsed)
-    } else {
-        let msg = parsed["error"].as_str().unwrap_or("transcription failed").to_string();
-        Err((if status == 400 { 400 } else { 502 }, msg))
+        return Ok(parsed);
     }
+    let msg = parsed["error"].as_str().unwrap_or("transcription failed").to_string();
+    let code = if status == 400 || status == 404 { status } else { 502 };
+    Err((code, msg))
+}
+
+fn respond_voice(host: &str, res: Result<Value, (u16, String)>) -> Resp {
+    match res {
+        Ok(mut v) => {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("host".into(), json!(host));
+            }
+            json_resp(200, &v)
+        }
+        Err((code, msg)) => err(code, &msg),
+    }
+}
+
+fn proxy_json(host: &str, path: &str, payload: &Value, timeout_ms: i64) -> Resp {
+    let Some(base) = voice_base_url() else {
+        return err(503, "voice server disabled (non-loopback OVERLORD_VOICE_URL)");
+    };
+    let Ok(bytes) = serde_json::to_vec(payload) else {
+        return err(500, "encode failed");
+    };
+    respond_voice(host, forward_json(&base, path, &bytes, timeout_ms))
 }
 
 impl Http {
@@ -112,18 +153,45 @@ impl Http {
             if body.audio_base64.is_empty() {
                 return err(400, "audio_base64 required");
             }
-            let Some(base) = voice_base_url() else {
-                return err(503, "voice server disabled (non-loopback OVERLORD_VOICE_URL)");
-            };
-            match forward_transcribe(&base, &body) {
-                Ok(mut v) => {
-                    if let Some(obj) = v.as_object_mut() {
-                        obj.insert("host".into(), json!(self.cfg.name));
-                    }
-                    json_resp(200, &v)
-                }
-                Err((code, msg)) => err(code, &msg),
+            let ctx: String = body.context.trim().chars().take(2000).collect();
+            let payload = json!(UpstreamReq {
+                audio_base64: &body.audio_base64,
+                mime: if body.mime.is_empty() { "audio/webm" } else { &body.mime },
+                language: body.language.trim(),
+                context: &ctx,
+            });
+            proxy_json(&self.cfg.name, "/transcribe", &payload, TRANSCRIBE_TIMEOUT_MS)
+        })
+    }
+
+    pub(super) fn api_transcribe_stream(&self, path: &str, req: &mut Request) -> Resp {
+        match path {
+            "/api/transcribe/start" => with_mutation(req, MAX_CTRL_JSON_BYTES, |b: StreamStartReq| {
+                let ctx: String = b.context.trim().chars().take(2000).collect();
+                let payload = json!({ "language": b.language.trim(), "context": ctx });
+                proxy_json(&self.cfg.name, "/stream/start", &payload, TRANSCRIBE_TIMEOUT_MS)
+            }),
+            "/api/transcribe/chunk" => self.proxy_stream_pcm(req, "/stream/chunk", CHUNK_TIMEOUT_MS),
+            "/api/transcribe/finish" => self.proxy_stream_pcm(req, "/stream/finish", TRANSCRIBE_TIMEOUT_MS),
+            "/api/transcribe/cancel" => with_mutation(req, MAX_CTRL_JSON_BYTES, |b: StreamCancelReq| {
+                proxy_json(
+                    &self.cfg.name,
+                    "/stream/cancel",
+                    &json!({ "stream_id": b.stream_id }),
+                    CANCEL_TIMEOUT_MS,
+                )
+            }),
+            _ => err(404, "not found"),
+        }
+    }
+
+    fn proxy_stream_pcm(&self, req: &mut Request, upstream: &str, timeout_ms: i64) -> Resp {
+        with_mutation(req, MAX_CHUNK_JSON_BYTES, |b: StreamChunkReq| {
+            if b.stream_id.is_empty() {
+                return err(400, "stream_id required");
             }
+            let payload = json!({ "stream_id": b.stream_id, "pcm_s16le_base64": b.pcm_s16le_base64 });
+            proxy_json(&self.cfg.name, upstream, &payload, timeout_ms)
         })
     }
 }

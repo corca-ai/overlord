@@ -1,6 +1,6 @@
-// Client-side voice recording, context biasing, and P2P transcription failover.
+// Voice host discovery, round-robin target selection, context biasing, and composer editing helpers.
 import { getHostCapabilities } from './extensions';
-import { api, errorMessage, headers, record, type Session } from './protocol';
+import type { Session } from './protocol';
 
 export interface VoiceHostInfo {
   name: string;
@@ -25,11 +25,6 @@ export interface TranscribeResult {
   elapsedMs: number;
 }
 
-export interface AudioRecorder {
-  stop: () => Promise<Blob>;
-  cancel: () => void;
-}
-
 export const VOICE_LANGUAGES: readonly { value: string; label: string }[] = [
   { value: '', label: 'Auto' },
   { value: 'Korean', label: 'Korean' },
@@ -39,7 +34,6 @@ export const VOICE_LANGUAGES: readonly { value: string; label: string }[] = [
 ];
 
 const MAX_CONTEXT_CHARS = 1500;
-const MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
 
 export function parseVoiceHostList(raw: string): string[] {
   const seen = new Set<string>();
@@ -121,91 +115,7 @@ export async function discoverVoiceHosts(
   );
 }
 
-async function blobToBase64(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + step));
-  }
-  return btoa(binary);
-}
-
-export async function transcribeAudio(
-  targets: readonly VoiceTarget[],
-  blob: Blob,
-  opts: TranscribeOptions,
-): Promise<TranscribeResult> {
-  if (targets.length === 0) throw new Error('No voice host available');
-  const audio = await blobToBase64(blob);
-  const body = JSON.stringify({
-    audio_base64: audio,
-    mime: blob.type || 'audio/webm',
-    language: opts.language,
-    context: opts.context,
-  });
-  let lastErr = 'Transcription failed';
-  for (const target of targets) {
-    const start = Date.now();
-    try {
-      const res = record(await api(target.url, '/api/transcribe', { method: 'POST', headers, body }));
-      const text = typeof res['text'] === 'string' ? res['text'].trim() : '';
-      return { text, host: target.name, elapsedMs: Date.now() - start };
-    } catch (e: unknown) {
-      lastErr = `${target.name}: ${errorMessage(e)}`;
-    }
-  }
-  throw new Error(lastErr);
-}
-
-function pickRecorderMime(): string {
-  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return '';
-  return MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
-}
-
-function stopTracks(stream: MediaStream): void {
-  for (const track of stream.getTracks()) track.stop();
-}
-
-function stopRecorder(recorder: MediaRecorder, stream: MediaStream, chunks: Blob[], mime: string): Promise<Blob> {
-  const buildBlob = (): Blob => new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' });
-  if (recorder.state === 'inactive') {
-    stopTracks(stream);
-    return Promise.resolve(buildBlob());
-  }
-  return new Promise<Blob>((resolve, reject) => {
-    recorder.addEventListener('error', () => {
-      stopTracks(stream);
-      reject(new Error('Recording failed'));
-    });
-    recorder.addEventListener('stop', () => {
-      stopTracks(stream);
-      resolve(buildBlob());
-    });
-    recorder.stop();
-  });
-}
-
-export async function startAudioRecorder(): Promise<AudioRecorder> {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone API unavailable');
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const mime = pickRecorderMime();
-  const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-  const chunks: Blob[] = [];
-  recorder.addEventListener('dataavailable', (e) => {
-    if (e.data.size > 0) chunks.push(e.data);
-  });
-  recorder.start();
-  return {
-    stop: () => stopRecorder(recorder, stream, chunks, mime),
-    cancel: () => {
-      if (recorder.state !== 'inactive') recorder.stop();
-      stopTracks(stream);
-    },
-  };
-}
-
-export interface EditResult {
+interface EditResult {
   value: string;
   caret: number;
 }

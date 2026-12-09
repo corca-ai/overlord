@@ -6,9 +6,9 @@ import {
   buildVoiceContext,
   parseVoiceHostList,
   pickVoiceTargets,
-  transcribeAudio,
   type VoiceHostInfo,
 } from '../web/src/voice';
+import { concatInt16, downsampleTo16k, int16ToBase64, mergeStreamText } from '../web/src/voice-stream';
 import type { Session } from '../web/src/protocol';
 
 const HOSTS: readonly VoiceHostInfo[] = [
@@ -71,31 +71,19 @@ test('composer text and key helpers support insertion, backspace, navigation, an
   assert.equal(applyComposerKey('hello', [0, 0], 'Escape'), 'cancel');
 });
 
-test('transcribeAudio sends audio_base64 wire field and fails over to next host', async () => {
-  const seen: { url: string; body: Record<string, unknown> }[] = [];
-  const prevFetch = globalThis.fetch;
-  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    seen.push({ url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
-    if (seen.length === 1) return new Response(JSON.stringify({ error: 'busy' }), { status: 503 });
-    return new Response(JSON.stringify({ text: 'hello world' }), { status: 200 });
-  };
-  try {
-    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mp4' });
-    const res = await transcribeAudio(
-      [
-        { name: 'host-a', url: 'https://host-a.example' },
-        { name: 'host-b', url: 'https://host-b.example' },
-      ],
-      blob,
-      { language: 'Korean', context: 'overlord' },
-    );
-    assert.equal(res.host, 'host-b');
-    assert.equal(res.text, 'hello world');
-    assert.equal(seen.length, 2);
-    assert.deepEqual(Object.keys(seen[0]?.body ?? {}).sort(), ['audio_base64', 'context', 'language', 'mime']);
-    assert.equal(seen[0]?.body['audio_base64'], 'AQID');
-  } finally {
-    globalThis.fetch = prevFetch;
-  }
+test('downsampleTo16k, concatInt16, int16ToBase64, and mergeStreamText handle PCM streaming', () => {
+  const pcm48k = new Float32Array([0.5, 0.5, 0.5, -1, -1, -1]);
+  const pcm16k = downsampleTo16k(pcm48k, 48000);
+  assert.equal(pcm16k.length, 2);
+  assert.ok(pcm16k[0]! > 16000 && pcm16k[0]! < 16500);
+  assert.equal(pcm16k[1], -32768);
+
+  const joined = concatInt16([new Int16Array([1, 2]), new Int16Array([3])]);
+  assert.deepEqual([...joined], [1, 2, 3]);
+  assert.equal(int16ToBase64(new Int16Array([0x0102])), 'AgE=');
+
+  assert.equal(mergeStreamText('', '안녕'), '안녕');
+  assert.equal(mergeStreamText('기존 텍스트', '추가'), '기존 텍스트 추가');
+  assert.equal(mergeStreamText('기존 ', '추가'), '기존 추가');
+  assert.equal(mergeStreamText('기존', ''), '기존');
 });

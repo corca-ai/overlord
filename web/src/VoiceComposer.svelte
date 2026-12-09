@@ -8,10 +8,8 @@
     buildVoiceContext,
     discoverVoiceHosts,
     pickVoiceTargets,
-    startAudioRecorder,
-    transcribeAudio,
-    type AudioRecorder,
   } from './voice';
+  import { mergeStreamText, startVoiceStream, type VoiceStreamHandle } from './voice-stream';
 
   interface HostEntry {
     name: string;
@@ -31,15 +29,17 @@
 
   let { hosts, voiceHosts, language, keywords, session, onsend, onclose }: Props = $props();
 
-  type Phase = 'idle' | 'recording' | 'transcribing';
+  type Phase = 'idle' | 'recording' | 'finalizing';
   let phase = $state<Phase>('idle');
   let draft = $state('');
+  let streamPrefix = '';
   let composing = $state('');
+  let activeHost = $state('');
   let status = $state('');
   let error = $state('');
   let seconds = $state(0);
   let textarea = $state<HTMLTextAreaElement>();
-  let recorder: AudioRecorder | null = null;
+  let streamHandle: VoiceStreamHandle | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
   let rrIndex = 0;
   let destroyed = false;
@@ -93,43 +93,66 @@
     if (phase !== 'idle') return;
     error = '';
     status = '';
+    activeHost = '';
     seconds = 0;
+    streamPrefix = draft;
+    phase = 'recording';
+    timer = setInterval(() => {
+      seconds += 1;
+    }, 1000);
     try {
-      recorder = await startAudioRecorder();
-      if (destroyed) {
-        recorder.cancel();
-        recorder = null;
-        return;
-      }
-      phase = 'recording';
-      timer = setInterval(() => {
-        seconds += 1;
-      }, 1000);
-    } catch (e: unknown) {
-      error = errorMessage(e);
-    }
-  }
-
-  async function stopAndTranscribe(): Promise<void> {
-    if (phase !== 'recording' || !recorder) return;
-    const active = recorder;
-    recorder = null;
-    stopTimer();
-    phase = 'transcribing';
-    error = '';
-    status = 'Transcribing…';
-    try {
-      const blob = await active.stop();
       const discovered = await discoverVoiceHosts(hosts);
       const targets = pickVoiceTargets(discovered, voiceHosts, rrIndex++);
       const context = buildVoiceContext(keywords, session);
-      const res = await transcribeAudio(targets, blob, { language, context });
-      if (destroyed) return;
-      if (res.text) {
-        const prefix = draft && !/\s$/.test(draft) ? ' ' : '';
-        applyEdit(draft + prefix + res.text, draft.length + prefix.length + res.text.length);
+      const handle = await startVoiceStream(
+        targets,
+        { language, context },
+        {
+          onReady: (host) => {
+            if (!destroyed) activeHost = host;
+          },
+          onPartial: (liveText) => {
+            if (destroyed || phase !== 'recording') return;
+            const merged = mergeStreamText(streamPrefix, liveText);
+            applyEdit(merged, merged.length);
+          },
+          onError: (msg) => {
+            if (!destroyed) error = msg;
+          },
+        },
+      );
+      if (destroyed || phase !== 'recording') {
+        handle.cancel();
+        return;
       }
-      status = `${res.host} · ${(res.elapsedMs / 1000).toFixed(1)}s`;
+      streamHandle = handle;
+    } catch (e: unknown) {
+      stopTimer();
+      if (!destroyed) {
+        phase = 'idle';
+        error = errorMessage(e);
+      }
+    }
+  }
+
+  async function stopAndFinalize(): Promise<void> {
+    if (phase !== 'recording') return;
+    const active = streamHandle;
+    streamHandle = null;
+    stopTimer();
+    if (!active) {
+      phase = 'idle';
+      return;
+    }
+    phase = 'finalizing';
+    error = '';
+    status = 'Finalizing…';
+    try {
+      const res = await active.finish();
+      if (destroyed) return;
+      const merged = mergeStreamText(streamPrefix, res.text);
+      applyEdit(merged, merged.length);
+      status = `${res.host} · ${(res.elapsedMs / 1000).toFixed(2)}s`;
     } catch (e: unknown) {
       if (!destroyed) {
         error = errorMessage(e);
@@ -142,8 +165,8 @@
 
   function cancelRecording(): void {
     stopTimer();
-    recorder?.cancel();
-    recorder = null;
+    streamHandle?.cancel();
+    streamHandle = null;
     phase = 'idle';
   }
 
@@ -178,9 +201,11 @@
     <div class="voice-state">
       {#if phase === 'recording'}
         <span class="voice-dot" aria-hidden="true"></span>
-        <span class="voice-label">Listening {formatDuration(seconds)}</span>
-      {:else if phase === 'transcribing'}
-        <span class="voice-label">{status || 'Transcribing…'}</span>
+        <span class="voice-label">
+          {activeHost ? `Live (${activeHost}) ${formatDuration(seconds)}` : `Connecting… ${formatDuration(seconds)}`}
+        </span>
+      {:else if phase === 'finalizing'}
+        <span class="voice-label">{status || 'Finalizing…'}</span>
       {:else if error}
         <span class="voice-err" role="alert">{error}</span>
       {:else}
@@ -189,9 +214,9 @@
     </div>
     <div class="voice-actions">
       {#if phase === 'recording'}
-        <button type="button" class="voice-btn stop" onclick={() => { void stopAndTranscribe(); }}>Done</button>
+        <button type="button" class="voice-btn stop" onclick={() => { void stopAndFinalize(); }}>Done</button>
       {:else}
-        <button type="button" class="voice-btn" disabled={phase === 'transcribing'} aria-label="Record voice" onclick={() => { void startRecording(); }}>
+        <button type="button" class="voice-btn" disabled={phase === 'finalizing'} aria-label="Record voice" onclick={() => { void startRecording(); }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="9" y="2" width="6" height="12" rx="3" />
             <path d="M5 10a7 7 0 0 0 14 0" />
@@ -210,7 +235,7 @@
       class="voice-textarea"
       rows="2"
       inputmode={isCoarsePointer() ? 'none' : 'text'}
-      placeholder={phase === 'recording' ? 'Speak now, then tap Done…' : 'Recognized text appears here…'}
+      placeholder={phase === 'recording' ? 'Speak now — text streams live…' : 'Recognized text appears here…'}
       aria-label="Voice transcript"
     ></textarea>
     {#if composing}

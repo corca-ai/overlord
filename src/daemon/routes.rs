@@ -224,6 +224,7 @@ impl Http {
             "/api/ext/reload" => self.api_ext_reload(req),
             "/api/ext/config" => self.api_ext_config(req),
             "/api/transcribe" => self.api_transcribe(req),
+            p if p.starts_with("/api/transcribe/") => self.api_transcribe_stream(p, req),
             "/api/settings" => self.api_settings_post(req),
             "/api/seen" => self.api_seen(req),
             "/api/pointer" => self.api_pointer(req),
