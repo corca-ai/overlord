@@ -3,7 +3,7 @@
   import { api, errorMessage, record } from './protocol';
   import type { DrawerRoute } from './route';
   import { diffLineClass, parentDir, parseFileEntries, parseGitFiles, type FileEntry, type GitFile } from './file-drawer';
-  import { hasOpenModal, onEscapeCapture } from './dom-guards';
+  import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
   import { PREVIEW_DOC_EXT } from './files';
 
   interface Props {
@@ -101,6 +101,9 @@
       if (seq === filesSeq && tab === 'files') loading = false;
     }
   }
+
+  /** On a phone a document is opened to be read: rendered, not in the editor with the keyboard up. */
+  const readFirst = (path: string): boolean | undefined => (isCoarsePointer() && PREVIEW_DOC_EXT.test(path) ? true : undefined);
 
   function onSearchInput(value: string): void {
     search = value;
@@ -236,7 +239,7 @@
                 <span class="row-path">{entry.name}/</span>
               </button>
             {:else}
-              <button type="button" class="drawer-row row-main" class:muted={!entry.previewable} disabled={!entry.previewable} onclick={() => { onopenfile(entry.path); }}>
+              <button type="button" class="drawer-row row-main" class:muted={!entry.previewable} disabled={!entry.previewable} onclick={() => { onopenfile(entry.path, readFirst(entry.path)); }}>
                 <span class="file-ic">·</span>
                 <span class="row-path" title={entry.rel}>{search ? entry.rel : entry.name}</span>
               </button>
@@ -298,7 +301,8 @@
   .st-R, .st-U { color: var(--work); }
   .dir-ic { flex: none; width: 14px; color: var(--work); }
   .file-ic { flex: none; width: 14px; color: var(--dim); text-align: center; }
-  .dir-up { color: var(--dim); }
+  /* The way up stays in reach however long the listing below it is. */
+  .dir-up { position: sticky; top: 0; z-index: 1; color: var(--dim); background: var(--termbg); border-bottom: 1px solid var(--line); }
   .search-bar { flex: none; padding: 8px 10px; border-top: 1px solid var(--line); }
   .search-bar input { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: max(16px, calc(16px * var(--ui-scale, 1))); line-height: 1.3; outline: none; }
   .search-bar input:focus { border-color: var(--work); }
@@ -314,4 +318,15 @@
   .dl.del { background: oklch(0.28 0.06 25 / 0.45); color: oklch(0.82 0.12 25); }
   .dl.hunk { background: oklch(0.26 0.04 250 / 0.5); color: var(--work); }
   .dl.meta { color: var(--dim); }
+  /* Under a finger: targets of 44px, and a name shown whole instead of cut where two names still read alike. */
+  @media (pointer: coarse) {
+    .drawer-row { min-height: calc(44px * var(--ui-scale, 1)); }
+    .drawer-row > .row-main { align-self: stretch; }
+    .row-path { white-space: normal; overflow-wrap: anywhere; }
+    .drawer-tabs button, .drawer-icon, .diff-bar button { min-height: 44px; }
+    .drawer-tabs button { padding: 0 14px; }
+    .drawer-icon { min-width: 44px; }
+    .search-bar input { min-height: 44px; }
+    .row-act { align-self: stretch; min-width: 44px; margin: 4px 8px 4px 0; padding: 0 12px; }
+  }
 </style>

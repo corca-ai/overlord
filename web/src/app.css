@@ -706,6 +706,20 @@ body.split-resizing iframe {
   padding: 0;
   justify-content: center;
 }
+@media (pointer: coarse) {
+  .file-preview footer a,
+  .file-preview footer button,
+  .file-banner button {
+    min-height: 44px;
+  }
+  .file-preview footer .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .file-close {
+    min-width: 44px;
+  }
+}
 .file-preview footer button.active {
   background: oklch(0.32 0.06 250);
   color: var(--work);
