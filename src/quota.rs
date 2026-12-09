@@ -7,6 +7,8 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 pub type Cache = Arc<Mutex<Value>>;
 const REFRESH_MS: u64 = 600_000;
+const EXPIRED_RETRY_MS: u64 = 60_000;
+const RESET_GRACE_MS: u64 = 2_000;
 const IDLE_CUTOFF_MS: u64 = 30 * 60_000;
 static LAST_DEMAND: AtomicU64 = AtomicU64::new(0);
 fn wake() -> &'static (Mutex<bool>, Condvar) {
@@ -65,13 +67,31 @@ fn refresh_once(shared: &Cache, peers: &[String], http: &mut Option<HttpClient>)
     }
 }
 
-fn sleep_until_next(active: bool, last_refresh: u64) {
+fn earliest_reset_ms(value: &Value) -> Option<u64> {
+    value["accounts"]
+        .as_array()?
+        .iter()
+        .filter_map(|a| a["windows"].as_array())
+        .flatten()
+        .filter_map(|w| w["resets_at"].as_u64().filter(|&s| s > 0))
+        .map(|s| s.saturating_mul(1000))
+        .min()
+}
+
+fn next_refresh_at(value: &Value, now: u64, last_refresh: u64) -> u64 {
+    let regular = last_refresh.saturating_add(REFRESH_MS);
+    let Some(reset_ms) = earliest_reset_ms(value) else {
+        return regular;
+    };
+    if reset_ms <= now {
+        return last_refresh.saturating_add(EXPIRED_RETRY_MS).min(regular);
+    }
+    reset_ms.saturating_add(RESET_GRACE_MS).min(regular)
+}
+
+fn sleep_until_next(active: bool, next_at: u64) {
     let wait = if active {
-        Duration::from_millis(
-            REFRESH_MS
-                .saturating_sub(crate::now_ms().saturating_sub(last_refresh))
-                .max(1),
-        )
+        Duration::from_millis(next_at.saturating_sub(crate::now_ms()).max(1))
     } else {
         Duration::from_secs(1800)
     };
@@ -98,11 +118,13 @@ pub fn start(peers: Vec<String>) -> Cache {
             let now = crate::now_ms();
             let demanded = LAST_DEMAND.load(Ordering::Relaxed);
             let active = demanded > 0 && now.saturating_sub(demanded) < IDLE_CUTOFF_MS;
-            if (active || last_refresh == 0) && now.saturating_sub(last_refresh) >= REFRESH_MS {
+            let due_at = next_refresh_at(&lock(&shared), now, last_refresh);
+            if (active || last_refresh == 0) && now >= due_at {
                 refresh_once(&shared, &peers, &mut http);
                 last_refresh = crate::now_ms();
             }
-            sleep_until_next(active, last_refresh);
+            let next_at = next_refresh_at(&lock(&shared), crate::now_ms(), last_refresh);
+            sleep_until_next(active, next_at);
         }
     });
     cache
@@ -276,5 +298,15 @@ mod tests {
         let other =
             json!({"accounts":[{"id":"two","windows":[],"updated_at":40,"error":"usage unavailable"}],"updated_at":40});
         assert_eq!(retain_on_failure(&result, other.clone()), other);
+    }
+    #[test]
+    fn refresh_schedules_right_after_window_reset_and_retries_expired() {
+        let last = 1_000_000;
+        let far = json!({"accounts":[{"windows":[{"resets_at": 2_000}]}]});
+        assert_eq!(next_refresh_at(&far, last + 1_000, last), last + REFRESH_MS);
+        let soon = json!({"accounts":[{"windows":[{"resets_at": 1_120}]}]});
+        assert_eq!(next_refresh_at(&soon, last + 1_000, last), 1_120_000 + RESET_GRACE_MS);
+        let expired = json!({"accounts":[{"windows":[{"resets_at": 1_050}]}]});
+        assert_eq!(next_refresh_at(&expired, 1_060_000, last), last + EXPIRED_RETRY_MS);
     }
 }

@@ -16,7 +16,7 @@
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
   import Spark from './Spark.svelte';
   import QuotaBar from './QuotaBar.svelte';
-  import { parseQuotas, codexAccountNumbers, quotaRows, type Quotas } from './quotas';
+  import { parseQuotas, codexAccountNumbers, nextQuotaPollAt, quotaRows, type Quotas } from './quotas';
   import { merge, parseMetrics, type Metrics } from './metrics';
   import { api, errorMessage, parseSessions, parseTailnet, record, headers, type Peer, type Session, type Sessions, type TailPeer } from './protocol';
   import { updateFavicon } from './favicon';
@@ -108,7 +108,7 @@
           const data = parseQuotas(await api(h.url, '/api/quotas'));
           if (stopped) return;
           quotas[h.name] = data;
-          if (data.updatedAt === 0) quotaNextAt.set(h.name, Date.now() + 5000);
+          quotaNextAt.set(h.name, nextQuotaPollAt(data, Date.now()));
           saveCachedQuotas(h.name, data);
         } catch { quotaNextAt.set(h.name, Date.now() + 15000); }
       }));
@@ -479,10 +479,10 @@
         {/snippet}
       </PaneTree>
     </div>
-    {#if !wide && !mobileRailActive}{@render listToolbar()}{/if}
+    {#if !wide}{@render listToolbar()}{/if}
   </div>
   {#snippet listToolbar()}
-      <div class="list-toolbar" class:pinned={wide || mobileRailActive} class:rail-stack={mobileRailActive} role="toolbar" aria-label="List tools">
+      <div class="list-toolbar" class:pinned={wide} class:rail-stack={mobileRailActive} role="toolbar" aria-label="List tools">
       <button type="button" class="list-tool" class:active={settingsOpen} aria-label="Settings" title="Settings" onclick={() => { settingsOpen = true; }}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3"/>
@@ -499,7 +499,7 @@
       {/if}
     </div>
   {/snippet}
-  {#if wide || mobileRailActive}{@render listToolbar()}{/if}
+  {#if wide}{@render listToolbar()}{/if}
 </div>
 {#if wide}
   <button type="button" class="split-handle" aria-label="Resize sidebar" title="Drag to resize · Double-click to reset" use:bindSplit ondblclick={() => { sideWidth = null; saveSideWidth(null); }} onkeydown={(e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); stepSplit(-20); } else if (e.key === 'ArrowRight') { e.preventDefault(); stepSplit(20); } }}></button>
@@ -553,7 +553,7 @@
 <style>
   .list-toolbar { flex:none; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:8px; padding:5px 0; border-top:1px solid var(--line); }
   .list-toolbar.pinned { margin-top:0; padding:5px var(--sr) max(5px, var(--sb)) var(--sl); background:var(--bg); }
-  .list-toolbar.rail-stack { flex-direction:column; gap:6px; padding:6px 0 max(6px, var(--sbp)) var(--sl); }
+  .list-toolbar.rail-stack { flex-direction:column; gap:6px; padding:6px 0; }
   .list-tool { width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:7px; background:var(--row); color:var(--dim); }
   .list-tool.active { background:oklch(0.28 0.05 250); color:var(--work); }
   .list-tool:active { background:var(--surface-hi); color:var(--fg); }

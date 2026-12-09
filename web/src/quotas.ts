@@ -187,6 +187,19 @@ export function quotaHeadroom(window: QuotaWindow, now: number): number | null {
 }
 // Three-step diverging pace indicator (constant-L OKLCH RdBu) centered at headroom = 1.0:
 // burning fast (< 0.8), on pace (0.8..1.25), under-using (> 1.25).
+export function nextQuotaPollAt(data: Quotas, now: number): number {
+  if (data.updatedAt === 0) return now + 5000;
+  let next = now + 600_000;
+  for (const account of data.accounts) {
+    for (const w of account.windows) {
+      if (w.resetsAt === null || w.resetsAt <= 0) continue;
+      const resetMs = w.resetsAt * 1000;
+      if (resetMs <= now) return now + 60_000;
+      next = Math.min(next, resetMs + 5000);
+    }
+  }
+  return next;
+}
 export function quotaColors(_windows: readonly QuotaWindow[], now: number): (window: QuotaWindow) => string {
   return (window) => {
     const score = quotaHeadroom(window, now);
