@@ -10,7 +10,14 @@
   import { errorMessage } from './protocol';
   import { onEscapeCapture } from './dom-guards';
   import ExtensionsPanel from './ExtensionsPanel.svelte';
-  import { discoverVoiceHosts, VOICE_LANGUAGES } from './voice';
+  import { discoverVoiceHosts, pickVoiceTargets, VOICE_LANGUAGES, type VoiceTarget } from './voice';
+  import {
+    clearSpeakerSamples,
+    enrollSpeakerSample,
+    fetchSpeakerStatus,
+    recordPcmSample,
+    type SpeakerStatus,
+  } from './voice-stream';
 
   interface HostEntry {
     name: string;
@@ -29,6 +36,10 @@
   let { settings, syncNote, hosts = [], desktop = false, onchange, onclose }: Props = $props();
 
   let readyVoiceHosts = $state<string[]>([]);
+  let voiceTargets = $state<VoiceTarget[]>([]);
+  let speakerStatus = $state<SpeakerStatus | null>(null);
+  let enrollBusy = $state(false);
+  let enrollNote = $state('');
 
   let selectedTab = $state<'mobile' | 'desktop' | null>(null);
   const activeTab = $derived(selectedTab ?? (desktop ? 'desktop' : 'mobile'));
@@ -53,6 +64,11 @@
     });
     void discoverVoiceHosts(hosts).then((list) => {
       readyVoiceHosts = list.filter((h) => h.voice).map((h) => h.name);
+      const targets = pickVoiceTargets(list, settings.voiceHosts, 0);
+      voiceTargets = targets;
+      void fetchSpeakerStatus(targets).then((st) => {
+        speakerStatus = st;
+      });
     });
     return onEscapeCapture((e) => {
       e.preventDefault();
@@ -164,6 +180,39 @@
 
   function patchVoice(patch: Partial<Pick<AppSettings, 'voiceHosts' | 'voiceLanguage' | 'voiceKeywords'>>): void {
     onchange({ ...settings, ...patch, updatedAt: Date.now() });
+  }
+
+  async function addVoiceSample(): Promise<void> {
+    if (enrollBusy || voiceTargets.length === 0) return;
+    enrollBusy = true;
+    enrollNote = 'Speak naturally… 5s';
+    try {
+      const pcm = await recordPcmSample(5, (rem) => {
+        enrollNote = rem > 0 ? `Speak naturally… ${rem}s` : 'Saving voiceprint…';
+      });
+      const res = await enrollSpeakerSample(voiceTargets, pcm);
+      const sim = res.simAfter !== null ? ` · sim ${res.simAfter >= 0 ? '+' : ''}${res.simAfter.toFixed(2)}` : '';
+      enrollNote = `Saved (${res.samples} samples${sim})`;
+      speakerStatus = await fetchSpeakerStatus(voiceTargets);
+    } catch (e: unknown) {
+      enrollNote = errorMessage(e);
+    } finally {
+      enrollBusy = false;
+    }
+  }
+
+  async function clearVoiceSamples(): Promise<void> {
+    if (enrollBusy || voiceTargets.length === 0) return;
+    enrollBusy = true;
+    try {
+      await clearSpeakerSamples(voiceTargets);
+      enrollNote = 'Cleared';
+      speakerStatus = await fetchSpeakerStatus(voiceTargets);
+    } catch (e: unknown) {
+      enrollNote = errorMessage(e);
+    } finally {
+      enrollBusy = false;
+    }
   }
 
   function resetFonts(): void {
@@ -304,6 +353,24 @@
             onchange={(e) => { patchVoice({ voiceKeywords: e.currentTarget.value.trim() }); }}
           ></textarea>
         </label>
+        {#if speakerStatus?.available}
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-title">Voiceprint (optional)</span>
+              <span class="setting-sub">
+                {enrollNote || (speakerStatus.enabled ? `Active · ${speakerStatus.samples} samples` : 'Off · recognizes any voice')}
+              </span>
+            </div>
+            <div class="foot-actions">
+              <button type="button" class="push-toggle" class:active={enrollBusy} disabled={enrollBusy} onclick={() => { void addVoiceSample(); }}>
+                {enrollBusy ? 'Recording…' : '+ Sample'}
+              </button>
+              {#if speakerStatus.samples > 0}
+                <button type="button" class="reset-btn" disabled={enrollBusy} onclick={() => { void clearVoiceSamples(); }}>Clear</button>
+              {/if}
+            </div>
+          </div>
+        {/if}
       </section>
 
       <ExtensionsPanel />

@@ -56,6 +56,16 @@ struct StreamCancelReq {
     stream_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpeakerEnrollReq {
+    pcm_s16le_base64: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyReq {}
+
 #[derive(Serialize)]
 struct UpstreamReq<'a> {
     audio_base64: &'a str,
@@ -164,6 +174,19 @@ impl Http {
         })
     }
 
+    pub(super) fn api_transcribe_speaker_status(&self) -> Resp {
+        let Some(base) = voice_base_url() else {
+            return err(503, "voice server disabled (non-loopback OVERLORD_VOICE_URL)");
+        };
+        let body = HttpClient::new().and_then(|mut c| c.get(&format!("{base}/speaker/status"), 2_000));
+        let Some(raw) = body else {
+            return err(503, "voice server unreachable");
+        };
+        let parsed: Value = serde_json::from_slice(&raw)
+            .unwrap_or_else(|_| json!({ "available": false, "enabled": false, "samples": 0 }));
+        respond_voice(&self.cfg.name, Ok(parsed))
+    }
+
     pub(super) fn api_transcribe_stream(&self, path: &str, req: &mut Request) -> Resp {
         match path {
             "/api/transcribe/start" => with_mutation(req, MAX_CTRL_JSON_BYTES, |b: StreamStartReq| {
@@ -180,6 +203,13 @@ impl Http {
                     &json!({ "stream_id": b.stream_id }),
                     CANCEL_TIMEOUT_MS,
                 )
+            }),
+            "/api/transcribe/speaker/enroll" => with_mutation(req, MAX_CHUNK_JSON_BYTES, |b: SpeakerEnrollReq| {
+                let payload = json!({ "pcm_s16le_base64": b.pcm_s16le_base64 });
+                proxy_json(&self.cfg.name, "/speaker/enroll", &payload, TRANSCRIBE_TIMEOUT_MS)
+            }),
+            "/api/transcribe/speaker/clear" => with_mutation(req, MAX_CTRL_JSON_BYTES, |_b: EmptyReq| {
+                proxy_json(&self.cfg.name, "/speaker/clear", &json!({}), CHUNK_TIMEOUT_MS)
             }),
             _ => err(404, "not found"),
         }

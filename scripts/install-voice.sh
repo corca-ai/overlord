@@ -2,6 +2,7 @@
 # Install and run the local Qwen3-ASR (MLX) voice server on this Mac (127.0.0.1:7379).
 #
 #   scripts/install-voice.sh                      # install venv + LaunchAgent (Qwen/Qwen3-ASR-1.7B)
+#   scripts/install-voice.sh --speaker            # also install speechbrain for optional voiceprint filtering
 #   scripts/install-voice.sh --model Qwen/Qwen3-ASR-0.6B
 #   scripts/install-voice.sh --uninstall
 set -eu
@@ -10,14 +11,16 @@ MODEL=${OVERLORD_VOICE_MODEL:-Qwen/Qwen3-ASR-1.7B}
 LISTEN=${OVERLORD_VOICE_LISTEN:-127.0.0.1:7379}
 LABEL=${OVERLORD_VOICE_LABEL:-dev.overlord.voice}
 UNINSTALL=0
+SPEAKER=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help)
-      sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     --uninstall) UNINSTALL=1 ;;
+    --speaker) SPEAKER=1 ;;
     --model) shift; MODEL=$1 ;;
     --listen) shift; LISTEN=$1 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
@@ -50,6 +53,9 @@ if [ ! -x "$VENV/bin/python" ]; then
   uv venv --python 3.12 "$VENV"
 fi
 uv pip install --python "$VENV/bin/python" --quiet mlx-qwen3-asr
+if [ "$SPEAKER" = 1 ]; then
+  uv pip install --python "$VENV/bin/python" --quiet speechbrain
+fi
 
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

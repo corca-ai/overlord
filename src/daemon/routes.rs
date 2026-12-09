@@ -201,6 +201,7 @@ impl Http {
             },
             "/api/metrics" => self.api_metrics(url),
             "/api/capabilities" => self.api_capabilities(),
+            "/api/transcribe/speaker" => self.api_transcribe_speaker_status(),
             "/api/quotas" => self.api_quotas(),
             "/api/settings" => json_resp(200, &json!(crate::settings::get())),
             "/api/sessions" => self.api_sessions_get(url),

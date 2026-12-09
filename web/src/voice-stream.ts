@@ -223,3 +223,86 @@ export async function startVoiceStream(
     throw e;
   }
 }
+
+export interface SpeakerStatus {
+  available: boolean;
+  enabled: boolean;
+  samples: number;
+  threshold: number;
+  host: string;
+}
+
+export interface EnrollResult {
+  samples: number;
+  simBefore: number | null;
+  simAfter: number | null;
+}
+
+export async function fetchSpeakerStatus(targets: readonly VoiceTarget[]): Promise<SpeakerStatus | null> {
+  for (const target of targets) {
+    try {
+      const res = record(await api(target.url, '/api/transcribe/speaker'));
+      return {
+        available: res['available'] === true,
+        enabled: res['enabled'] === true,
+        samples: typeof res['samples'] === 'number' ? res['samples'] : 0,
+        threshold: typeof res['threshold'] === 'number' ? res['threshold'] : 0.25,
+        host: target.name,
+      };
+    } catch {
+      /* try next voice host */
+    }
+  }
+  return null;
+}
+
+export async function recordPcmSample(seconds: number, onTick?: (remainingSec: number) => void): Promise<Int16Array> {
+  const chunks: Int16Array[] = [];
+  const capture = await startPcmCapture((pcm) => {
+    chunks.push(pcm);
+  });
+  let remaining = Math.max(1, Math.round(seconds));
+  onTick?.(remaining);
+  try {
+    await new Promise<void>((resolve) => {
+      const interval = setInterval(() => {
+        remaining -= 1;
+        onTick?.(Math.max(0, remaining));
+        if (remaining <= 0) {
+          clearInterval(interval);
+          resolve();
+        }
+      }, 1000);
+    });
+  } finally {
+    capture.stop();
+  }
+  return concatInt16(chunks);
+}
+
+export async function enrollSpeakerSample(targets: readonly VoiceTarget[], pcm: Int16Array): Promise<EnrollResult> {
+  if (targets.length === 0) throw new Error('No voice host available');
+  const body = JSON.stringify({ pcm_s16le_base64: int16ToBase64(pcm) });
+  let lastResult: EnrollResult | null = null;
+  let lastErr = 'Enrollment failed';
+  for (const target of targets) {
+    try {
+      const res = record(await api(target.url, '/api/transcribe/speaker/enroll', { method: 'POST', headers, body }));
+      lastResult = {
+        samples: typeof res['samples'] === 'number' ? res['samples'] : 0,
+        simBefore: typeof res['similarity_before'] === 'number' ? res['similarity_before'] : null,
+        simAfter: typeof res['similarity_after'] === 'number' ? res['similarity_after'] : null,
+      };
+    } catch (e: unknown) {
+      lastErr = `${target.name}: ${errorMessage(e)}`;
+    }
+  }
+  if (!lastResult) throw new Error(lastErr);
+  return lastResult;
+}
+
+export async function clearSpeakerSamples(targets: readonly VoiceTarget[]): Promise<void> {
+  await Promise.allSettled(
+    targets.map((target) => api(target.url, '/api/transcribe/speaker/clear', { method: 'POST', headers, body: '{}' })),
+  );
+}
