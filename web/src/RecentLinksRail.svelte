@@ -3,10 +3,11 @@
 
   interface Props {
     links: readonly RecentLink[];
+    aboveVkb?: boolean;
     onopenfile: (path: string) => void;
   }
 
-  let { links, onopenfile }: Props = $props();
+  let { links, aboveVkb = false, onopenfile }: Props = $props();
 
   function baseName(path: string): string {
     const clean = path.replace(/\/+$/, '');
@@ -60,6 +61,7 @@
 {#if links.length > 0}
   <div
     class="recent-links-rail"
+    class:above-vkb={aboveVkb}
     role="region"
     aria-label="Recent files and links"
     ontouchstart={(e) => {
@@ -100,15 +102,16 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 30px;
-    padding: 0 8px;
+    padding: 4px 8px;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
     touch-action: pan-x;
     background: var(--bg);
-    border-top: 1px solid oklch(1 0 0 / 0.08);
+  }
+  .recent-links-rail.above-vkb {
+    padding-bottom: 0;
   }
   .recent-links-rail::-webkit-scrollbar {
     display: none;

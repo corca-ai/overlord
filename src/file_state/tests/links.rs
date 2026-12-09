@@ -77,6 +77,35 @@ fn push_recent_keeps_newest_first_deduplicated_and_capped() {
 }
 
 #[test]
+fn extracts_korean_particle_suffixed_files_claude_pr_link_and_codex_apply_patch() {
+    let text = "README.md에 반영하고 src/main.rs:42에서 확인했습니다. notes.md.bak은 무시.";
+    let links = extract_from_text(text);
+    assert_eq!(links, vec![link("file", "README.md"), link("file", "src/main.rs")]);
+
+    let pr_event = json!({
+        "type": "pr-link",
+        "prUrl": "https://github.com/corca-ai/overlord/pull/24"
+    });
+    assert_eq!(
+        extract_from_event_tools(&pr_event),
+        vec![link("url", "https://github.com/corca-ai/overlord/pull/24")]
+    );
+
+    let patch_event = json!({
+        "type": "response_item",
+        "payload": {
+            "type": "custom_tool_call",
+            "name": "apply_patch",
+            "input": "*** Begin Patch\n*** Update File: src/lib.rs\n*** Add File: docs/New Guide.md\n*** End Patch"
+        }
+    });
+    assert_eq!(
+        extract_from_event_tools(&patch_event),
+        vec![link("file", "src/lib.rs"), link("file", "docs/New Guide.md")]
+    );
+}
+
+#[test]
 fn sanitize_links_validates_files_urls_dedups_and_caps_at_ten() {
     let dir = std::env::temp_dir().join(format!("overlord-links-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

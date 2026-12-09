@@ -573,7 +573,7 @@
   {/if}
   </div>
   {#if session?.recentLinks?.length && !preview}
-    <RecentLinksRail links={session.recentLinks} onopenfile={(path) => { void openProjectFile(path); }} />
+    <RecentLinksRail links={session.recentLinks} aboveVkb={vkbOpen} onopenfile={(path) => { void openProjectFile(path); }} />
   {/if}
   {#if !virtualKeyboard}
     <DetailToolbar {enabled} {preview} copyMode={snapshot?.mode === 'copy-mode'} live={status === 'live'} {control} {textarea} shifted={() => keyboard?.shifted() ?? false} {onback} onfollow={() => { controller?.follow(); }} ontext={showScreenText} onpaste={() => { void pasteClipboard(); }} ontogglecontrol={() => { control = !control; }} onkey={(k) => keyboard?.key(k) ?? Promise.resolve(false)} {onvkbflush} />

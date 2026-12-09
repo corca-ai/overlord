@@ -98,6 +98,7 @@ fn planner_tool_activity(v: &serde_json::Value) -> Option<String> {
 }
 
 type ActivityCache = HashMap<PathBuf, (SystemTime, u64, Option<String>)>;
+type ToolLinksCache = HashMap<PathBuf, (SystemTime, u64, Vec<crate::file_state::RecentLink>)>;
 
 fn activity_cache() -> &'static Mutex<ActivityCache> {
     static CACHE: OnceLock<Mutex<ActivityCache>> = OnceLock::new();
@@ -147,6 +148,83 @@ pub(super) fn latest_activity(path: &Path) -> Option<String> {
     }
     let val = read_latest_activity(path, len);
     let mut cache = activity_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cache.len() >= 256 {
+        cache.clear();
+    }
+    cache.insert(path.to_path_buf(), (mtime, len, val.clone()));
+    val
+}
+
+fn tool_links_cache() -> &'static Mutex<ToolLinksCache> {
+    static CACHE: OnceLock<Mutex<ToolLinksCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn collect_planner_links(v: &serde_json::Value, out: &mut Vec<crate::file_state::RecentLink>) {
+    if v["type"] != "PLANNER_RESPONSE" {
+        return;
+    }
+    let Some(calls) = v["tool_calls"].as_array() else {
+        return;
+    };
+    for call in calls {
+        if matches!(call["name"].as_str(), Some("read_file" | "edit_file" | "write_file"))
+            && let Some(p) = unquote_arg(&call["args"]["Path"])
+            && let Some(link) = crate::file_state::links::file_link_from_path(&p)
+        {
+            crate::file_state::links::push_recent(
+                out,
+                std::iter::once(link),
+                crate::file_state::links::MAX_TRACKED_LINKS,
+            );
+        }
+    }
+}
+
+fn read_recent_tool_links(path: &Path, len: u64) -> Vec<crate::file_state::RecentLink> {
+    let Ok(mut file) = File::open(path) else {
+        return Vec::new();
+    };
+    let tail = 128 * 1024;
+    if file.seek(SeekFrom::Start(len.saturating_sub(tail))).is_err() {
+        return Vec::new();
+    }
+    let mut bytes = Vec::new();
+    if file.take(tail).read_to_end(&mut bytes).is_err() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for line in String::from_utf8_lossy(&bytes).lines() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+            collect_planner_links(&v, &mut out);
+        }
+    }
+    out
+}
+
+pub(super) fn recent_tool_links(path: &Path) -> Vec<crate::file_state::RecentLink> {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Vec::new();
+    };
+    let Ok(mtime) = meta.modified() else {
+        return Vec::new();
+    };
+    let len = meta.len();
+    {
+        let cache = tool_links_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((m, l, val)) = cache.get(path)
+            && *m == mtime
+            && *l == len
+        {
+            return val.clone();
+        }
+    }
+    let val = read_recent_tool_links(path, len);
+    let mut cache = tool_links_cache()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if cache.len() >= 256 {

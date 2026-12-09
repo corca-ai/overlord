@@ -78,9 +78,23 @@ fn fetch_links(cache: &mut db::DbCache, home: Option<&Path>, id: Option<&str>) -
     let Some((p, id)) = home.zip(id) else {
         return Vec::new();
     };
-    cache
+    let msg_links = cache
         .recent_links(&p.join("conversations").join(format!("{id}.db")))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let tool_links = tool::recent_tool_links(&p.join("brain").join(id).join(".system_generated/logs/transcript.jsonl"));
+    // Put message-mentioned links first, then append recently read/edited tool files.
+    let mut merged = Vec::new();
+    crate::file_state::links::push_recent(
+        &mut merged,
+        tool_links.into_iter().rev(),
+        crate::file_state::links::MAX_TRACKED_LINKS,
+    );
+    crate::file_state::links::push_recent(
+        &mut merged,
+        msg_links.into_iter().rev(),
+        crate::file_state::links::MAX_TRACKED_LINKS,
+    );
+    merged
 }
 
 fn build_observation(log: &mut Log, cache: &mut db::DbCache, home: Option<&Path>) -> Observation {

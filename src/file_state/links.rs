@@ -210,13 +210,16 @@ fn extract_bare_files(text: &str, out: &mut Vec<(usize, RecentLink)>) {
     for part in text.split_whitespace() {
         let pos = text[offset..].find(part).map_or(offset, |r| offset + r);
         offset = pos + part.len();
-        let trimmed = part.trim_matches(|c: char| {
-            matches!(
-                c,
-                '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`' | ',' | ';'
-            )
+        let trimmed = part.trim_start_matches(['(', '[', '{', '<', '"', '\'', '`']);
+        // File extensions are ASCII, so trailing CJK/Hangul particles ("README.md에")
+        // terminate the path while ASCII suffixes ("notes.md.bak") do not.
+        let trimmed = trimmed.trim_end_matches(|c: char| {
+            !c.is_ascii()
+                || matches!(
+                    c,
+                    '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '>' | '"' | '\'' | '`'
+                )
         });
-        let trimmed = trimmed.trim_end_matches('.');
         if trimmed.contains("://") || !trimmed.contains('.') {
             continue;
         }
@@ -260,31 +263,62 @@ pub(crate) fn extract_from_tool_args(args: &Value) -> Vec<RecentLink> {
     out
 }
 
-/// Extracts file paths and URLs from tool calls inside a Claude, Codex, or Pi transcript event.
-pub(crate) fn extract_from_event_tools(v: &Value) -> Vec<RecentLink> {
-    let mut out = Vec::new();
-    let p = &v["payload"];
-    if v["type"] == "response_item"
-        && matches!(p["type"].as_str(), Some("function_call" | "custom_tool_call"))
-        && let Some(raw) = p["arguments"].as_str().or_else(|| p["input"].as_str())
-        && let Ok(args) = serde_json::from_str::<Value>(raw)
-    {
-        out.extend(extract_from_tool_args(&args));
-    }
-    let blocks = v["message"]["content"].as_array().or_else(|| p["content"].as_array());
-    if let Some(blocks) = blocks {
-        for b in blocks {
-            if matches!(b["type"].as_str(), Some("tool_use" | "toolCall")) {
-                let args = if b["input"].is_object() {
-                    &b["input"]
-                } else {
-                    &b["arguments"]
-                };
-                out.extend(extract_from_tool_args(args));
+fn extract_patch_files(patch: &str, out: &mut Vec<RecentLink>) {
+    const PREFIXES: &[&str] = &["*** Update File: ", "*** Add File: ", "*** Move to: "];
+    for line in patch.lines() {
+        for prefix in PREFIXES {
+            if let Some(path) = line.strip_prefix(prefix)
+                && let Some(link) = file_link(path)
+            {
+                out.push(link);
             }
         }
     }
+}
+
+fn extract_codex_tool_call(p: &Value, out: &mut Vec<RecentLink>) {
+    if !matches!(p["type"].as_str(), Some("function_call" | "custom_tool_call")) {
+        return;
+    }
+    let Some(raw) = p["arguments"].as_str().or_else(|| p["input"].as_str()) else {
+        return;
+    };
+    if let Ok(args) = serde_json::from_str::<Value>(raw) {
+        out.extend(extract_from_tool_args(&args));
+    } else if p["name"] == "apply_patch" || raw.contains("*** Update File: ") || raw.contains("*** Add File: ") {
+        extract_patch_files(raw, out);
+    }
+}
+
+/// Extracts file paths and URLs from tool calls and PR links inside a Claude, Codex, or Pi event.
+pub(crate) fn extract_from_event_tools(v: &Value) -> Vec<RecentLink> {
+    let mut out = Vec::new();
+    if v["type"] == "pr-link"
+        && let Some(url) = v["prUrl"].as_str()
+        && let Some(link) = url_link(url)
+    {
+        out.push(link);
+    }
+    let p = &v["payload"];
+    if v["type"] == "response_item" {
+        extract_codex_tool_call(p, &mut out);
+    }
+    let blocks = v["message"]["content"].as_array().or_else(|| p["content"].as_array());
+    for b in blocks.into_iter().flatten() {
+        if matches!(b["type"].as_str(), Some("tool_use" | "toolCall")) {
+            let args = if b["input"].is_object() {
+                &b["input"]
+            } else {
+                &b["arguments"]
+            };
+            out.extend(extract_from_tool_args(args));
+        }
+    }
     out
+}
+
+pub(crate) fn file_link_from_path(path: &str) -> Option<RecentLink> {
+    file_link(path)
 }
 
 /// Pushes links into a newest-first deduplicated list capped at `limit`.
