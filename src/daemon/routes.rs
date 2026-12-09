@@ -118,6 +118,14 @@ impl Http {
         }
     }
 
+    fn peer_refusal(&self, req: &Request) -> Option<&'static str> {
+        self.access.refusal(
+            req.remote_addr().copied(),
+            header(req, "Tailscale-User-Login"),
+            header(req, "X-Forwarded-For"),
+        )
+    }
+
     pub(super) fn handle(&self, mut req: Request) {
         let origin = header(&req, "Origin").map(str::to_string);
         let allowed_origin = origin
@@ -125,8 +133,7 @@ impl Http {
             .filter(|o| self.allowed_origins.contains(&o.to_ascii_lowercase()))
             .cloned();
         let refusal = self
-            .access
-            .refusal(req.remote_addr().copied(), header(&req, "Tailscale-User-Login"))
+            .peer_refusal(&req)
             .map(|reason| err(403, reason))
             .or_else(|| self.check_access(&req, origin.as_deref(), allowed_origin.as_deref()));
         if refusal.is_none() && req.method() == &Method::Get && req.url().split('?').next() == Some("/api/live") {
