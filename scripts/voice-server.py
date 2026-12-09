@@ -294,17 +294,22 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     global _model_id
     parser = argparse.ArgumentParser(description="Overlord local Qwen3-ASR (MLX) voice server")
+    parser.add_argument("--listen", default="", help="host:port shorthand (overrides --host/--port)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7379)
     parser.add_argument("--model", default=os.environ.get("OVERLORD_VOICE_MODEL", "Qwen/Qwen3-ASR-1.7B"))
     parser.add_argument("--preload", action="store_true", help="Load model weights at startup")
     args = parser.parse_args()
+    host, port = args.host, args.port
+    if args.listen and ":" in args.listen:
+        host, port_str = args.listen.rsplit(":", 1)
+        port = int(port_str)
     _model_id = args.model
     if args.preload:
         sys.stderr.write(f"overlord-voice: preloading {_model_id}...\n")
         get_session()
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    sys.stderr.write(f"overlord-voice: listening on http://{args.host}:{args.port} (model={_model_id})\n")
+    server = ThreadingHTTPServer((host, port), Handler)
+    sys.stderr.write(f"overlord-voice: listening on http://{host}:{port} (model={_model_id})\n")
     server.serve_forever()
 
 
