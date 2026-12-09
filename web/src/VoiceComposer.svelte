@@ -43,31 +43,45 @@
   let timer: ReturnType<typeof setInterval> | undefined;
   let rrIndex = 0;
   let destroyed = false;
+  let caretStart = 0;
+  let caretEnd = 0;
 
   function stopTimer(): void {
     clearInterval(timer);
     timer = undefined;
   }
 
+  function syncCaretFromDom(): void {
+    if (!textarea) return;
+    caretStart = textarea.selectionStart ?? draft.length;
+    caretEnd = textarea.selectionEnd ?? caretStart;
+  }
+
   function selectionRange(): [number, number] {
-    const start = textarea?.selectionStart ?? draft.length;
-    const end = textarea?.selectionEnd ?? start;
-    return [start, end];
+    const max = draft.length;
+    return [Math.max(0, Math.min(max, caretStart)), Math.max(0, Math.min(max, caretEnd))];
   }
 
   function focusCaret(caret: number): void {
     if (!textarea) return;
-    textarea.focus({ preventScroll: true });
+    if (document.activeElement !== textarea) textarea.focus({ preventScroll: true });
     textarea.setSelectionRange(caret, caret);
     textarea.scrollTop = textarea.scrollHeight;
   }
 
   function applyEdit(nextValue: string, caret: number, focus = false): void {
     draft = nextValue;
-    void tick().then(() => {
-      if (!textarea) return;
+    caretStart = caret;
+    caretEnd = caret;
+    if (textarea) {
+      textarea.value = nextValue;
       if (focus) focusCaret(caret);
       else textarea.setSelectionRange(caret, caret);
+    }
+    void tick().then(() => {
+      if (!textarea) return;
+      if (focus) focusCaret(caretStart);
+      else textarea.setSelectionRange(caretStart, caretEnd);
     });
   }
 
@@ -89,6 +103,7 @@
 
   export function compose(value: string): void {
     composing = value;
+    if (value) focusCaret(caretStart);
   }
 
   export function paste(): void {
@@ -246,6 +261,11 @@
       inputmode={isCoarsePointer() ? 'none' : 'text'}
       placeholder={phase === 'recording' ? 'Speak now — text streams live…' : 'Recognized text appears here…'}
       aria-label="Voice transcript"
+      onclick={syncCaretFromDom}
+      onkeyup={syncCaretFromDom}
+      onselect={syncCaretFromDom}
+      oninput={syncCaretFromDom}
+      onfocus={syncCaretFromDom}
     ></textarea>
     {#if composing}
       <span class="voice-preedit" aria-live="polite">{composing}</span>
