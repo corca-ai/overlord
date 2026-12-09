@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { flip } from 'svelte/animate';
+  import { cubicOut } from 'svelte/easing';
+  import { untrack } from 'svelte';
   import type { RecentLink } from './protocol';
 
   interface Props {
@@ -8,6 +11,55 @@
   }
 
   let { links, aboveVkb = false, onopenfile }: Props = $props();
+
+  let railEl = $state<HTMLDivElement | null>(null);
+  let freshKeys = $state<Set<string>>(new Set());
+  let initialized = false;
+  let prevKeys = new Set<string>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const itemKey = (item: RecentLink): string => `${item.kind}:${item.target}`;
+
+  function markFresh(keys: readonly string[]): void {
+    const next = new Set(freshKeys);
+    for (const k of keys) {
+      next.add(k);
+      const prev = timers.get(k);
+      if (prev) clearTimeout(prev);
+      timers.set(
+        k,
+        setTimeout(() => {
+          timers.delete(k);
+          const updated = new Set(freshKeys);
+          updated.delete(k);
+          freshKeys = updated;
+        }, 2600),
+      );
+    }
+    freshKeys = next;
+  }
+
+  $effect(() => {
+    const current = links.map(itemKey);
+    untrack(() => {
+      if (!initialized) {
+        initialized = true;
+        prevKeys = new Set(current);
+        return;
+      }
+      const added = current.filter((k) => !prevKeys.has(k));
+      prevKeys = new Set(current);
+      if (added.length > 0) {
+        markFresh(added);
+        if (railEl && railEl.scrollLeft > 0) railEl.scrollTo({ left: 0, behavior: 'smooth' });
+      }
+    });
+  });
+
+  $effect(() => () => {
+    for (const t of timers.values()) clearTimeout(t);
+    timers.clear();
+  });
 
   function baseName(path: string): string {
     const clean = path.replace(/\/+$/, '');
@@ -60,6 +112,7 @@
 
 {#if links.length > 0}
   <div
+    bind:this={railEl}
     class="recent-links-rail"
     class:above-vkb={aboveVkb}
     role="region"
@@ -71,11 +124,13 @@
       e.stopPropagation();
     }}
   >
-    {#each links as item (item.kind + ':' + item.target)}
+    {#each links as item (itemKey(item))}
       <button
         type="button"
         class="recent-link-chip"
         class:is-url={item.kind === 'url'}
+        class:is-fresh={freshKeys.has(itemKey(item))}
+        animate:flip={{ duration: 240, easing: cubicOut }}
         title={item.target}
         onclick={() => {
           activate(item);
@@ -142,6 +197,58 @@
     color: oklch(0.79 0.08 235);
     border-color: oklch(0.68 0.1 235 / 0.28);
     background: oklch(0.22 0.02 240);
+  }
+  .recent-link-chip.is-fresh {
+    animation:
+      chip-slide-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both,
+      chip-cool 2.4s ease-out both;
+  }
+  .recent-link-chip.is-url.is-fresh {
+    animation:
+      chip-slide-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both,
+      chip-cool-url 2.4s ease-out both;
+  }
+  @keyframes chip-slide-in {
+    from {
+      opacity: 0;
+      transform: translateX(-18px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+  @keyframes chip-cool {
+    0%,
+    18% {
+      background: oklch(0.66 0.24 256 / 0.38);
+      border-color: var(--ind-check);
+      color: oklch(0.97 0.015 256);
+    }
+    100% {
+      background: oklch(0.23 0.01 250);
+      border-color: oklch(1 0 0 / 0.11);
+      color: oklch(0.84 0.01 250);
+    }
+  }
+  @keyframes chip-cool-url {
+    0%,
+    18% {
+      background: oklch(0.66 0.24 256 / 0.38);
+      border-color: var(--ind-check);
+      color: oklch(0.97 0.015 256);
+    }
+    100% {
+      background: oklch(0.22 0.02 240);
+      border-color: oklch(0.68 0.1 235 / 0.28);
+      color: oklch(0.79 0.08 235);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .recent-link-chip.is-fresh,
+    .recent-link-chip.is-url.is-fresh {
+      animation: none;
+    }
   }
   .recent-link-chip:active {
     background: oklch(0.29 0.015 250);
