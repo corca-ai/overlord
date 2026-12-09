@@ -248,7 +248,7 @@ fn capture_ansi(pane: &str, info: &ScreenInfo) -> Result<String, String> {
     Ok(out.strip_suffix('\n').unwrap_or(&out).to_string())
 }
 
-fn capture_plain(pane: &str, lines: usize) -> Result<String, String> {
+pub fn capture_plain(pane: &str, lines: usize) -> Result<String, String> {
     let out = run(&["capture-pane", "-p", "-J", "-t", pane])?;
     let mut v: Vec<&str> = out.lines().map(|l| l.trim_end()).collect();
     while v.last().is_some_and(|l| l.is_empty()) {
