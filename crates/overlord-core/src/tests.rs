@@ -126,6 +126,16 @@ fn file_drop_reads_valid_pane_observation_and_rejects_traversal() {
     };
     std::fs::write(root.join("my-agent/42.json"), serde_json::to_vec(&obs).unwrap()).unwrap();
     assert_eq!(read_file_drop(&root, "my-agent", "%42"), Some(obs));
+    // What a guard needs is optional: a snapshot without it reads as a guess about no session.
+    let vouched = json!({"state":"idle","session_id":"s-1","exact":true,"input_clear":false});
+    std::fs::write(root.join("my-agent/43.json"), vouched.to_string()).unwrap();
+    let read = read_file_drop(&root, "my-agent", "%43").unwrap();
+    assert_eq!(
+        (read.session_id.as_deref(), read.exact, read.input_clear),
+        (Some("s-1"), true, Some(false))
+    );
+    let bare = read_file_drop(&root, "my-agent", "%42").unwrap();
+    assert_eq!((bare.session_id, bare.exact, bare.input_clear), (None, false, None));
     assert!(read_file_drop(&root, "my-agent", "../etc/passwd").is_none());
     assert!(!check_requires(&["definitely-nonexistent-overlord-bin-xyz".into()]).is_empty());
     let _ = std::fs::remove_dir_all(&root);

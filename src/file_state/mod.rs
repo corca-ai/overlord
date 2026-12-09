@@ -4,6 +4,7 @@
 mod activity;
 mod checkpoint;
 mod codex;
+mod input_box;
 mod log;
 mod parse;
 mod sessions;
@@ -13,6 +14,7 @@ mod tracker;
 mod tests;
 
 pub(crate) use activity::{clip_activity, format_activity, short_tool_name};
+pub(crate) use input_box::input_clear;
 pub(crate) use parse::request_prefix;
 pub use tracker::Tracker;
 
@@ -67,4 +69,7 @@ pub struct Observation {
     pub activity: Option<String>,
     pub task: Option<Task>,
     pub pending_questions: usize,
+    /// Whether the input is clear, as an external adapter reports it. The built-in
+    /// adapters leave it unset and read the screen when asked (`input_clear`).
+    pub input_clear: Option<bool>,
 }
