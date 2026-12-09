@@ -1,5 +1,6 @@
 mod agy;
 mod daemon;
+mod ext;
 mod file_state;
 mod files;
 mod fs_util;
@@ -54,6 +55,7 @@ fn short_hostname() -> String {
 
 const USAGE: &str = "usage:
   overlord daemon [--listen 127.0.0.1:7377] [--name NAME] [--peer NAME=URL]...
+  overlord ext <list|check|add|remove|enable|disable> [arg]
   overlord hook ...                               (no-op kept for hooks cached by running CLIs)
   overlord install-hooks --uninstall [claude] [codex]   (remove hooks installed by old versions)
   overlord install-pi-link [--uninstall]
@@ -99,6 +101,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("hook") => hook::run(&rest),
         Some("daemon") => daemon::run(parse_daemon_config(&rest)),
+        Some("ext") => or_die(ext::cli::run(&rest)),
         Some("install-hooks") => or_die(install::run(&rest)),
         Some("install-pi-link") => or_die(install::pi_link(uninstall)),
         Some("install-quota-statusline") => or_die(quota_statusline::run_install(uninstall)),

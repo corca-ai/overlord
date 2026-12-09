@@ -97,7 +97,9 @@ impl Http {
         let foreign_fetch = api
             && allowed_origin.is_none()
             && header(req, "Sec-Fetch-Site").is_some_and(|site| !matches!(site, "same-origin" | "none"));
-        let sandbox_view = req.method() == &Method::Get && req.url().starts_with("/view/") && origin == Some("null");
+        let sandbox_view = req.method() == &Method::Get
+            && (req.url().starts_with("/view/") || req.url().starts_with("/ext/"))
+            && origin == Some("null");
         if !host_ok {
             Some(err(421, "host not allowed"))
         } else if origin.is_some() && allowed_origin.is_none() && !sandbox_view {
@@ -122,12 +124,13 @@ impl Http {
         }
         let mut resp = refusal.unwrap_or_else(|| self.route(&mut req));
         let path = req.url().split('?').next().unwrap_or("");
+        let is_sandbox = path.starts_with("/view/") || path.starts_with("/ext/");
         if let Some(o) = allowed_origin.as_deref() {
             add_cors_headers(&mut resp, o);
-        } else if path.starts_with("/view/") {
+        } else if is_sandbox {
             add_header(&mut resp, "Access-Control-Allow-Origin", "*");
         }
-        if path.starts_with("/view/") {
+        if is_sandbox {
             add_header(&mut resp, "Cache-Control", "no-store");
         } else {
             let immutable = resp.status_code().0 == 200
@@ -186,11 +189,13 @@ impl Http {
                 Err(e) => err(500, &e),
             },
             "/api/metrics" => self.api_metrics(url),
+            "/api/capabilities" => self.api_capabilities(),
             "/api/quotas" => self.api_quotas(),
             "/api/settings" => json_resp(200, &json!(crate::settings::get())),
             "/api/sessions" => self.api_sessions_get(url),
             "/api/screen" => self.api_screen(url),
             p if p.starts_with("/view/") => self.serve_view(p),
+            p if p.starts_with("/ext/") => self.serve_ext(p),
             _ => err(404, "not found"),
         }
     }
@@ -205,6 +210,8 @@ impl Http {
             "/api/push/unsubscribe" => self.api_push_unsubscribe(req),
             "/api/push/test" => self.api_push_test(req),
             "/api/quota-cache" => self.api_quota_cache(req),
+            "/api/ext/reload" => self.api_ext_reload(req),
+            "/api/ext/config" => self.api_ext_config(req),
             "/api/settings" => self.api_settings_post(req),
             "/api/seen" => self.api_seen(req),
             "/api/pointer" => self.api_pointer(req),

@@ -13,6 +13,7 @@ Overlord is a mobile-first web dashboard for monitoring and controlling terminal
 ## Documents
 
 - System architecture, module map, and design decisions: [docs/Architecture.md](docs/Architecture.md)
+- Core/extension boundary and runtime extension protocol: [docs/Extension architecture.md](<docs/Extension architecture.md>)
 - Language, styling, and quality-gate standards: [docs/Coding standard.md](<docs/Coding standard.md>)
 - Test suites, Design Atlas visual checks, and hooks/CI: [docs/Testing.md](docs/Testing.md)
 - Documentation rules and structure: [docs/Documentation guide.md](<docs/Documentation guide.md>)

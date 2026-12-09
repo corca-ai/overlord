@@ -1,6 +1,7 @@
 //! `overlord daemon`: on-demand file-backed state and HTTP API.
 
 mod assets;
+mod ext_api;
 mod files_api;
 mod http_util;
 mod input;
