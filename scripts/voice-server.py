@@ -35,6 +35,23 @@ SAMPLE_RATE = 16000
 PRE_ROLL_SAMPLES = 4000  # 0.25s pre-roll so the first syllable is never clipped
 SPEECH_RMS_THRESHOLD = 0.008
 SPEECH_PEAK_THRESHOLD = 0.035
+MAX_TRAILING_SILENT_CHUNKS = 1  # Feed at most 1 silent chunk (~0.5s) to close the last word
+
+
+def strip_context_echo(text: str, context: str) -> str:
+    """Remove verbatim multi-term context prompt echoes that Qwen3-ASR can emit on silence."""
+    clean = text.strip()
+    ctx = context.strip()
+    if not clean or not ctx or "," not in ctx:
+        return clean
+    terms = [t.strip() for t in ctx.split(",") if t.strip()]
+    if len(terms) < 2:
+        return clean
+    anchor = f"{terms[0]}, {terms[1]}"
+    idx = clean.lower().find(anchor.lower())
+    if idx != -1:
+        return clean[:idx].strip()
+    return clean
 
 _infer_lock = threading.Lock()
 _streams_lock = threading.Lock()
@@ -113,6 +130,7 @@ def stream_start(body: dict) -> dict:
             "started": now,
             "touched": now,
             "has_speech": False,
+            "silent_chunks": 0,
             "pre_roll": np.array([], dtype=np.float32),
             "context": context,
         }
@@ -129,17 +147,34 @@ def stream_chunk(body: dict) -> dict:
         if entry is None:
             raise KeyError("unknown or expired stream_id")
         entry["touched"] = time.monotonic()
+        ctx = entry["context"]
+        state = entry["state"]
+        speech = has_speech_energy(pcm)
         if not entry["has_speech"]:
-            if not has_speech_energy(pcm):
+            if not speech:
                 if pcm.size > 0:
-                    buf = np.concatenate([entry["pre_roll"], pcm])
-                    entry["pre_roll"] = buf[-PRE_ROLL_SAMPLES:]
+                    entry["pre_roll"] = np.concatenate([entry["pre_roll"], pcm])[-PRE_ROLL_SAMPLES:]
                 return {"text": "", "stable_text": "", "language": ""}
             entry["has_speech"] = True
+            entry["silent_chunks"] = 0
             if entry["pre_roll"].size > 0:
                 pcm = np.concatenate([entry["pre_roll"], pcm])
                 entry["pre_roll"] = np.array([], dtype=np.float32)
-        state = entry["state"]
+        elif not speech:
+            entry["silent_chunks"] += 1
+            if pcm.size > 0:
+                entry["pre_roll"] = np.concatenate([entry["pre_roll"], pcm])[-PRE_ROLL_SAMPLES:]
+            if entry["silent_chunks"] > MAX_TRAILING_SILENT_CHUNKS:
+                return {
+                    "text": strip_context_echo(state.text or "", ctx),
+                    "stable_text": strip_context_echo(state.stable_text or "", ctx),
+                    "language": state.language or "",
+                }
+        else:
+            if entry["silent_chunks"] > MAX_TRAILING_SILENT_CHUNKS and entry["pre_roll"].size > 0:
+                pcm = np.concatenate([entry["pre_roll"], pcm])
+            entry["pre_roll"] = np.array([], dtype=np.float32)
+            entry["silent_chunks"] = 0
     if pcm.size > 0:
         with _infer_lock:
             state = get_session().feed_audio(pcm, state)
@@ -148,8 +183,8 @@ def stream_chunk(body: dict) -> dict:
                 _streams[sid]["state"] = state
                 _streams[sid]["touched"] = time.monotonic()
     return {
-        "text": (state.text or "").strip(),
-        "stable_text": (state.stable_text or "").strip(),
+        "text": strip_context_echo(state.text or "", ctx),
+        "stable_text": strip_context_echo(state.stable_text or "", ctx),
         "language": state.language or "",
     }
 
@@ -163,6 +198,7 @@ def stream_finish(body: dict) -> dict:
         entry = _streams.pop(sid, None)
     if entry is None:
         raise KeyError("unknown or expired stream_id")
+    ctx = entry["context"]
     if not entry["has_speech"] and not has_speech_energy(pcm):
         return {
             "text": "",
@@ -173,6 +209,8 @@ def stream_finish(body: dict) -> dict:
         }
     if not entry["has_speech"] and entry["pre_roll"].size > 0:
         pcm = np.concatenate([entry["pre_roll"], pcm])
+    if entry["has_speech"] and entry["silent_chunks"] > MAX_TRAILING_SILENT_CHUNKS and not has_speech_energy(pcm):
+        pcm = np.array([], dtype=np.float32)
     state = entry["state"]
     started = time.monotonic()
     with _infer_lock:
@@ -181,7 +219,7 @@ def stream_finish(body: dict) -> dict:
             state = sess.feed_audio(pcm, state)
         state = sess.finish_streaming(state)
     elapsed_ms = int((time.monotonic() - started) * 1000)
-    text = (state.text or "").strip()
+    text = strip_context_echo(state.text or "", ctx)
     return {
         "text": text,
         "stable_text": text,
