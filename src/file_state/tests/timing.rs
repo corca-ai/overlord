@@ -1,11 +1,11 @@
-use super::{event, feed_json};
+use super::{claude_user_event, event, feed_json};
 use crate::file_state::codex::{codex_initial_state, codex_log};
 use crate::file_state::log::Log;
 use crate::file_state::parse::timestamp;
-use crate::file_state::sessions::claude_task;
+use crate::file_state::sessions::{claude_between_turns, claude_task};
 use crate::file_state::{LIVE_RECORD, MAX_RECORD, State, Task};
 use crate::procs::{self, Agent};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::PathBuf;
@@ -205,6 +205,75 @@ fn open_log_at(start: u64) -> Log {
             finished_at: None,
         }),
         ..Log::default()
+    }
+}
+
+fn claude_answer(second: &str, block: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "timestamp": format!("2026-12-02T01:00:{second}Z"),
+        "message": { "stop_reason": "end_turn", "content": [{ "type": block }] }
+    })
+}
+
+/// The kind a busy session status is reported as, given its transcript.
+fn busy_with(log: &Log, start: u64) -> (&'static str, u64, &'static str) {
+    let mut state = Some(claude_state("working", start));
+    claude_between_turns(&mut state, Some(log));
+    state.map_or(("", 0, ""), |s| (s.kind, s.since, s.source))
+}
+
+#[test]
+fn a_claude_turn_ends_with_the_final_answer_of_its_main_chain() {
+    let start = timestamp("2026-12-02T01:00:00Z").unwrap();
+    let mut log = Log::default();
+    feed_json(&mut log, claude_user_event("00", "request"));
+    // The thinking block of the final answer is not yet the answer.
+    feed_json(&mut log, claude_answer("04", "thinking"));
+    assert_eq!(log.turn_ended, None);
+    feed_json(&mut log, claude_answer("05", "text"));
+    // Neither a subagent's records nor a command typed at the prompt continue the turn.
+    let mut sidechain = claude_answer("06", "tool_use");
+    sidechain["isSidechain"] = json!(true);
+    feed_json(&mut log, sidechain);
+    feed_json(
+        &mut log,
+        claude_user_event("07", "<local-command-stdout>ok</local-command-stdout>"),
+    );
+    assert_eq!(log.turn_ended, Some(start + 5_000));
+    // A message nobody typed starts a turn as well: a teammate's, a finished task's.
+    feed_json(
+        &mut log,
+        claude_user_event("20", "<teammate-message>done</teammate-message>"),
+    );
+    assert_eq!(log.turn_ended, None);
+    feed_json(&mut log, claude_user_event("30", "[Request interrupted by user]"));
+    assert_eq!(log.turn_ended, Some(start + 30_000));
+}
+
+#[test]
+fn a_claude_turn_that_ended_is_idle_though_its_status_stays_busy() {
+    let start = timestamp("2026-12-02T01:00:00Z").unwrap();
+    let mut log = Log::default();
+    feed_json(&mut log, claude_user_event("00", "request"));
+    assert_eq!(busy_with(&log, start), ("working", start, "claude_session"));
+    // The status went busy with the request and stays so while a background agent runs.
+    feed_json(&mut log, claude_answer("05", "text"));
+    assert_eq!(busy_with(&log, start), ("idle", start + 5_000, "claude_turn_ended"));
+    // A status written after the answer belongs to a turn the transcript does not show yet.
+    assert_eq!(busy_with(&log, start + 6_000).0, "working");
+    let idle = claude_state("idle", start + 5_000);
+    assert_eq!(
+        claude_task(Some(&log), Some(&idle)).and_then(|task| task.finished_at),
+        Some(start + 5_000)
+    );
+    for (kind, source) in [("needs_you", "claude_session"), ("working", "claude_transcript")] {
+        let mut other = Some(State {
+            source,
+            ..claude_state(kind, start)
+        });
+        claude_between_turns(&mut other, Some(&log));
+        assert_eq!(other.map(|s| s.kind), Some(kind));
     }
 }
 
