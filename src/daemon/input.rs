@@ -41,7 +41,7 @@ struct KeysReq {
 pub(super) fn runs_session(sessions: &[Session], pane: &str, expected: &str) -> bool {
     sessions.iter().any(|s| {
         s.pane.id == pane
-            && s.agent.is_some()
+            && s.has_agent()
             && s.state.as_ref().and_then(|state| state.session_id.as_deref()) == Some(expected)
     })
 }
