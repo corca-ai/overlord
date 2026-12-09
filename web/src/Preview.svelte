@@ -92,6 +92,12 @@
     const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
     if (safe) onopenfile?.(safe);
   }
+  function openWikilink(target: string): void {
+    if (dirty) { confirmDiscard = true; return; }
+    const withExt = /\.[a-z0-9]{1,8}$/i.test(target) ? target : `${target}.md`;
+    const safe = resolveSafeOpenPath(withExt, shown.path, cwd) ?? (cwd ? resolveSafeOpenPath(withExt, `${cwd.replace(/\/+$/, '')}/_`, cwd) : null);
+    if (safe) onopenfile?.(safe);
+  }
   function setInspect(next: boolean, fromTerminal = false): void {
     if (!htmlRendered) { inspecting = false; return; }
     if (next) inspectRefocus = fromTerminal || document.activeElement?.id === 'terminal-input';
@@ -202,6 +208,7 @@
         line: shown.line,
         onChange: (next) => { draft = next; },
         onSave: () => { void saveDraft(); },
+        onOpenWikilink: openWikilink,
       });
     }).then((created) => {
       if (!created) return;
@@ -341,7 +348,7 @@
   }
 </script>
 
-{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
+{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'wikilink'}<button type="button" class="md-wikilink" title={n.target} onclick={() => { openWikilink(n.target); }}>{n.label}</button>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
 {#snippet items(list: Item[])}{#each list as item}<li class:task={item.checked !== null}>{#if item.checked !== null}<input type="checkbox" checked={item.checked} disabled />{/if}{@render blocks(item.c)}</li>{/each}{/snippet}
 {#snippet blocks(list: Block[])}{#each list as b}
   {#if b.t === 'heading'}<svelte:element this={'h' + b.level}>{@render inlines(b.c)}</svelte:element>

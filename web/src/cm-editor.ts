@@ -37,12 +37,17 @@ import {
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { EditorState, type Extension } from '@codemirror/state';
 import {
+  Decoration,
+  type DecorationSet,
   drawSelection,
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
+  MatchDecorator,
+  ViewPlugin,
+  type ViewUpdate,
   type Command,
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
@@ -56,6 +61,7 @@ export interface EditorOptions {
   line?: number;
   onChange: (doc: string) => void;
   onSave: () => void;
+  onOpenWikilink?: (target: string) => void;
 }
 
 export interface EditorHandle {
@@ -187,9 +193,61 @@ const overlordTheme = EditorView.theme(
       borderRadius: '4px',
       fontSize: '16px',
     },
+    '.cm-wikilink': {
+      color: 'oklch(0.74 0.15 245)',
+      textDecoration: 'underline',
+      textDecorationColor: 'oklch(0.74 0.15 245 / 0.45)',
+      textUnderlineOffset: '2px',
+    },
   },
   { dark: true },
 );
+
+const WIKILINK_RE = /\[\[([^\]\n|]+?)(?:\|([^\]\n]+?))?\]\]/g;
+const wikilinkDecorator = new MatchDecorator({
+  regexp: WIKILINK_RE,
+  decoration: (match) => {
+    const rawTarget = (match[1] ?? '').trim();
+    const target = (rawTarget.split('#')[0] ?? '').trim();
+    return Decoration.mark({
+      class: 'cm-wikilink',
+      attributes: target ? { 'data-wikilink': target } : {},
+    });
+  },
+});
+const wikilinkPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = wikilinkDecorator.createDeco(view);
+    }
+    update(update: ViewUpdate): void {
+      this.decorations = wikilinkDecorator.updateDeco(update, this.decorations);
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+function wikilinkExtensions(path: string, onOpen?: (target: string) => void): Extension[] {
+  if (!/\.(?:md|markdown)$/i.test(path)) return [];
+  const exts: Extension[] = [wikilinkPlugin];
+  if (onOpen) {
+    exts.push(
+      EditorView.domEventHandlers({
+        click(event) {
+          if (!event.metaKey && !event.ctrlKey) return false;
+          const el = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-wikilink]');
+          const target = el?.dataset['wikilink'];
+          if (!target) return false;
+          event.preventDefault();
+          onOpen(target);
+          return true;
+        },
+      }),
+    );
+  }
+  return exts;
+}
 
 const touchCursorTheme = EditorView.theme({
   '& > .cm-scroller > .cm-cursorLayer': {
@@ -327,6 +385,7 @@ function buildExtensions(opts: EditorOptions, lang: Extension[], onUpdate: Exten
     buildKeymap(opts.onSave),
     onUpdate,
     ...lang,
+    ...wikilinkExtensions(opts.path, opts.onOpenWikilink),
     EditorView.lineWrapping,
   ];
   if (opts.touch) extensions.push(touchCursorTheme, TOUCH_CONTENT_ATTRS);

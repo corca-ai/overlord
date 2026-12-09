@@ -100,7 +100,9 @@ const inline = (nodes: readonly Inline[]): string =>
               ? '<br>'
               : n.t === 'link'
                 ? `<a ${n.href}>${inline(n.c)}</a>`
-                : `<${n.t}>${inline(n.c)}</${n.t}>`,
+                : n.t === 'wikilink'
+                  ? `<wiki ${n.target}>${n.label}</wiki>`
+                  : `<${n.t}>${inline(n.c)}</${n.t}>`,
     )
     .join('');
 const block = (b: Block): string =>
@@ -254,6 +256,18 @@ test('inline and block math parse cleanly without misreading currency', () => {
   assert.equal(md('$$E = mc^2$$'), '<math-block>E = mc^2</math-block>');
   assert.equal(md('\\[\na^2 + b^2 = c^2\n\\]'), '<math-block>a^2 + b^2 = c^2</math-block>');
   assert.equal(md('```math\n\\int_0^1 x\\,dx\n```'), '<math-block>\\int_0^1 x\\,dx</math-block>');
+});
+
+test('Obsidian wikilinks parse plain, aliased, and heading-anchored forms', () => {
+  assert.equal(
+    text('See [[Architecture]] and [[Coding standard|Style Guide]]'),
+    'See <wiki Architecture>Architecture</wiki> and <wiki Coding standard>Style Guide</wiki>',
+  );
+  assert.equal(
+    text('Jump to [[Note#Section|Sec]] or [[Note#Top]]'),
+    'Jump to <wiki Note>Sec</wiki> or <wiki Note>Note#Top</wiki>',
+  );
+  assert.equal(text('Malformed [[a\nb]] and [[]] stay text'), 'Malformed [[a b]] and [[]] stay text');
 });
 
 test('MathJax and Pele render SVG output', async () => {

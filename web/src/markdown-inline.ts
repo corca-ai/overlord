@@ -7,6 +7,7 @@ export type Inline =
   | { t: 'math'; v: string; display?: boolean }
   | { t: 'strong' | 'em' | 'del'; c: Inline[] }
   | { t: 'link'; href: string; c: Inline[] }
+  | { t: 'wikilink'; target: string; label: string }
   | { t: 'br' };
 
 const text = (v: string): Inline => ({ t: 'text', v });
@@ -173,6 +174,22 @@ function pushLinkOrImage(ctx: InlineCtx, item: { image: boolean; label: string; 
   else for (const node of readInline(label, ctx.budget, ctx.depth + 1)) ctx.push(node);
 }
 
+function tryWikilink(ctx: InlineCtx, i: number): number {
+  const { source, budget, push } = ctx;
+  if (!source.startsWith('[[', i)) return -1;
+  const close = budget.find(source, ']]', i + 2);
+  if (close <= i + 2) return -1;
+  const inner = source.slice(i + 2, close);
+  if (inner.includes('\n') || inner.includes('[') || inner.includes(']')) return -1;
+  const pipe = inner.indexOf('|');
+  const rawTarget = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
+  const alias = pipe >= 0 ? inner.slice(pipe + 1).trim() : '';
+  const target = (rawTarget.split('#')[0] ?? '').trim();
+  if (!target) return -1;
+  push({ t: 'wikilink', target, label: alias || rawTarget });
+  return close + 2;
+}
+
 function tryLinkOrImage(ctx: InlineCtx, i: number): number {
   const { source, budget } = ctx;
   const image = source[i] === '!';
@@ -273,6 +290,10 @@ function tryInlineToken(ctx: InlineCtx, i: number, char: string): number {
   const { source, budget, push } = ctx;
   if (char === '\\') return tryEscape(source, i, budget, push);
   if (char === '$') return tryDollarMath(source, i, budget, push);
+  if (char === '[') {
+    const wiki = tryWikilink(ctx, i);
+    if (wiki >= 0) return wiki;
+  }
   if (char === '!' || char === '[') return tryLinkOrImage(ctx, i);
   if (char === '<') return tryAutolink(source, i, push);
   if (char === 'h') return tryBareUrl(source, i, push);
