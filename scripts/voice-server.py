@@ -32,6 +32,9 @@ FFMPEG_TIMEOUT_SECS = 20
 STREAM_IDLE_TTL_SECS = 90.0
 MAX_ACTIVE_STREAMS = 8
 SAMPLE_RATE = 16000
+PRE_ROLL_SAMPLES = 4000  # 0.25s pre-roll so the first syllable is never clipped
+SPEECH_RMS_THRESHOLD = 0.008
+SPEECH_PEAK_THRESHOLD = 0.035
 
 _infer_lock = threading.Lock()
 _streams_lock = threading.Lock()
@@ -79,6 +82,14 @@ def gc_streams_locked(now: float) -> None:
         _streams.pop(oldest, None)
 
 
+def has_speech_energy(pcm: np.ndarray) -> bool:
+    if pcm.size == 0:
+        return False
+    rms = float(np.sqrt(np.mean(pcm * pcm)))
+    peak = float(np.max(np.abs(pcm)))
+    return rms >= SPEECH_RMS_THRESHOLD or peak >= SPEECH_PEAK_THRESHOLD
+
+
 def stream_start(body: dict) -> dict:
     lang = normalize_lang(body.get("language"))
     context = normalize_context(body.get("context"))
@@ -97,7 +108,14 @@ def stream_start(body: dict) -> dict:
     now = time.monotonic()
     with _streams_lock:
         gc_streams_locked(now)
-        _streams[sid] = {"state": state, "started": now, "touched": now}
+        _streams[sid] = {
+            "state": state,
+            "started": now,
+            "touched": now,
+            "has_speech": False,
+            "pre_roll": np.array([], dtype=np.float32),
+            "context": context,
+        }
     return {"stream_id": sid, "sample_rate": SAMPLE_RATE}
 
 
@@ -111,6 +129,16 @@ def stream_chunk(body: dict) -> dict:
         if entry is None:
             raise KeyError("unknown or expired stream_id")
         entry["touched"] = time.monotonic()
+        if not entry["has_speech"]:
+            if not has_speech_energy(pcm):
+                if pcm.size > 0:
+                    buf = np.concatenate([entry["pre_roll"], pcm])
+                    entry["pre_roll"] = buf[-PRE_ROLL_SAMPLES:]
+                return {"text": "", "stable_text": "", "language": ""}
+            entry["has_speech"] = True
+            if entry["pre_roll"].size > 0:
+                pcm = np.concatenate([entry["pre_roll"], pcm])
+                entry["pre_roll"] = np.array([], dtype=np.float32)
         state = entry["state"]
     if pcm.size > 0:
         with _infer_lock:
@@ -135,6 +163,16 @@ def stream_finish(body: dict) -> dict:
         entry = _streams.pop(sid, None)
     if entry is None:
         raise KeyError("unknown or expired stream_id")
+    if not entry["has_speech"] and not has_speech_energy(pcm):
+        return {
+            "text": "",
+            "stable_text": "",
+            "language": "",
+            "model": _model_id,
+            "elapsed_ms": 0,
+        }
+    if not entry["has_speech"] and entry["pre_roll"].size > 0:
+        pcm = np.concatenate([entry["pre_roll"], pcm])
     state = entry["state"]
     started = time.monotonic()
     with _infer_lock:
