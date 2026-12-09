@@ -10,9 +10,10 @@
     pane: string;
     route: DrawerRoute;
     onroute: (next: DrawerRoute, replace?: boolean) => void;
-    onopenfile: (absPath: string) => void;
+    onopenfile: (absPath: string, startPreview?: boolean) => void;
     onclose: () => void;
   }
+  const PREVIEW_DOC_EXT = /\.(?:md|markdown|html?)$/i;
   let { url, pane, route, onroute, onopenfile, onclose }: Props = $props();
 
   const tab = $derived(route.tab);
@@ -175,7 +176,10 @@
         <button type="button" onclick={() => { onroute({ tab: 'changes', dir: '', diff: '' }); }}>← Back</button>
         <span class="diff-path" title={diffFile.path}>{diffFile.path}</span>
         {#if diffFile.previewable}
-          <button type="button" class="edit-btn" onclick={() => { if (diffFile) onopenfile(diffFile.abs); }}>Edit</button>
+          {#if PREVIEW_DOC_EXT.test(diffFile.path)}
+            <button type="button" class="edit-btn" onclick={() => { if (diffFile) onopenfile(diffFile.abs, true); }}>Preview</button>
+          {/if}
+          <button type="button" class="edit-btn" onclick={() => { if (diffFile) onopenfile(diffFile.abs, false); }}>Edit</button>
         {/if}
       </div>
     {:else}

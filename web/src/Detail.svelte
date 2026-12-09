@@ -23,7 +23,7 @@
   import type { EditorHandle } from './cm-editor';
   import type { DrawerRoute, FileRoute } from './route';
   import type { SnapshotView } from './terminal';
-  import { buildPaintFrame, computeLinkMenuPosition, detailNotice, fetchFileText, holdTouchSelection, httpFileError, isViewportSettled, postFileSave, samePaintFrame, shouldWaitForResize, type PaintFrame } from './detail-logic';
+  import { buildPaintFrame, computeLinkMenuPosition, detailNotice, fetchFileText, findGitDiffPath, holdTouchSelection, httpFileError, isViewportSettled, postFileSave, samePaintFrame, shouldWaitForResize, type PaintFrame } from './detail-logic';
   import { attachRightSplitHandle, DEFAULT_RIGHT_PCT, loadRightPct, saveRightPct } from './split-pane';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
   export interface VkbHandler { text: (value: string, ime?: boolean) => void; key: (k: string) => void; compose: (text: string) => void; copy: () => void; paste: () => void; files: () => void }
@@ -342,12 +342,21 @@
     }).catch((e: unknown) => { if (filePreview === opened) filePreview = { ...opened, status: 'failed', note: errorMessage(e) }; });
   }
   let openFileSeq = 0;
-  function openProjectFile(absPath: string): void {
+  function openProjectFile(absPath: string, startPreview?: boolean): void {
     const seq = ++openFileSeq;
     void askFile(absPath).then((info) => {
-      if (seq === openFileSeq && mounted && !parked && !preview && info) showFile(info, absPath);
+      if (seq === openFileSeq && mounted && !parked && !preview && info) showFile(info, absPath, 0, startPreview);
     }).catch((e: unknown) => {
       if (seq === openFileSeq && mounted) setMessage(errorMessage(e));
+    });
+  }
+  function openRecentFile(path: string): void {
+    if (!session?.branch) { openProjectFile(path); return; }
+    const seq = ++openFileSeq;
+    void findGitDiffPath(url, pane, session.cwd, path).then((diffPath) => {
+      if (seq !== openFileSeq || !mounted || parked || preview) return;
+      if (diffPath) { closeFilePreview(false); ondrawerchange?.({ tab: 'changes', dir: '', diff: diffPath }); }
+      else openProjectFile(path);
     });
   }
   $effect(() => {
@@ -573,7 +582,7 @@
   {/if}
   </div>
   {#if session?.recentLinks?.length && !preview}
-    <RecentLinksRail links={session.recentLinks} aboveVkb={vkbOpen} onopenfile={(path) => { void openProjectFile(path); }} />
+    <RecentLinksRail links={session.recentLinks} aboveVkb={vkbOpen} onopenfile={openRecentFile} />
   {/if}
   {#if !virtualKeyboard}
     <DetailToolbar {enabled} {preview} copyMode={snapshot?.mode === 'copy-mode'} live={status === 'live'} {control} {textarea} shifted={() => keyboard?.shifted() ?? false} {onback} onfollow={() => { controller?.follow(); }} ontext={showScreenText} onpaste={() => { void pasteClipboard(); }} ontogglecontrol={() => { control = !control; }} onkey={(k) => keyboard?.key(k) ?? Promise.resolve(false)} {onvkbflush} />
