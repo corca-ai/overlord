@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tiny_http::Request;
+use tiny_http::{Request, Response};
 
 use super::Http;
-use super::http_util::{Resp, err, json_resp, with_mutation};
+use super::http_util::{Resp, err, json_resp, query, with_headers, with_mutation};
 use crate::fs_util::lock;
 use crate::push_http::HttpClient;
 
@@ -60,6 +60,22 @@ struct StreamCancelReq {
 #[serde(deny_unknown_fields)]
 struct SpeakerEnrollReq {
     pcm_s16le_base64: String,
+    #[serde(default)]
+    label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpeakerRenameReq {
+    id: String,
+    #[serde(default)]
+    label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpeakerDeleteReq {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +88,13 @@ struct UpstreamReq<'a> {
     mime: &'a str,
     language: &'a str,
     context: &'a str,
+}
+
+fn is_valid_sample_id(id: &str) -> bool {
+    let Some(num) = id.strip_prefix("sample_") else {
+        return false;
+    };
+    !num.is_empty() && num.len() <= 4 && num.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn is_loopback_http(url: &str) -> bool {
@@ -187,7 +210,30 @@ impl Http {
         respond_voice(&self.cfg.name, Ok(parsed))
     }
 
+    pub(super) fn api_transcribe_speaker_sample(&self, url: &str) -> Resp {
+        let Some(id) = query(url).remove("id") else {
+            return err(400, "id required");
+        };
+        if !is_valid_sample_id(&id) {
+            return err(400, "invalid sample id");
+        }
+        let Some(base) = voice_base_url() else {
+            return err(503, "voice server disabled (non-loopback OVERLORD_VOICE_URL)");
+        };
+        let Some(wav) = HttpClient::new().and_then(|mut c| c.get(&format!("{base}/speaker/sample?id={id}"), 5_000))
+        else {
+            return err(404, "sample not found");
+        };
+        with_headers(
+            Response::from_data(wav).with_status_code(200),
+            &[("Content-Type", "audio/wav"), ("Cache-Control", "no-store")],
+        )
+    }
+
     pub(super) fn api_transcribe_stream(&self, path: &str, req: &mut Request) -> Resp {
+        if path.starts_with("/api/transcribe/speaker/") {
+            return self.api_transcribe_speaker_post(path, req);
+        }
         match path {
             "/api/transcribe/start" => with_mutation(req, MAX_CTRL_JSON_BYTES, |b: StreamStartReq| {
                 let ctx: String = b.context.trim().chars().take(2000).collect();
@@ -204,9 +250,27 @@ impl Http {
                     CANCEL_TIMEOUT_MS,
                 )
             }),
+            _ => err(404, "not found"),
+        }
+    }
+
+    fn api_transcribe_speaker_post(&self, path: &str, req: &mut Request) -> Resp {
+        match path {
             "/api/transcribe/speaker/enroll" => with_mutation(req, MAX_CHUNK_JSON_BYTES, |b: SpeakerEnrollReq| {
-                let payload = json!({ "pcm_s16le_base64": b.pcm_s16le_base64 });
+                let payload = json!({ "pcm_s16le_base64": b.pcm_s16le_base64, "label": b.label.trim() });
                 proxy_json(&self.cfg.name, "/speaker/enroll", &payload, TRANSCRIBE_TIMEOUT_MS)
+            }),
+            "/api/transcribe/speaker/rename" => with_mutation(req, MAX_CTRL_JSON_BYTES, |b: SpeakerRenameReq| {
+                let payload = json!({ "id": b.id, "label": b.label.trim() });
+                proxy_json(&self.cfg.name, "/speaker/rename", &payload, CHUNK_TIMEOUT_MS)
+            }),
+            "/api/transcribe/speaker/delete" => with_mutation(req, MAX_CTRL_JSON_BYTES, |b: SpeakerDeleteReq| {
+                proxy_json(
+                    &self.cfg.name,
+                    "/speaker/delete",
+                    &json!({ "id": b.id }),
+                    TRANSCRIBE_TIMEOUT_MS,
+                )
             }),
             "/api/transcribe/speaker/clear" => with_mutation(req, MAX_CTRL_JSON_BYTES, |_b: EmptyReq| {
                 proxy_json(&self.cfg.name, "/speaker/clear", &json!({}), CHUNK_TIMEOUT_MS)

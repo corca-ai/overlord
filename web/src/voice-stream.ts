@@ -224,18 +224,42 @@ export async function startVoiceStream(
   }
 }
 
+interface SpeakerSample {
+  id: string;
+  label: string;
+  durationSec: number;
+}
+
 export interface SpeakerStatus {
   available: boolean;
   enabled: boolean;
   samples: number;
   threshold: number;
   host: string;
+  url: string;
+  items: SpeakerSample[];
 }
 
 export interface EnrollResult {
   samples: number;
   simBefore: number | null;
   simAfter: number | null;
+}
+
+function parseSampleItems(raw: unknown): SpeakerSample[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    const obj = entry && typeof entry === 'object' ? record(entry) : null;
+    const id = typeof obj?.['id'] === 'string' ? obj['id'] : '';
+    if (!id) return [];
+    return [
+      {
+        id,
+        label: typeof obj?.['label'] === 'string' ? obj['label'] : '',
+        durationSec: typeof obj?.['duration_sec'] === 'number' ? obj['duration_sec'] : 0,
+      },
+    ];
+  });
 }
 
 export async function fetchSpeakerStatus(targets: readonly VoiceTarget[]): Promise<SpeakerStatus | null> {
@@ -248,12 +272,19 @@ export async function fetchSpeakerStatus(targets: readonly VoiceTarget[]): Promi
         samples: typeof res['samples'] === 'number' ? res['samples'] : 0,
         threshold: typeof res['threshold'] === 'number' ? res['threshold'] : 0.25,
         host: target.name,
+        url: target.url,
+        items: parseSampleItems(res['items']),
       };
     } catch {
       /* try next voice host */
     }
   }
   return null;
+}
+
+export function speakerSampleUrl(baseUrl: string, id: string): string {
+  const base = baseUrl.replace(/\/+$/, '');
+  return `${base}/api/transcribe/speaker/sample?id=${encodeURIComponent(id)}`;
 }
 
 export async function recordPcmSample(seconds: number, onTick?: (remainingSec: number) => void): Promise<Int16Array> {
@@ -280,9 +311,13 @@ export async function recordPcmSample(seconds: number, onTick?: (remainingSec: n
   return concatInt16(chunks);
 }
 
-export async function enrollSpeakerSample(targets: readonly VoiceTarget[], pcm: Int16Array): Promise<EnrollResult> {
+export async function enrollSpeakerSample(
+  targets: readonly VoiceTarget[],
+  pcm: Int16Array,
+  label = '',
+): Promise<EnrollResult> {
   if (targets.length === 0) throw new Error('No voice host available');
-  const body = JSON.stringify({ pcm_s16le_base64: int16ToBase64(pcm) });
+  const body = JSON.stringify({ pcm_s16le_base64: int16ToBase64(pcm), label: label.trim() });
   let lastResult: EnrollResult | null = null;
   let lastErr = 'Enrollment failed';
   for (const target of targets) {
@@ -299,6 +334,20 @@ export async function enrollSpeakerSample(targets: readonly VoiceTarget[], pcm: 
   }
   if (!lastResult) throw new Error(lastErr);
   return lastResult;
+}
+
+export async function renameSpeakerSample(targets: readonly VoiceTarget[], id: string, label: string): Promise<void> {
+  const body = JSON.stringify({ id, label: label.trim() });
+  await Promise.allSettled(
+    targets.map((target) => api(target.url, '/api/transcribe/speaker/rename', { method: 'POST', headers, body })),
+  );
+}
+
+export async function deleteSpeakerSample(targets: readonly VoiceTarget[], id: string): Promise<void> {
+  const body = JSON.stringify({ id });
+  await Promise.allSettled(
+    targets.map((target) => api(target.url, '/api/transcribe/speaker/delete', { method: 'POST', headers, body })),
+  );
 }
 
 export async function clearSpeakerSamples(targets: readonly VoiceTarget[]): Promise<void> {

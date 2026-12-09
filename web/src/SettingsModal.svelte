@@ -13,9 +13,12 @@
   import { discoverVoiceHosts, pickVoiceTargets, VOICE_LANGUAGES, type VoiceTarget } from './voice';
   import {
     clearSpeakerSamples,
+    deleteSpeakerSample,
     enrollSpeakerSample,
     fetchSpeakerStatus,
     recordPcmSample,
+    renameSpeakerSample,
+    speakerSampleUrl,
     type SpeakerStatus,
   } from './voice-stream';
 
@@ -40,6 +43,9 @@
   let speakerStatus = $state<SpeakerStatus | null>(null);
   let enrollBusy = $state(false);
   let enrollNote = $state('');
+  let newSampleLabel = $state('');
+  let playingId = $state<string | null>(null);
+  let audioEl: HTMLAudioElement | null = null;
 
   let selectedTab = $state<'mobile' | 'desktop' | null>(null);
   const activeTab = $derived(selectedTab ?? (desktop ? 'desktop' : 'mobile'));
@@ -73,9 +79,43 @@
     return onEscapeCapture((e) => {
       e.preventDefault();
       e.stopPropagation();
+      stopPlayback();
       onclose();
     });
   });
+
+  function stopPlayback(): void {
+    if (audioEl) {
+      audioEl.pause();
+      audioEl = null;
+    }
+    playingId = null;
+  }
+
+  function togglePlaySample(id: string): void {
+    if (playingId === id) {
+      stopPlayback();
+      return;
+    }
+    stopPlayback();
+    if (!speakerStatus) return;
+    const player = new Audio(speakerSampleUrl(speakerStatus.url, id));
+    audioEl = player;
+    playingId = id;
+    player.addEventListener('ended', () => {
+      if (playingId === id) playingId = null;
+    });
+    player.addEventListener('error', () => {
+      if (playingId === id) {
+        playingId = null;
+        enrollNote = 'Playback failed';
+      }
+    });
+    void player.play().catch((e: unknown) => {
+      playingId = null;
+      enrollNote = errorMessage(e);
+    });
+  }
 
   async function togglePush(): Promise<void> {
     if (pushBusy) return;
@@ -184,13 +224,15 @@
 
   async function addVoiceSample(): Promise<void> {
     if (enrollBusy || voiceTargets.length === 0) return;
+    stopPlayback();
     enrollBusy = true;
-    enrollNote = 'Speak naturally… 5s';
+    enrollNote = 'Allow microphone…';
     try {
       const pcm = await recordPcmSample(5, (rem) => {
-        enrollNote = rem > 0 ? `Speak naturally… ${rem}s` : 'Saving voiceprint…';
+        enrollNote = rem > 0 ? `Speak now… ${rem}s` : 'Saving voiceprint…';
       });
-      const res = await enrollSpeakerSample(voiceTargets, pcm);
+      const res = await enrollSpeakerSample(voiceTargets, pcm, newSampleLabel);
+      newSampleLabel = '';
       const sim = res.simAfter !== null ? ` · sim ${res.simAfter >= 0 ? '+' : ''}${res.simAfter.toFixed(2)}` : '';
       enrollNote = `Saved (${res.samples} samples${sim})`;
       speakerStatus = await fetchSpeakerStatus(voiceTargets);
@@ -201,8 +243,30 @@
     }
   }
 
+  async function renameVoiceSample(id: string, label: string): Promise<void> {
+    if (voiceTargets.length === 0) return;
+    await renameSpeakerSample(voiceTargets, id, label);
+    speakerStatus = await fetchSpeakerStatus(voiceTargets);
+  }
+
+  async function removeVoiceSample(id: string): Promise<void> {
+    if (enrollBusy || voiceTargets.length === 0) return;
+    if (playingId === id) stopPlayback();
+    enrollBusy = true;
+    try {
+      await deleteSpeakerSample(voiceTargets, id);
+      enrollNote = '';
+      speakerStatus = await fetchSpeakerStatus(voiceTargets);
+    } catch (e: unknown) {
+      enrollNote = errorMessage(e);
+    } finally {
+      enrollBusy = false;
+    }
+  }
+
   async function clearVoiceSamples(): Promise<void> {
     if (enrollBusy || voiceTargets.length === 0) return;
+    stopPlayback();
     enrollBusy = true;
     try {
       await clearSpeakerSamples(voiceTargets);
@@ -354,21 +418,62 @@
           ></textarea>
         </label>
         {#if speakerStatus?.available}
-          <div class="setting-row">
-            <div class="setting-info">
-              <span class="setting-title">Voiceprint (optional)</span>
-              <span class="setting-sub">
-                {enrollNote || (speakerStatus.enabled ? `Active · ${speakerStatus.samples} samples` : 'Off · recognizes any voice')}
-              </span>
-            </div>
-            <div class="foot-actions">
-              <button type="button" class="push-toggle" class:active={enrollBusy} disabled={enrollBusy} onclick={() => { void addVoiceSample(); }}>
-                {enrollBusy ? 'Recording…' : '+ Sample'}
-              </button>
+          <div class="voiceprint-box">
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-title">Voiceprint (optional)</span>
+                <span class="setting-sub">
+                  {enrollNote || (speakerStatus.enabled ? `Active · ${speakerStatus.samples} samples` : 'Off · recognizes any voice')}
+                </span>
+              </div>
               {#if speakerStatus.samples > 0}
-                <button type="button" class="reset-btn" disabled={enrollBusy} onclick={() => { void clearVoiceSamples(); }}>Clear</button>
+                <button type="button" class="reset-btn" disabled={enrollBusy} onclick={() => { void clearVoiceSamples(); }}>Clear all</button>
               {/if}
             </div>
+            <div class="sample-add">
+              <input
+                type="text"
+                class="voice-input"
+                bind:value={newSampleLabel}
+                disabled={enrollBusy}
+                placeholder="Sample name (e.g. AirPods, MacBook)"
+              />
+              <button type="button" class="push-toggle" class:active={enrollBusy} disabled={enrollBusy} onclick={() => { void addVoiceSample(); }}>
+                {enrollBusy ? 'Recording…' : '+ 5s'}
+              </button>
+            </div>
+            {#if speakerStatus.items.length > 0}
+              <div class="sample-list">
+                {#each speakerStatus.items as item (item.id)}
+                  <div class="sample-row">
+                    <button
+                      type="button"
+                      class="sample-btn"
+                      aria-label={playingId === item.id ? `Stop ${item.label || item.id}` : `Play ${item.label || item.id}`}
+                      onclick={() => { togglePlaySample(item.id); }}
+                    >
+                      {playingId === item.id ? '■' : '▶'}
+                    </button>
+                    <input
+                      type="text"
+                      class="sample-label"
+                      value={item.label}
+                      placeholder={item.id}
+                      aria-label={`Label for ${item.id}`}
+                      onchange={(e) => { void renameVoiceSample(item.id, e.currentTarget.value); }}
+                    />
+                    <span class="sample-dur">{item.durationSec.toFixed(1)}s</span>
+                    <button
+                      type="button"
+                      class="sample-btn del"
+                      disabled={enrollBusy}
+                      aria-label={`Delete ${item.label || item.id}`}
+                      onclick={() => { void removeVoiceSample(item.id); }}
+                    >✕</button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
           </div>
         {/if}
       </section>
@@ -422,4 +527,14 @@
   .voice-input { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--fg); font-family:var(--mono); font-size:calc(12px * var(--ui-scale, 1)); box-sizing:border-box; }
   .voice-input:focus { outline:none; border-color:oklch(0.62 0.14 250); }
   .voice-keywords { resize:vertical; min-height:56px; line-height:1.4; }
+  .voiceprint-box { display:flex; flex-direction:column; gap:8px; padding-top:8px; border-top:1px solid var(--line); }
+  .sample-add { display:flex; align-items:center; gap:6px; }
+  .sample-list { display:flex; flex-direction:column; gap:4px; max-height:160px; overflow-y:auto; }
+  .sample-row { display:flex; align-items:center; gap:6px; padding:4px 6px; border-radius:7px; background:var(--surface); }
+  .sample-btn { flex:none; width:24px; height:24px; border-radius:5px; background:var(--termbg); color:var(--fg); font-size:11px; display:flex; align-items:center; justify-content:center; }
+  .sample-btn.del { color:var(--dim); }
+  .sample-btn:disabled { opacity:0.35; }
+  .sample-label { flex:1; min-width:0; padding:2px 4px; border:0; border-radius:4px; background:transparent; color:var(--fg); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); }
+  .sample-label:focus { outline:none; background:var(--termbg); }
+  .sample-dur { flex:none; font-size:calc(10px * var(--ui-scale, 1)); color:var(--dim); font-variant-numeric:tabular-nums; }
 </style>

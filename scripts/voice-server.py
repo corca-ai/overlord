@@ -18,14 +18,17 @@ from __future__ import annotations
 import argparse
 import base64
 import importlib.util
+import io
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -71,6 +74,7 @@ class SpeakerVerifier:
         self.base_dir = base_dir
         self.voiceprint_path = base_dir / "voiceprint.npy"
         self.enroll_dir = base_dir / "enrollment"
+        self.labels_path = base_dir / "labels.json"
         self.model_dir = base_dir / "models" / "spkrec-ecapa-voxceleb"
         self.threshold = threshold
         self._lock = threading.Lock()
@@ -128,15 +132,81 @@ class SpeakerVerifier:
             return 1.0
         return float(np.dot(ref, self.embed(pcm)))
 
+    def _load_labels(self) -> dict[str, str]:
+        if not self.labels_path.exists():
+            return {}
+        try:
+            data = json.loads(self.labels_path.read_text("utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v).strip()[:64] for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+        except Exception:
+            pass
+        return {}
+
+    def _save_labels(self, labels: dict[str, str]) -> None:
+        self.labels_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=self.labels_path.parent, suffix=".json", delete=False
+            ) as out:
+                tmp_path = Path(out.name)
+                json.dump(labels, out, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, self.labels_path)
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+
     def status(self) -> dict:
+        paths = self.sample_paths()
+        labels = self._load_labels()
+        items = []
+        for p in paths:
+            try:
+                n_samples = int(np.load(p, mmap_mode="r", allow_pickle=False).shape[0])
+                dur = round(n_samples / SAMPLE_RATE, 1)
+            except Exception:
+                dur = 0.0
+            items.append({"id": p.stem, "label": labels.get(p.stem, ""), "duration_sec": dur})
         return {
             "available": self.available,
             "enabled": self.enabled(),
-            "samples": len(self.sample_paths()),
+            "samples": len(paths),
             "threshold": self.threshold,
+            "items": items,
         }
 
-    def enroll(self, pcm: np.ndarray) -> dict:
+    def sample_wav_bytes(self, sample_id: str) -> bytes:
+        if not re.fullmatch(r"sample_\d{1,4}", sample_id):
+            raise ValueError("invalid sample id")
+        path = self.enroll_dir / f"{sample_id}.npy"
+        if not path.exists():
+            raise KeyError("sample not found")
+        pcm = np.clip(np.load(path, allow_pickle=False), -1.0, 1.0)
+        pcm16 = (pcm * 32767.0).astype("<i2")
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(SAMPLE_RATE)
+            wf.writeframes(pcm16.tobytes())
+        return buf.getvalue()
+
+    def _recompute_from_disk(self) -> np.ndarray | None:
+        all_paths = self.sample_paths()
+        if not all_paths:
+            with self._lock:
+                self.reference = None
+            self.voiceprint_path.unlink(missing_ok=True)
+            return None
+        embeddings = [self.embed(np.load(p, allow_pickle=False)) for p in all_paths]
+        new_ref = normalize_embedding(np.mean(np.stack(embeddings), axis=0))
+        self._save_atomic(new_ref)
+        with self._lock:
+            self.reference = new_ref
+        return new_ref
+
+    def enroll(self, pcm: np.ndarray, label: str = "") -> dict:
         if pcm.size < SAMPLE_RATE * 1.5:
             raise ValueError("sample too short (need at least 1.5 seconds of audio)")
         if not has_speech_energy(pcm):
@@ -146,17 +216,18 @@ class SpeakerVerifier:
         self.enroll_dir.mkdir(parents=True, exist_ok=True)
         existing = self.sample_paths()
         next_idx = (int(existing[-1].stem.split("_")[1]) + 1) if existing else 0
-        sample_path = self.enroll_dir / f"sample_{next_idx:02d}.npy"
+        sample_id = f"sample_{next_idx:02d}"
+        sample_path = self.enroll_dir / f"{sample_id}.npy"
         np.save(sample_path, np.asarray(pcm, dtype=np.float32))
-        all_paths = self.sample_paths()
-        embeddings = [self.embed(np.load(p, allow_pickle=False)) for p in all_paths]
-        new_ref = normalize_embedding(np.mean(np.stack(embeddings), axis=0))
-        self._save_atomic(new_ref)
-        with self._lock:
-            self.reference = new_ref
-        sim_after = float(np.dot(new_ref, vec))
+        clean_label = label.strip()[:64]
+        if clean_label:
+            labels = self._load_labels()
+            labels[sample_id] = clean_label
+            self._save_labels(labels)
+        new_ref = self._recompute_from_disk()
+        sim_after = float(np.dot(new_ref, vec)) if new_ref is not None else 1.0
         sys.stderr.write(
-            f"overlord-voice: enrolled {sample_path.name} (total={len(all_paths)}, sim_after={sim_after:+.3f})\n"
+            f"overlord-voice: enrolled {sample_path.name} (total={len(self.sample_paths())}, sim_after={sim_after:+.3f})\n"
         )
         return {
             **self.status(),
@@ -164,10 +235,40 @@ class SpeakerVerifier:
             "similarity_after": round(sim_after, 3),
         }
 
+    def rename(self, sample_id: str, label: str) -> dict:
+        if not re.fullmatch(r"sample_\d{1,4}", sample_id):
+            raise ValueError("invalid sample id")
+        if not (self.enroll_dir / f"{sample_id}.npy").exists():
+            raise KeyError("sample not found")
+        labels = self._load_labels()
+        clean = label.strip()[:64]
+        if clean:
+            labels[sample_id] = clean
+        else:
+            labels.pop(sample_id, None)
+        self._save_labels(labels)
+        return self.status()
+
+    def delete(self, sample_id: str) -> dict:
+        if not re.fullmatch(r"sample_\d{1,4}", sample_id):
+            raise ValueError("invalid sample id")
+        path = self.enroll_dir / f"{sample_id}.npy"
+        if not path.exists():
+            raise KeyError("sample not found")
+        path.unlink()
+        labels = self._load_labels()
+        if sample_id in labels:
+            labels.pop(sample_id, None)
+            self._save_labels(labels)
+        self._recompute_from_disk()
+        sys.stderr.write(f"overlord-voice: deleted {sample_id} (remaining={len(self.sample_paths())})\n")
+        return self.status()
+
     def clear(self) -> dict:
         with self._lock:
             self.reference = None
         self.voiceprint_path.unlink(missing_ok=True)
+        self.labels_path.unlink(missing_ok=True)
         for path in self.sample_paths():
             path.unlink(missing_ok=True)
         sys.stderr.write("overlord-voice: cleared voiceprint samples\n")
@@ -425,7 +526,23 @@ def stream_cancel(body: dict) -> dict:
 
 def speaker_enroll(body: dict) -> dict:
     pcm = decode_pcm_s16le(body.get("pcm_s16le_base64"))
-    return get_verifier().enroll(pcm)
+    label = body.get("label") if isinstance(body.get("label"), str) else ""
+    return get_verifier().enroll(pcm, label=label)
+
+
+def speaker_rename(body: dict) -> dict:
+    sample_id = body.get("id")
+    label = body.get("label") if isinstance(body.get("label"), str) else ""
+    if not isinstance(sample_id, str) or not sample_id:
+        raise ValueError("missing id")
+    return get_verifier().rename(sample_id, label)
+
+
+def speaker_delete(body: dict) -> dict:
+    sample_id = body.get("id")
+    if not isinstance(sample_id, str) or not sample_id:
+        raise ValueError("missing id")
+    return get_verifier().delete(sample_id)
 
 
 def speaker_clear(_body: dict) -> dict:
@@ -512,6 +629,8 @@ POST_ROUTES = {
     "/stream/finish": stream_finish,
     "/stream/cancel": stream_cancel,
     "/speaker/enroll": speaker_enroll,
+    "/speaker/rename": speaker_rename,
+    "/speaker/delete": speaker_delete,
     "/speaker/clear": speaker_clear,
 }
 
@@ -544,6 +663,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/speaker/status":
             self.send_json(200, get_verifier().status())
+            return
+        if path == "/speaker/sample":
+            from urllib.parse import parse_qs, urlsplit
+
+            sid = (parse_qs(urlsplit(self.path).query).get("id") or [""])[0]
+            try:
+                wav = get_verifier().sample_wav_bytes(sid)
+            except KeyError:
+                self.send_json(404, {"error": "sample not found"})
+                return
+            except ValueError as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(wav)))
+            self.end_headers()
+            self.wfile.write(wav)
             return
         self.send_json(404, {"error": "not found"})
 
