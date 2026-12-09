@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use super::http_util::percent_decode;
+use super::input::runs_session;
 use super::scan::{Session, session_json};
 use super::seen::{IdleSettle, stop_fingerprint, sync_seen};
 use super::subproc::output_within;
@@ -159,6 +160,21 @@ fn bell_bypasses_idle_settle_and_marks_solo_shells_unseen() {
     assert_eq!(session_json(&shell, &seen, &HashSet::new())["unseen"], false);
     shell.bell = 2;
     assert_eq!(session_json(&shell, &seen, &HashSet::new())["unseen"], true);
+}
+
+#[test]
+fn expected_session_matches_only_the_agent_session_in_that_pane() {
+    let mut agent = test_session("%1", Some(procs::Agent::Claude), Some("idle"), 10);
+    agent.state.as_mut().unwrap().session_id = Some("abc".into());
+    // The CLI exited: the same pane is a shell again, whatever was last known about it.
+    let mut shell = test_session("%2", None, Some("idle"), 10);
+    shell.state.as_mut().unwrap().session_id = Some("abc".into());
+    let unidentified = test_session("%3", Some(procs::Agent::Codex), None, 0);
+    let sessions = [agent, shell, unidentified];
+    assert!(runs_session(&sessions, "%1", "abc"));
+    for (pane, expected) in [("%1", "abd"), ("%1", ""), ("%2", "abc"), ("%3", "abc"), ("%4", "abc")] {
+        assert!(!runs_session(&sessions, pane, expected), "{pane} {expected}");
+    }
 }
 
 fn contract_session() -> Session {
