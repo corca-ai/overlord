@@ -251,3 +251,12 @@ fn api_schema_contract_matches_frontend_protocol() {
         assert!(sobj.contains_key(*key), "missing required /api/screen key: {key}");
     }
 }
+
+#[test]
+fn keys_from_a_non_browser_client_do_not_hold_back_push() {
+    use super::routes::shows_user_presence as presence;
+    assert!(presence("/api/keys", true));
+    assert!(!presence("/api/keys", false));
+    assert!(presence("/api/seen", false));
+    assert!(!presence("/api/settings", true));
+}

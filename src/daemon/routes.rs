@@ -86,6 +86,13 @@ fn validate_pane_move(m: &MoveReq) -> Result<(), Resp> {
     Ok(())
 }
 
+/// Whether a POST means a person is at a dashboard, which holds back Web Push for a
+/// moment. Browsers always send `Origin` with a POST; keys sent without one come from
+/// a server-side client, and nobody is watching those panes.
+pub(super) fn shows_user_presence(path: &str, has_origin: bool) -> bool {
+    matches!(path, "/api/file" | "/api/seen" | "/api/pointer") || (path == "/api/keys" && has_origin)
+}
+
 impl Http {
     fn check_access(&self, req: &Request, origin: Option<&str>, allowed_origin: Option<&str>) -> Option<Resp> {
         let host_ok = header(req, "Host").is_some_and(|h| self.allowed_hosts.contains(&h.to_ascii_lowercase()));
@@ -205,7 +212,7 @@ impl Http {
     }
 
     fn route_post(&self, path: &str, req: &mut Request) -> Resp {
-        if matches!(path, "/api/file" | "/api/seen" | "/api/pointer" | "/api/keys") {
+        if shows_user_presence(path, header(req, "Origin").is_some()) {
             crate::push::note_client_active();
         }
         match path {
