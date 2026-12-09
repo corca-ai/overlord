@@ -133,7 +133,7 @@ fn spawn_workers(server: Arc<Server>, http: Arc<Http>) {
                 .ok()
         })
         .collect();
-    // Like the former single loop, return (and let launchd restart us) once accepting fails.
+    // Like the former single loop, return (and let launchd or systemd restart us) once accepting fails.
     for worker in workers {
         let _ = worker.join();
     }

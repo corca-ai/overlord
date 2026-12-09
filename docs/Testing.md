@@ -2,12 +2,13 @@ Verification combines fast Rust and TypeScript unit tests, an inert Design Atlas
 
 ## Rust tests
 
-- Run `cargo test` for all unit tests (106 tests covering agent log parsing, viewport geometry, push crypto, daemon routes, quotas, and file guards).
+- Run `cargo test --workspace` for all Rust unit tests (covering agent log parsing, viewport geometry, push crypto, daemon routes, quotas, file guards, and `overlord-core` extension contracts).
+- Tests of the per-OS readers live in the module they test ([`src/procs/linux.rs`](../src/procs/linux.rs), [`src/metrics/macos.rs`](../src/metrics/macos.rs), and their siblings), so they compile only on that OS and inspect the test process itself.
 - Unit tests do not require a live `tmux` server or network access; `unwrap` and `expect` are permitted inside test modules via [`clippy.toml`](../clippy.toml).
 
 ## Frontend tests
 
-- Run `npm test` (`tsx --test tests/*.test.ts`) or `npm run test:coverage` for all 154 unit tests covering terminal input/swipe gestures, virtual keyboard/Hangul composition, pane trees, protocol parsing, and file drawer logic.
+- Run `npm test` (`tsx --test tests/*.test.ts`) or `npm run test:coverage` for all frontend unit tests covering terminal input/swipe gestures, virtual keyboard/Hangul composition, pane trees, protocol parsing, extension capabilities, and file drawer logic.
 - Tests target pure modules and lightweight DOM harnesses rather than full browser E2E, keeping runs under ~10 seconds.
 
 ## Visual verification (Design Atlas)
@@ -20,4 +21,4 @@ Verification combines fast Rust and TypeScript unit tests, an inert Design Atlas
 - Enable local hooks once per clone with `git config core.hooksPath .githooks`.
 - [`.githooks/pre-commit`](../.githooks/pre-commit) runs incremental lint, type-check, format, OKLCH, `cargo clippy`, `cargo deny`, `shellcheck`, and `gitleaks` checks on staged files (see [Coding standard.md](<Coding standard.md>)).
 - [`.githooks/pre-push`](../.githooks/pre-push) runs `cargo test`, `npm test`, `knip`, and `cargo machete`.
-- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs three parallel jobs: `static-checks` (`ubuntu-latest`), `frontend` (`ubuntu-latest`), and `rust` (`macos-latest`, using a placeholder `web/dist/index.html` so it starts without waiting for `frontend`; see [Architecture.md](Architecture.md)).
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs three parallel jobs: `static-checks` (`ubuntu-latest`), `frontend` (`ubuntu-latest`), and `rust` (`macos-latest` and `ubuntu-latest`, using a placeholder `web/dist/index.html` so it starts without waiting for `frontend`; see [Architecture.md](Architecture.md)).

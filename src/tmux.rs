@@ -36,7 +36,7 @@ pub(crate) fn tmux_bin() -> &'static str {
 }
 
 pub(crate) fn run(args: &[&str]) -> Result<String, String> {
-    // -u: launchd has no UTF-8 locale; without it tmux rewrites tabs/non-ASCII to '_'.
+    // -u: a launchd or systemd service has no UTF-8 locale; without it tmux rewrites tabs/non-ASCII to '_'.
     let out = Command::new(tmux_bin())
         .arg("-u")
         .args(args)

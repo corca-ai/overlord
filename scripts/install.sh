@@ -1,19 +1,20 @@
 #!/bin/sh
-# Build and install overlord on this Mac as a user LaunchAgent, exposed tailnet-only via `tailscale serve`.
+# Build and install overlord on this host as a user service (macOS LaunchAgent or Linux systemd user unit),
+# exposed tailnet-only via `tailscale serve`.
 #
-#   scripts/install.sh                  # binary + LaunchAgent + tailscale serve
+#   scripts/install.sh                  # binary + user service + tailscale serve
 #   scripts/install.sh --no-statusline  # skip configuring Claude Code quota statusline
 #   scripts/install.sh --hooks          # legacy alias; hooks are no longer needed
 #   scripts/install.sh --uninstall
 #
 # Env: OVERLORD_HOSTS (default: current host, or from ~/.config/overlord/hosts.env),
 #      OVERLORD_PORT (public, default 7377), OVERLORD_LOCAL_PORT (default 7378),
-#      OVERLORD_LABEL (default dev.overlord.daemon),
+#      OVERLORD_LABEL (LaunchAgent label / systemd unit name, default dev.overlord.daemon),
 #      OVERLORD_SKIP_BUILD=1 (use existing target/release/overlord)
 set -eu
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 
@@ -43,6 +44,46 @@ BIN="$HOME/.local/bin/overlord"
 LABEL=${OVERLORD_LABEL:-dev.overlord.daemon}
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN_TARGET="gui/$(id -u)"
+OS=$(uname -s)
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+UNIT="$UNIT_DIR/$LABEL.service"
+
+remove_service() {
+  if [ "$OS" = Linux ]; then
+    systemctl --user disable --now "$LABEL.service" 2>/dev/null || true
+    rm -f "$UNIT"
+    systemctl --user daemon-reload 2>/dev/null || true
+  else
+    launchctl bootout "$DOMAIN_TARGET/$LABEL" 2>/dev/null || true
+    rm -f "$PLIST"
+  fi
+}
+
+# $1: `--peer NAME=URL` arguments. Logs go to the journal: journalctl --user -u "$LABEL"
+install_systemd_unit() {
+  mkdir -p "$UNIT_DIR"
+  # KillMode=process: tmux servers started from Overlord must survive a daemon restart.
+  # PATH is the installing shell's (with % escaped for systemd) so agent CLIs are found.
+  cat > "$UNIT" <<EOF
+[Unit]
+Description=Overlord dashboard daemon
+
+[Service]
+ExecStart="$BIN" daemon --listen 127.0.0.1:$LOCAL_PORT$1
+Environment="PATH=$(printf %s "$PATH" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"
+Restart=always
+RestartSec=1
+KillMode=process
+
+[Install]
+WantedBy=default.target
+EOF
+  systemctl --user daemon-reload
+  systemctl --user enable "$LABEL.service"
+  systemctl --user restart "$LABEL.service"
+  [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] ||
+    echo "overlord: stops at logout unless lingering is enabled: loginctl enable-linger" >&2
+}
 
 if [ "${1:-}" = "--uninstall" ]; then
   # A status line that cannot be restored must not leave the daemon installed.
@@ -50,8 +91,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     "$BIN" install-quota-statusline --uninstall ||
       echo "overlord: Claude status line not restored; check ~/.claude/settings.json" >&2
   fi
-  launchctl bootout "$DOMAIN_TARGET/$LABEL" 2>/dev/null || true
-  rm -f "$PLIST"
+  remove_service
   [ -n "$TS" ] && tailscale serve --https="$PORT" off 2>/dev/null || true
   [ -x "$BIN" ] && "$BIN" install-hooks --uninstall || true
   [ -x "$BIN" ] && "$BIN" install-pi-link --uninstall || true
@@ -69,7 +109,7 @@ if [ -x "./overlord" ] && [ ! -d "src" ]; then
 fi
 
 if [ "${OVERLORD_SKIP_BUILD:-}" != 1 ]; then
-  command -v tmux >/dev/null 2>&1 || [ -x /opt/homebrew/bin/tmux ] || [ -x /usr/local/bin/tmux ] || { echo "tmux not found (install with: brew install tmux)" >&2; exit 1; }
+  command -v tmux >/dev/null 2>&1 || [ -x /opt/homebrew/bin/tmux ] || [ -x /usr/local/bin/tmux ] || { echo "tmux not found (install it with your package manager, e.g.: brew install tmux)" >&2; exit 1; }
   command -v npm >/dev/null 2>&1 || { echo "npm not found (install Node.js, e.g.: brew install node)" >&2; exit 1; }
   command -v cargo >/dev/null 2>&1 || { echo "cargo not found (install Rust via https://rustup.rs)" >&2; exit 1; }
   # UI: Svelte + strict TypeScript, bundled by Vite and embedded into the binary.
@@ -83,7 +123,7 @@ for arg in "$@"; do
   [ "$arg" = "--no-statusline" ] && NO_STATUSLINE=1
 done
 
-mkdir -p "$(dirname "$BIN")" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+mkdir -p "$(dirname "$BIN")"
 install -m 755 "$BIN_SRC" "$BIN"
 if [ "$NO_STATUSLINE" != 1 ]; then
   "$BIN" install-quota-statusline
@@ -93,12 +133,18 @@ SUFFIX=$(tailscale status --json 2>/dev/null | sed -n 's/.*"MagicDNSSuffix": *"\
 [ -n "$SUFFIX" ] || { echo "cannot determine tailnet MagicDNS suffix" >&2; exit 1; }
 
 PEER_ARGS=""
+UNIT_PEER_ARGS=""
 for h in $HOSTS; do
   PEER_ARGS="$PEER_ARGS
     <string>--peer</string><string>$h=https://$h.$SUFFIX:$PORT</string>"
+  UNIT_PEER_ARGS="$UNIT_PEER_ARGS --peer $h=https://$h.$SUFFIX:$PORT"
 done
 
-cat > "$PLIST" <<EOF
+if [ "$OS" = Linux ]; then
+  install_systemd_unit "$UNIT_PEER_ARGS"
+else
+  mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+  cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -117,13 +163,14 @@ cat > "$PLIST" <<EOF
 </dict>
 </plist>
 EOF
-
-launchctl bootout "$DOMAIN_TARGET/$LABEL" 2>/dev/null || true
-launchctl bootstrap "$DOMAIN_TARGET" "$PLIST"
+  launchctl bootout "$DOMAIN_TARGET/$LABEL" 2>/dev/null || true
+  launchctl bootstrap "$DOMAIN_TARGET" "$PLIST"
+fi
 
 # tailnet-only HTTPS (port 7377 cannot be used for Funnel)
 tailscale serve --bg --https="$PORT" "http://127.0.0.1:$LOCAL_PORT" || {
   echo "tailscale serve failed — ensure MagicDNS and HTTPS Certificates are enabled in your Tailscale admin console" >&2
+  [ "$OS" != Linux ] || echo "on Linux, also let your user configure it: sudo tailscale set --operator=\$USER" >&2
   exit 1
 }
 
