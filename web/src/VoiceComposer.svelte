@@ -45,6 +45,7 @@
   let destroyed = false;
   let caretStart = 0;
   let caretEnd = 0;
+  let syncing = false;
 
   function stopTimer(): void {
     clearInterval(timer);
@@ -52,7 +53,7 @@
   }
 
   function syncCaretFromDom(): void {
-    if (!textarea) return;
+    if (syncing || !textarea) return;
     caretStart = textarea.selectionStart ?? draft.length;
     caretEnd = textarea.selectionEnd ?? caretStart;
   }
@@ -62,14 +63,17 @@
     return [Math.max(0, Math.min(max, caretStart)), Math.max(0, Math.min(max, caretEnd))];
   }
 
-  function focusCaret(caret: number): void {
+  function focusCaret(start: number, end = start): void {
     if (!textarea) return;
+    syncing = true;
+    textarea.setSelectionRange(start, end);
     if (document.activeElement !== textarea) textarea.focus({ preventScroll: true });
-    textarea.setSelectionRange(caret, caret);
-    textarea.scrollTop = textarea.scrollHeight;
+    textarea.setSelectionRange(start, end);
+    syncing = false;
   }
 
   function applyEdit(nextValue: string, caret: number, focus = false): void {
+    syncing = true;
     draft = nextValue;
     caretStart = caret;
     caretEnd = caret;
@@ -78,10 +82,15 @@
       if (focus) focusCaret(caret);
       else textarea.setSelectionRange(caret, caret);
     }
+    syncing = false;
     void tick().then(() => {
       if (!textarea) return;
-      if (focus) focusCaret(caretStart);
-      else textarea.setSelectionRange(caretStart, caretEnd);
+      if (focus) focusCaret(caretStart, caretEnd);
+      else {
+        syncing = true;
+        textarea.setSelectionRange(caretStart, caretEnd);
+        syncing = false;
+      }
     });
   }
 
@@ -265,7 +274,6 @@
       onkeyup={syncCaretFromDom}
       onselect={syncCaretFromDom}
       oninput={syncCaretFromDom}
-      onfocus={syncCaretFromDom}
     ></textarea>
     {#if composing}
       <span class="voice-preedit" aria-live="polite">{composing}</span>
