@@ -2,6 +2,8 @@ use super::*;
 
 fn snap(state: &str, pending: u64, bell: u64, preview: &str) -> PaneSnapshot {
     PaneSnapshot {
+        agent: "claude".into(),
+        cwd: "/tmp/overlord".into(),
         state: state.into(),
         pending,
         bell,
@@ -13,6 +15,8 @@ fn snap(state: &str, pending: u64, bell: u64, preview: &str) -> PaneSnapshot {
 
 fn shell_snap(bell: u64) -> PaneSnapshot {
     PaneSnapshot {
+        agent: "shell".into(),
+        cwd: "/tmp/overlord".into(),
         state: "running".into(),
         pending: 0,
         bell,

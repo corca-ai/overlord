@@ -130,12 +130,32 @@ fn registry() -> &'static Mutex<Registry> {
 pub fn reload() -> Value {
     let mut reg = lock(registry());
     reg.reload_in_place();
-    json!({ "api_version": API_VERSION, "extensions": reg.all_public() })
+    let out = json!({ "api_version": API_VERSION, "extensions": reg.all_public() });
+    drop(reg);
+    crate::push::wake_watcher();
+    out
 }
 
 pub fn capabilities() -> Value {
     let reg = lock(registry());
     json!({ "api_version": API_VERSION, "extensions": reg.all_public() })
+}
+
+pub fn is_enabled(id: &str) -> bool {
+    let reg = lock(registry());
+    if is_builtin_id(id) {
+        return reg.cfg.extensions.get(id).is_none_or(|e| e.enabled);
+    }
+    reg.external
+        .iter()
+        .any(|e| e.manifest.id == id && e.enabled && e.missing_requires.is_empty())
+}
+
+pub fn has_external_notifiers() -> bool {
+    let reg = lock(registry());
+    reg.external
+        .iter()
+        .any(|e| e.enabled && e.manifest.kind == ExtensionKind::Notifier && e.missing_requires.is_empty())
 }
 
 fn apply_secrets(reg: &mut Registry, id: &str, secret_values: BTreeMap<String, String>) -> Result<(), String> {
@@ -213,7 +233,10 @@ pub fn update_extension(
     save_extensions_config(&extensions_config_path(), &reg.cfg)?;
     apply_secrets(&mut reg, id, secret_values)?;
     reg.reload_in_place();
-    Ok(json!({ "api_version": API_VERSION, "extensions": reg.all_public() }))
+    let out = json!({ "api_version": API_VERSION, "extensions": reg.all_public() });
+    drop(reg);
+    crate::push::wake_watcher();
+    Ok(out)
 }
 
 /// Runs all enabled external `quota` extensions via stateless CLI.
@@ -248,7 +271,6 @@ pub fn collect_external_quotas() -> Vec<Value> {
 }
 
 /// Dispatches a state transition to enabled external `notifier` extensions.
-#[allow(dead_code)]
 pub fn notify_external(event: &StateTransition) {
     let snapshot: Vec<(ExtensionManifest, PathBuf, Value)> = {
         let reg = lock(registry());

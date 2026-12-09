@@ -190,6 +190,8 @@ pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
 
 #[derive(Clone, PartialEq, Eq)]
 struct PaneSnapshot {
+    agent: String,
+    cwd: String,
     state: String,
     pending: u64,
     bell: u64,
@@ -220,7 +222,8 @@ fn session_preview(v: &Value) -> String {
 }
 
 fn snapshot_from_session(v: &Value) -> Option<(String, PaneSnapshot)> {
-    let is_shell = v.get("agent").and_then(Value::as_str) == Some("shell");
+    let agent = v.get("agent").and_then(Value::as_str).unwrap_or("shell").to_string();
+    let is_shell = agent == "shell";
     let pane = v.get("pane")?.as_str()?.to_string();
     let state = v.get("state").and_then(Value::as_str).unwrap_or("idle").to_string();
     let pending = v
@@ -229,11 +232,13 @@ fn snapshot_from_session(v: &Value) -> Option<(String, PaneSnapshot)> {
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let bell = v.get("bell").and_then(Value::as_u64).unwrap_or(0);
-    let cwd = v.get("cwd").and_then(Value::as_str).unwrap_or("");
-    let proj = cwd.rsplit('/').next().unwrap_or(cwd).to_string();
+    let cwd = v.get("cwd").and_then(Value::as_str).unwrap_or("").to_string();
+    let proj = cwd.rsplit('/').next().unwrap_or(&cwd).to_string();
     Some((
         pane,
         PaneSnapshot {
+            agent,
+            cwd,
             state,
             pending,
             bell,
@@ -347,7 +352,22 @@ impl WatcherState {
         let Some((title, body)) = self.dedup.check(key, prev, cur, Instant::now()) else {
             return;
         };
-        if client_recently_active() {
+        if crate::ext::has_external_notifiers() {
+            let transition = overlord_core::StateTransition {
+                host: host.into(),
+                pane: pane.into(),
+                agent: cur.agent.clone(),
+                cwd: cur.cwd.clone(),
+                from: prev.state.clone(),
+                to: cur.state.clone(),
+                message: Some(body.clone()),
+                timestamp: crate::now_ms(),
+            };
+            let _ = std::thread::Builder::new()
+                .name("ext-notify".into())
+                .spawn(move || crate::ext::notify_external(&transition));
+        }
+        if client_recently_active() || !crate::ext::is_enabled("web-push") || !has_subscriptions() {
             return;
         }
         let url = format!("/t/{host}/{}", pane.trim_start_matches('%'));
@@ -395,15 +415,25 @@ impl WatcherState {
     }
 }
 
+pub fn wake_watcher() {
+    SUB_WAKE.notify_all();
+}
+
+fn should_watch() -> bool {
+    (crate::ext::is_enabled("web-push") && has_subscriptions()) || crate::ext::has_external_notifiers()
+}
+
 fn wait_for_subscriptions() {
     let guard = lock(store());
     let _guard = SUB_WAKE
-        .wait_while(guard, |s| s.subs.is_empty())
+        .wait_while(guard, |s| {
+            !(crate::ext::is_enabled("web-push") && !s.subs.is_empty()) && !crate::ext::has_external_notifiers()
+        })
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 }
 
-/// Spawns a background watcher that monitors local + peer sessions whenever at least
-/// one Web Push subscription is registered on this daemon.
+/// Spawns a background watcher that monitors local + peer sessions whenever Web Push
+/// subscriptions or external notifier extensions are active on this daemon.
 pub fn spawn_watcher(
     self_name: String,
     peers: Vec<(String, String)>,
@@ -412,7 +442,7 @@ pub fn spawn_watcher(
     let _ = std::thread::Builder::new().name("push-watcher".into()).spawn(move || {
         let mut state = WatcherState::default();
         loop {
-            if !has_subscriptions() {
+            if !should_watch() {
                 state.reset();
                 wait_for_subscriptions();
             }

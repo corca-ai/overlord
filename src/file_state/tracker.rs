@@ -400,14 +400,12 @@ impl Tracker {
         self.refresh_tracked_logs(&paths);
         agents
             .iter()
-            .map(|pane| {
-                let (pid, agent, _, _) = pane;
-                match agent {
-                    Agent::Agy => self.agy.observe(*pid),
-                    Agent::Claude => self.observe_claude(*pid, direct.get(pid), &native, &claude_logs),
-                    Agent::Codex => self.observe_codex(pane, agents, direct.get(pid)),
-                    _ => self.observe_other(pane, agents, direct.get(pid), bridges.get(pid)),
-                }
+            .map(|pane| match pane.1 {
+                a if !crate::ext::is_enabled(a.as_str()) => Observation::default(),
+                Agent::Agy => self.agy.observe(pane.0),
+                Agent::Claude => self.observe_claude(pane.0, direct.get(&pane.0), &native, &claude_logs),
+                Agent::Codex => self.observe_codex(pane, agents, direct.get(&pane.0)),
+                _ => self.observe_other(pane, agents, direct.get(&pane.0), bridges.get(&pane.0)),
             })
             .collect()
     }
