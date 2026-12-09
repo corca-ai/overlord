@@ -305,6 +305,52 @@ fn codex_stuck_ready_title_does_not_flip_working_rollout_to_idle() {
     assert_eq!(st.as_ref().unwrap().source, "codex_title");
 }
 
+/// The state of a Codex pane whose rollout says the turn is running, under `title`.
+fn running_turn_under_title(title: &str) -> State {
+    let mut st = Some(State {
+        kind: "working",
+        since: 1000,
+        approx: false,
+        source: "codex_rollout",
+        session_id: Some("01a1f40f-718f-7300-aeea-b8fca3a11ec7".into()),
+    });
+    let pid = std::process::id() as i32;
+    super::super::codex::reconcile_codex_title_state(&mut HashMap::new(), pid, title, None, &mut st);
+    st.unwrap()
+}
+
+#[test]
+fn codex_approval_prompt_title_marks_a_running_turn_as_needing_the_user() {
+    use super::super::codex::reconcile_codex_title_state;
+    for title in [
+        "[ . ] Action Required | Run touch probe | proj",
+        "[ ! ] Action Required | Run touch probe | proj",
+        "[ ! ] Action Required",
+    ] {
+        let st = running_turn_under_title(title);
+        assert_eq!((st.kind, st.since, st.approx), ("needs_you", 1000, false), "{title}");
+    }
+    // The spinner of a running turn, an idle title, and a thread merely named like the status.
+    for title in [
+        "⠹ Run touch probe | proj",
+        "Run touch probe | proj",
+        "Action Required | proj",
+        "proj | [ ! ] Action Required",
+    ] {
+        assert_eq!(running_turn_under_title(title).kind, "working", "{title}");
+    }
+    // Without a rollout there is no turn to qualify.
+    let (pid, mut none) = (std::process::id() as i32, None);
+    reconcile_codex_title_state(
+        &mut HashMap::new(),
+        pid,
+        "[ ! ] Action Required | proj",
+        None,
+        &mut none,
+    );
+    assert!(none.is_none());
+}
+
 #[test]
 fn pi_error_stop_reason_marks_error_state() {
     let mut log = Log::default();

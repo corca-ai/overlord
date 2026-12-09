@@ -36,6 +36,14 @@ pub(super) fn title_run_state(title: &str) -> Option<&'static str> {
     }
 }
 
+/// The status Codex's default title shows while an approval prompt is up, blinking
+/// between `[ . ]` and `[ ! ]`. It needs no thread id: the title is the pane's own, and
+/// the rollout it qualifies says only that the turn is still running.
+pub(super) fn title_action_required(title: &str) -> bool {
+    let status = title.split(" | ").next().map(str::trim);
+    matches!(status, Some("[ . ] Action Required" | "[ ! ] Action Required"))
+}
+
 const TITLE_IDLE_QUIET_MS: u64 = 15_000;
 const ORPHAN_ROLLOUT_QUIET_MS: u64 = 10 * 60 * 1000;
 
@@ -169,6 +177,12 @@ pub(super) fn reconcile_codex_title_state(
     found: Option<(&PathBuf, &Log)>,
     state: &mut Option<State>,
 ) {
+    if title_action_required(title) {
+        if let Some(st) = state.as_mut() {
+            st.kind = "needs_you";
+        }
+        return;
+    }
     let now = crate::now_ms();
     let track = title_run_state(title)
         .zip(title_thread(title))
