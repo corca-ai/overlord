@@ -13,6 +13,16 @@ export interface DrawerRoute {
   tab: 'changes' | 'files';
   dir: string;
   diff: string;
+  since?: number;
+}
+
+function encodeDrawerQuery(params: URLSearchParams, drawer: DrawerRoute): void {
+  params.set('drawer', drawer.tab);
+  if (drawer.tab === 'files' && drawer.dir) params.set('dir', drawer.dir);
+  if (drawer.tab === 'changes' && drawer.diff) {
+    params.set('diff', drawer.diff);
+    if (drawer.since && drawer.since > 0) params.set('since', String(drawer.since));
+  }
 }
 
 function encodeOverlayQuery(
@@ -26,10 +36,7 @@ function encodeOverlayQuery(
     if (file.preview) params.set('preview', '1');
     return params.toString();
   }
-  if (!drawer) return '';
-  params.set('drawer', drawer.tab);
-  if (drawer.tab === 'files' && drawer.dir) params.set('dir', drawer.dir);
-  if (drawer.tab === 'changes' && drawer.diff) params.set('diff', drawer.diff);
+  if (drawer) encodeDrawerQuery(params, drawer);
   return params.toString();
 }
 
@@ -64,7 +71,9 @@ export function parseDrawerQuery(search: string): DrawerRoute | null {
   if (tab !== 'changes' && tab !== 'files') return null;
   const dir = tab === 'files' ? (params.get('dir')?.trim() ?? '') : '';
   const diff = tab === 'changes' ? (params.get('diff')?.trim() ?? '') : '';
-  return { tab, dir, diff };
+  const rawSince = tab === 'changes' && diff ? Number(params.get('since') ?? '0') : 0;
+  const since = Number.isInteger(rawSince) && rawSince > 0 ? rawSince : undefined;
+  return since ? { tab, dir, diff, since } : { tab, dir, diff };
 }
 
 /** Pushes or replaces browser history when the URL actually changes. */

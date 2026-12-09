@@ -155,13 +155,53 @@ fn is_untracked_previewable(root: &Path, clean: &Path, rel_str: &str) -> bool {
         .is_some_and(|(_, s)| s.lines().any(|line| line.starts_with("?? ")))
 }
 
-pub fn git_diff(cwd: &Path, rel: &str) -> Result<Value, String> {
-    let root = git_root(cwd).ok_or_else(|| "not a git repository".to_string())?;
-    let clean = safe_rel_path(rel).ok_or_else(|| "invalid file path".to_string())?;
-    if clean.components().any(|c| c.as_os_str() == ".git") {
-        return Err("invalid file path".to_string());
+fn resolve_git_rel(root: &Path, cwd: &Path, raw: &str) -> Option<PathBuf> {
+    let candidate = if Path::new(raw).is_absolute() {
+        let canon_root = std::fs::canonicalize(root).ok()?;
+        let canon_file = std::fs::canonicalize(raw).ok()?;
+        canon_file.strip_prefix(&canon_root).ok()?.to_path_buf()
+    } else {
+        let clean = safe_rel_path(raw)?;
+        if cwd != root
+            && let (Ok(canon_root), Ok(canon_cwd)) = (std::fs::canonicalize(root), std::fs::canonicalize(cwd))
+            && let Ok(prefix) = canon_cwd.strip_prefix(&canon_root)
+            && !prefix.as_os_str().is_empty()
+            && root.join(prefix).join(&clean).exists()
+        {
+            prefix.join(clean)
+        } else {
+            clean
+        }
+    };
+    if candidate.as_os_str().is_empty() || candidate.components().any(|c| c.as_os_str() == ".git") {
+        return None;
     }
+    Some(candidate)
+}
+
+fn committed_diff_since(root: &Path, rel_str: &str, since_ms: u64) -> Option<String> {
+    let since_secs = (since_ms / 1000).to_string();
+    let (_, head) = run_git(root, &["rev-parse", "HEAD"])?;
+    let (_, base) = run_git(
+        root,
+        &["rev-list", "--first-parent", "-n1", "--before", &since_secs, "HEAD"],
+    )?;
+    let (head, base) = (head.trim(), base.trim());
+    if base.is_empty() || base == head {
+        return None;
+    }
+    let range = format!("{base}..{head}");
+    let (_, diff) = run_git(root, &["diff", &range, "--", rel_str])?;
+    (!diff.is_empty()).then_some(diff)
+}
+
+pub fn git_diff(cwd: &Path, rel: &str, since_ms: Option<u64>) -> Result<Value, String> {
+    let root = git_root(cwd).ok_or_else(|| "not a git repository".to_string())?;
+    let clean = resolve_git_rel(&root, cwd, rel).ok_or_else(|| "invalid file path".to_string())?;
     let rel_str = clean.to_string_lossy();
+    let abs = root.join(&clean);
+    let previewable = abs.is_file() && crate::files::kind(&abs).is_some();
+    let mut committed = false;
     let mut diff = run_git(&root, &["diff", "HEAD", "--", &rel_str])
         .map(|(_, s)| s)
         .unwrap_or_default();
@@ -170,8 +210,22 @@ pub fn git_diff(cwd: &Path, rel: &str) -> Result<Value, String> {
             .map(|(_, s)| s)
             .unwrap_or_default();
     }
+    if diff.is_empty()
+        && let Some(ms) = since_ms.filter(|&v| v > 0)
+        && let Some(since_diff) = committed_diff_since(&root, &rel_str, ms)
+    {
+        diff = since_diff;
+        committed = true;
+    }
     let (body, truncated) = truncate_utf8(&diff, MAX_DIFF_BYTES);
-    Ok(json!({ "path": rel_str, "diff": body, "truncated": truncated }))
+    Ok(json!({
+        "path": rel_str,
+        "abs": abs.to_string_lossy(),
+        "previewable": previewable,
+        "diff": body,
+        "truncated": truncated,
+        "committed": committed,
+    }))
 }
 
 fn entry_json(root: &Path, path: &Path, is_dir: bool) -> Value {

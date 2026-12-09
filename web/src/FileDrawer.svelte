@@ -27,6 +27,7 @@
   let diffFile = $state<GitFile | null>(null);
   let diffText = $state('');
   let diffTruncated = $state(false);
+  let diffCommitted = $state(false);
   let diffLoading = $state(false);
 
   let currentDir = $state('');
@@ -59,18 +60,24 @@
     }
   }
 
-  async function loadDiff(file: GitFile): Promise<void> {
+  async function loadDiff(file: GitFile, since?: number): Promise<void> {
     const seq = ++diffSeq;
     diffFile = file;
     diffLoading = true;
     diffText = '';
     diffTruncated = false;
+    diffCommitted = false;
     try {
-      const q = `pane=${encodeURIComponent(pane)}&path=${encodeURIComponent(file.path)}`;
+      const q = `pane=${encodeURIComponent(pane)}&path=${encodeURIComponent(file.path)}${since ? `&since=${since}` : ''}`;
       const res = record(await api(url, `/api/git-diff?${q}`));
       if (seq !== diffSeq) return;
       diffText = String(res['diff'] ?? '');
       diffTruncated = res['truncated'] === true;
+      diffCommitted = res['committed'] === true;
+      const abs = typeof res['abs'] === 'string' ? res['abs'] : '';
+      if (abs && (!diffFile?.abs || !diffFile.previewable)) {
+        diffFile = { ...file, abs, previewable: res['previewable'] === true };
+      }
     } catch (e: unknown) {
       if (seq === diffSeq) diffText = `Failed to load diff: ${errorMessage(e)}`;
     } finally {
@@ -110,30 +117,33 @@
 
   function refresh(): void {
     if (tab === 'changes') {
-      if (diffFile) void loadDiff(diffFile);
+      if (diffFile) void loadDiff(diffFile, route.since);
       else void loadGitStatus();
     } else {
       void loadFiles(currentDir, search);
     }
   }
 
-  function syncChangesRoute(diff: string): void {
+  let diffSinceLoaded: number | undefined;
+  function syncChangesRoute(diff: string, since?: number): void {
     if (!gitLoaded) void loadGitStatus();
     if (!diff) {
       diffFile = null;
+      diffSinceLoaded = undefined;
       return;
     }
-    if (diffFile?.path === diff) return;
+    if (diffFile?.path === diff && diffSinceLoaded === since) return;
+    diffSinceLoaded = since;
     const found = gitFiles.find((f) => f.path === diff) ?? { path: diff, abs: '', status: 'M', previewable: false };
-    void loadDiff(found);
+    void loadDiff(found, since);
   }
 
   $effect(() => {
-    const { tab: nextTab, dir, diff } = route;
+    const { tab: nextTab, dir, diff, since } = route;
     untrack(() => {
       clearTimeout(searchTimer);
       if (nextTab === 'changes') {
-        syncChangesRoute(diff);
+        syncChangesRoute(diff, since);
         return;
       }
       diffFile = null;
@@ -175,6 +185,7 @@
       <div class="diff-bar">
         <button type="button" onclick={() => { onroute({ tab: 'changes', dir: '', diff: '' }); }}>← Back</button>
         <span class="diff-path" title={diffFile.path}>{diffFile.path}</span>
+        {#if diffCommitted}<span class="diff-badge">committed</span>{/if}
         {#if diffFile.previewable}
           {#if PREVIEW_DOC_EXT.test(diffFile.path)}
             <button type="button" class="edit-btn" onclick={() => { if (diffFile) onopenfile(diffFile.abs, true); }}>Preview</button>
@@ -295,6 +306,7 @@
   .diff-bar button { min-height: 30px; padding: 0 10px; border-radius: 5px; background: var(--surface); color: var(--fg); font-family: var(--mono); font-size: calc(12px * var(--ui-scale, 1)); line-height: 1; }
   .diff-bar .edit-btn { background: oklch(0.56 0.16 250); color: oklch(0.98 0.005 250); font-weight: 600; }
   .diff-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-size: calc(12px * var(--ui-scale, 1)); }
+  .diff-badge { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 500; color: oklch(0.84 0.08 256); background: oklch(0.66 0.24 256 / 0.16); border: 1px solid oklch(0.66 0.24 256 / 0.35); }
   .diff-body { display: block; overflow-x: hidden; overflow-y: auto; }
   .diff-pre { margin: 0; padding: 8px 0; font-family: var(--mono); font-size: var(--editor-font-size, 12px); line-height: var(--editor-line-height, 1.5); white-space: pre-wrap; overflow-wrap: anywhere; }
   .dl { display: block; padding: 0 10px; }

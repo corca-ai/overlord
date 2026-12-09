@@ -353,9 +353,9 @@
   function openRecentFile(path: string): void {
     if (!session?.branch) { openProjectFile(path); return; }
     const seq = ++openFileSeq;
-    void findGitDiffPath(url, pane, session.cwd, path).then((diffPath) => {
+    void findGitDiffPath(url, pane, path, session.task?.started_at).then((found) => {
       if (seq !== openFileSeq || !mounted || parked || preview) return;
-      if (diffPath) { closeFilePreview(false); ondrawerchange?.({ tab: 'changes', dir: '', diff: diffPath }); }
+      if (found) { closeFilePreview(false); ondrawerchange?.({ tab: 'changes', dir: '', diff: found.path, ...(found.since ? { since: found.since } : {}) }); }
       else openProjectFile(path);
     });
   }

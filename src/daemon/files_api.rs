@@ -289,7 +289,8 @@ impl Http {
         let Some(path) = q.get("path") else {
             return err(400, "pane and path required");
         };
-        crate::project::git_diff(&cwd, path).map_or_else(|e| err(400, &e), |v| json_resp(200, &v))
+        let since = q.get("since").and_then(|s| s.parse::<u64>().ok());
+        crate::project::git_diff(&cwd, path, since).map_or_else(|e| err(400, &e), |v| json_resp(200, &v))
     }
 
     pub(super) fn api_files(&self, url: &str) -> Resp {
