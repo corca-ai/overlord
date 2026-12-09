@@ -139,7 +139,7 @@ export async function transcribeAudio(
   if (targets.length === 0) throw new Error('No voice host available');
   const audio = await blobToBase64(blob);
   const body = JSON.stringify({
-    audio,
+    audio_base64: audio,
     mime: blob.type || 'audio/webm',
     language: opts.language,
     context: opts.context,

@@ -290,7 +290,7 @@
             type="text"
             class="voice-input"
             value={settings.voiceHosts}
-            placeholder="auto (e.g. m5m, m4)"
+            placeholder="auto (e.g. host-a, host-b)"
             onchange={(e) => { patchVoice({ voiceHosts: e.currentTarget.value.trim() }); }}
           />
         </label>
@@ -300,7 +300,7 @@
             class="voice-input voice-keywords"
             rows="3"
             value={settings.voiceKeywords}
-            placeholder="overlord, agy, codex, tmux, m5m..."
+            placeholder="overlord, agy, codex, tmux..."
             onchange={(e) => { patchVoice({ voiceKeywords: e.currentTarget.value.trim() }); }}
           ></textarea>
         </label>

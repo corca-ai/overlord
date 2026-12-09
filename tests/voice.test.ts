@@ -6,45 +6,46 @@ import {
   buildVoiceContext,
   parseVoiceHostList,
   pickVoiceTargets,
+  transcribeAudio,
   type VoiceHostInfo,
 } from '../web/src/voice';
 import type { Session } from '../web/src/protocol';
 
 const HOSTS: readonly VoiceHostInfo[] = [
-  { name: 'm4', url: 'https://m4.ts', online: true, voice: true },
-  { name: 'm5m', url: 'https://m5m.ts', online: true, voice: true },
-  { name: 'm2', url: 'https://m2.ts', online: true, voice: false },
-  { name: 'offline', url: 'https://off.ts', online: false, voice: true },
+  { name: 'host-a', url: 'https://host-a.example', online: true, voice: true },
+  { name: 'host-b', url: 'https://host-b.example', online: true, voice: true },
+  { name: 'host-c', url: 'https://host-c.example', online: true, voice: false },
+  { name: 'offline', url: 'https://off.example', online: false, voice: true },
 ];
 
 test('parseVoiceHostList splits commas/spaces, lowercases, and deduplicates', () => {
-  assert.deepEqual(parseVoiceHostList(' m5m, M4  m5m\n'), ['m5m', 'm4']);
+  assert.deepEqual(parseVoiceHostList(' host-b, HOST-A  host-b\n'), ['host-b', 'host-a']);
   assert.deepEqual(parseVoiceHostList('  '), []);
 });
 
 test('pickVoiceTargets auto-discovers voice hosts and rotates round-robin', () => {
   assert.deepEqual(
     pickVoiceTargets(HOSTS, '', 0).map((t) => t.name),
-    ['m4', 'm5m'],
+    ['host-a', 'host-b'],
   );
   assert.deepEqual(
     pickVoiceTargets(HOSTS, '', 1).map((t) => t.name),
-    ['m5m', 'm4'],
+    ['host-b', 'host-a'],
   );
 });
 
 test('pickVoiceTargets honors configured host order, filters offline, and rotates', () => {
   assert.deepEqual(
-    pickVoiceTargets(HOSTS, 'm5m, offline, m4', 0).map((t) => t.name),
-    ['m5m', 'm4'],
+    pickVoiceTargets(HOSTS, 'host-b, offline, host-a', 0).map((t) => t.name),
+    ['host-b', 'host-a'],
   );
   assert.deepEqual(
-    pickVoiceTargets(HOSTS, 'm5m, offline, m4', 1).map((t) => t.name),
-    ['m4', 'm5m'],
+    pickVoiceTargets(HOSTS, 'host-b, offline, host-a', 1).map((t) => t.name),
+    ['host-a', 'host-b'],
   );
   assert.deepEqual(
-    pickVoiceTargets(HOSTS, 'm5m', 3).map((t) => t.name),
-    ['m5m'],
+    pickVoiceTargets(HOSTS, 'host-b', 3).map((t) => t.name),
+    ['host-b'],
   );
 });
 
@@ -68,4 +69,33 @@ test('composer text and key helpers support insertion, backspace, navigation, an
   assert.deepEqual(applyComposerKey('hello', [2, 2], 'Left'), { value: 'hello', caret: 1 });
   assert.deepEqual(applyComposerKey('hello', [2, 2], 'Enter'), { value: 'he\nllo', caret: 3 });
   assert.equal(applyComposerKey('hello', [0, 0], 'Escape'), 'cancel');
+});
+
+test('transcribeAudio sends audio_base64 wire field and fails over to next host', async () => {
+  const seen: { url: string; body: Record<string, unknown> }[] = [];
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    seen.push({ url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+    if (seen.length === 1) return new Response(JSON.stringify({ error: 'busy' }), { status: 503 });
+    return new Response(JSON.stringify({ text: 'hello world' }), { status: 200 });
+  };
+  try {
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mp4' });
+    const res = await transcribeAudio(
+      [
+        { name: 'host-a', url: 'https://host-a.example' },
+        { name: 'host-b', url: 'https://host-b.example' },
+      ],
+      blob,
+      { language: 'Korean', context: 'overlord' },
+    );
+    assert.equal(res.host, 'host-b');
+    assert.equal(res.text, 'hello world');
+    assert.equal(seen.length, 2);
+    assert.deepEqual(Object.keys(seen[0]?.body ?? {}).sort(), ['audio_base64', 'context', 'language', 'mime']);
+    assert.equal(seen[0]?.body['audio_base64'], 'AQID');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });

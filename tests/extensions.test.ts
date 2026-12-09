@@ -83,8 +83,8 @@ test('previewerFrameUrl builds safe encoded URLs and rejects traversal or dotfil
     ],
   });
   assert.equal(
-    previewerFrameUrl('https://m4.ts.net/', caps.extensions[0]!),
-    'https://m4.ts.net/ext/csv-view/dist/index.html',
+    previewerFrameUrl('https://host-a.ts.net/', caps.extensions[0]!),
+    'https://host-a.ts.net/ext/csv-view/dist/index.html',
   );
   assert.equal(previewerFrameUrl('', caps.extensions[0]!), '/ext/csv-view/dist/index.html');
   assert.equal(previewerFrameUrl('', { ...caps.extensions[0]!, id: '../evil' }), null);

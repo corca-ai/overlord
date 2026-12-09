@@ -208,12 +208,12 @@ mod tests {
     #[test]
     fn clamp_trims_and_bounds_voice_fields() {
         let clamped = clamp(Settings {
-            voice_hosts: " m5m, m4 ".into(),
+            voice_hosts: " host-b, host-a ".into(),
             voice_language: " Korean ".into(),
             voice_keywords: format!(" {} ", "a".repeat(3000)),
             ..Settings::default()
         });
-        assert_eq!(clamped.voice_hosts, "m5m, m4");
+        assert_eq!(clamped.voice_hosts, "host-b, host-a");
         assert_eq!(clamped.voice_language, "Korean");
         assert_eq!(clamped.voice_keywords.len(), 2048);
     }
