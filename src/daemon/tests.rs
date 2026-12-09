@@ -170,9 +170,21 @@ fn expected_session_matches_only_the_agent_session_in_that_pane() {
     let mut shell = test_session("%2", None, Some("idle"), 10);
     shell.state.as_mut().unwrap().session_id = Some("abc".into());
     let unidentified = test_session("%3", Some(procs::Agent::Codex), None, 0);
-    let sessions = [agent, shell, unidentified];
+    // A new CLI with no transcript yet, reported with the previous session of its directory.
+    let mut guessed = test_session("%5", Some(procs::Agent::Codex), Some("idle"), 10);
+    guessed.state.as_mut().unwrap().session_id = Some("abc".into());
+    guessed.state.as_mut().unwrap().approx = true;
+    let sessions = [agent, shell, unidentified, guessed];
     assert!(runs_session(&sessions, "%1", "abc"));
-    for (pane, expected) in [("%1", "abd"), ("%1", ""), ("%2", "abc"), ("%3", "abc"), ("%4", "abc")] {
+    let refused = [
+        ("%1", "abd"),
+        ("%1", ""),
+        ("%2", "abc"),
+        ("%3", "abc"),
+        ("%4", "abc"),
+        ("%5", "abc"),
+    ];
+    for (pane, expected) in refused {
         assert!(!runs_session(&sessions, pane, expected), "{pane} {expected}");
     }
 }

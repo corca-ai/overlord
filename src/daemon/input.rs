@@ -37,12 +37,16 @@ struct KeysReq {
 }
 
 /// Whether `pane` runs an agent whose session is `expected`: after a CLI exits, its
-/// pane is a shell that would execute whatever was meant for the agent.
+/// pane is a shell that would execute whatever was meant for the agent. A session
+/// attributed to the pane by a guess (`approx`) is not proof: a CLI that has written
+/// no transcript yet is reported with the previous session of its directory.
 pub(super) fn runs_session(sessions: &[Session], pane: &str, expected: &str) -> bool {
     sessions.iter().any(|s| {
         s.pane.id == pane
             && s.has_agent()
-            && s.state.as_ref().and_then(|state| state.session_id.as_deref()) == Some(expected)
+            && s.state
+                .as_ref()
+                .is_some_and(|state| !state.approx && state.session_id.as_deref() == Some(expected))
     })
 }
 
