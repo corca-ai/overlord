@@ -367,6 +367,18 @@ pub(super) fn set_last_error(id: &str, err: Option<String>) {
 
 /// Resolves a file inside an enabled external `previewer` extension directory,
 /// rejecting path traversal, dot-segments (e.g. `.git`), and symlink escapes.
+/// The configured directory of an enabled external previewer.
+pub fn previewer_root(id: &str) -> Option<PathBuf> {
+    if !overlord_core::manifest::is_valid_id(id) {
+        return None;
+    }
+    let reg = lock(registry());
+    reg.external
+        .iter()
+        .find(|e| e.manifest.id == id && e.enabled && e.manifest.kind == ExtensionKind::Previewer)
+        .and_then(|e| std::fs::canonicalize(&e.dir).ok())
+}
+
 pub fn resolve_previewer_asset(id: &str, rel_path: &str) -> Option<PathBuf> {
     if !overlord_core::manifest::is_valid_id(id)
         || rel_path.is_empty()

@@ -3,11 +3,12 @@
   // own text for selecting. Everything is built from data: Markdown from a tree,
   // never from HTML.
   import { parseMarkdown } from './markdown';
+  import { errorMessage } from './protocol';
   import type { Block, Inline, Item } from './markdown';
   import { mountMermaidDiagram, mountSvgElement, renderMathSvg } from './md-render';
   import { attachImageZoom, FIT, type Zoom } from './zoom';
   import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
-  import { previewScrolls, type SaveResult, type Shown } from './files';
+  import { grantPreview, previewScrolls, type SaveResult, type Shown } from './files';
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import type { EditorHandle } from './cm-editor';
   import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
@@ -47,7 +48,17 @@
   });
   const ready = $derived(shown.status === 'ready');
   const extPreviewer = $derived(ready && shown.path && shown.view !== 'image' && shown.view !== 'pdf' ? findPreviewerExtension(caps, shown.path) : null);
-  const extFrameUrl = $derived(extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null);
+  let extFrameUrl = $state<string | null>(null), extError = $state('');
+  $effect(() => {
+    const target = extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null;
+    const base = hostUrl;
+    extFrameUrl = null;
+    extError = '';
+    if (!target) return;
+    let cancelled = false;
+    void grantPreview(base, target).then((address) => { if (!cancelled) extFrameUrl = address; }).catch((e: unknown) => { if (!cancelled) extError = `Preview extension unavailable: ${errorMessage(e)}`; });
+    return () => { cancelled = true; };
+  });
   const extRendered = $derived(extFrameUrl !== null && previewing);
   const htmlSourceAllowed = $derived(shown.view === 'html' && ready && shown.text.length <= 2 * 1024 * 1024);
   const editable = $derived(ready && !!shown.path && (shown.view === 'markdown' || shown.view === 'code' || shown.view === 'text' || htmlSourceAllowed));
@@ -369,6 +380,7 @@
     <span class="file-name" title={shown.path || shown.title}>{shown.title}{#if dirty}<span class="file-dirty" aria-label="Modified"> •</span>{/if}</span>
     <span class="file-size">{saveState || shown.detail}{shown.view === 'image' && zoom.scale > 1 ? ` · ${Math.round(zoom.scale * 100)}%` : ''}</span>
   </header>
+  {#if shown.status === 'ready' && (shown.note || extError)}<p role="alert" class="preview-warning">{extError || shown.note}</p>{/if}
   {#if shown.status === 'loading'}<div class="file-body"><p role="status">Loading…</p></div>
   {:else if shown.status === 'failed'}<div class="file-body"><p role="alert">{shown.note}</p></div>
   {:else if extRendered && extFrameUrl}

@@ -14,7 +14,7 @@ Architecture specification for splitting Overlord into a minimal core kernel and
 
 - **Transport & security**: Loopback HTTP server, `Host`/`Origin`/`Sec-Fetch-Site`/`X-Overlord` guards ([SECURITY.md](../SECURITY.md)), peer discovery, `GET /api/capabilities` advertisement, synced settings, and `seen` state.
 - **Terminal & multiplexer**: `tmux` pane listing/control, demand-only `tmux -C` SSE streaming, viewer-owned PTY sizing/restore, and thin OS-neutral boundaries (`ProcessInspector`, `MetricCollector`, macOS and Linux implementations).
-- **Extension host**: Compile-time trait registries, demand-gated stateless CLI runner + file-state drop reader (`~/.overlord/ext-state/`), `extensions.json` + `ext-secrets.json` (`0600`) config loader, live reload (`POST /api/ext/reload`), CSP-sandboxed `/ext/<id>/` static/iframe handler, shared `/ext/theme.css` OKLCH tokens, and CLI helpers (`overlord ext list|check|add|remove|enable|disable`).
+- **Extension host**: Compile-time trait registries, demand-gated stateless CLI runner + file-state drop reader (`~/.overlord/ext-state/`), `extensions.json` + `ext-secrets.json` (`0600`) config loader, live reload (`POST /api/ext/reload`), CSP-sandboxed `/ext/<key>/<id>/` static/iframe handler, shared `/ext/<key>/theme.css` OKLCH tokens, and CLI helpers (`overlord ext list|check|add|remove|enable|disable`).
 - **UI shell**: Multi-host `PaneTree`, 3-stage sidebar / mobile rail, live `ghostty-web` terminal surface, History API routing, and lazy UI slots (`HeaderBar`, `MachineStats`, `PaneBadge`, `SidePanel`, `InputDock`).
 
 ### Core extension points
@@ -34,7 +34,7 @@ Architecture specification for splitting Overlord into a minimal core kernel and
 - `PaneBadge`: Declarative `{ agent_id, label, icon_svg, accent_color }` (advertised via `/api/capabilities`) rendered in pane rows and the mobile rail.
 - `HeaderBar`: Lazy Svelte slot at the top of the sidebar (used by `QuotaBar`).
 - `MachineStats`: Lazy Svelte slot on each host header (used by `Spark` metrics).
-- `SidePanel` / `Previewer`: Lazy Svelte component or CSP-sandboxed `/ext/<id>/` iframe (`canHandle(target) -> bool` covering file globs/patterns + `render`) in the desktop right split panel or mobile overlay.
+- `SidePanel` / `Previewer`: Lazy Svelte component or CSP-sandboxed `/ext/<key>/<id>/` iframe (`canHandle(target) -> bool` covering file globs/patterns + `render`) in the desktop right split panel or mobile overlay.
 - `InputDock`: Single lazy Svelte slot below the terminal (unloaded on desktop, falls back to OS keyboard when disabled).
 
 ### Built-in extensions
@@ -58,7 +58,7 @@ Architecture specification for splitting Overlord into a minimal core kernel and
   - Hook-driven external agents write atomic JSON snapshots to `~/.overlord/ext-state/<id>/<pane>.json`, read in-process during normal scans.
 - **Two real security boundaries**:
   1. **Backend**: Hard execution timeout, stdout byte cap, demand-only invocation, and physical secret separation (`~/.overlord/ext-secrets.json` at `0600`, never exposed in `/api/capabilities` — only `configured: true/false`, excluded from cross-host sync, password-masked in UI).
-  2. **Frontend**: Declarative OKLCH rendering for badges/quotas; custom previewers run inside CSP-sandboxed `/ext/<id>/` iframes. On iframe `ready`, core injects validated `{ path, content, mime }` via `postMessage` and exposes `/ext/theme.css` (OKLCH CSS variables) plus an allowlisted `postMessage` bridge (`copy`, `open-file`, `resize`).
+  2. **Frontend**: Declarative OKLCH rendering for badges/quotas; custom previewers run inside CSP-sandboxed `/ext/<key>/<id>/` iframes. The dashboard obtains a scoped capability and opens `/ext/<key>/<id>/<entry>` (see [SECURITY.md](../SECURITY.md)), so a previewer links its own files relatively (`./main.js`); the shared theme is addressed relative to the key (`../theme.css` for an entry at the extension root). On iframe `ready`, core injects validated `{ path, content, mime }` via `postMessage` and exposes `/ext/<key>/theme.css` (OKLCH CSS variables) plus an allowlisted `postMessage` bridge (`copy`, `open-file`, `resize`).
 - **Multi-host P2P**: Each host advertises its active extensions and UI metadata via `GET /api/capabilities`; the browser merges per-host capabilities naturally when Macs have different extensions installed.
 - **Diagnostics & Settings UI**: `~/.config/overlord/extensions.json` controls per-extension enable/disable (including built-ins) and non-secret flat config values. `SettingsModal` renders on/off toggles, flat fields, and the last runtime error (if any); `overlord ext list` and `overlord ext check <id>` provide instant CLI inspection and dry-run output.
 
@@ -121,7 +121,7 @@ print(json.dumps({
 
 ```html
 <!doctype html>
-<link rel="stylesheet" href="/ext/theme.css">
+<link rel="stylesheet" href="../theme.css">
 <table id="t"></table>
 <script>
   addEventListener('message', ({ data }) => {
@@ -153,4 +153,6 @@ print(json.dumps({
 2. Migrate **Quota Provider** + stateless CLI runner + `overlord ext list|check|add|remove|enable|disable` (validates `extension.json` and `extensions.json`).
 3. Migrate **Notifier** (`web-push`) + state-transition event bus + `~/.overlord/ext-secrets.json` isolation.
 4. Migrate **Agent Adapter** (`claude`, `codex`, `agy`, `pi`) + file-drop & low-frequency CLI runner + `/api/capabilities`.
-5. Code-split **Workspace & Previewer** (`SidePanel` + `/ext/` sandboxed iframe + `/ext/theme.css`) and **Virtual Keyboard** (`InputDock`).
+5. Code-split **Workspace & Previewer** (`SidePanel` + `/ext/` sandboxed iframe + `/ext/<key>/theme.css`) and **Virtual Keyboard** (`InputDock`).
+
+Older extensions linking the unkeyed `/ext/theme.css` must update their theme link; it is no longer served. For an entry at the extension root, use `../theme.css` so the URL retains the preview capability.

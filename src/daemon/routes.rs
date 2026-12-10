@@ -11,6 +11,7 @@ use super::assets::{GHOSTTY_EXT, GHOSTTY_JS, serve_static, serve_web_asset};
 use super::http_util::{
     Resp, add_cors_headers, add_header, add_security_headers, err, header, json_resp, query, with_mutation,
 };
+use super::preview_caps::Sandboxed;
 use super::scan::{Session, requested_panes, session_json};
 use super::seen::{save_seen, stop_fingerprint, sync_seen};
 use crate::fs_util::lock;
@@ -94,7 +95,12 @@ pub(super) fn shows_user_presence(path: &str, has_origin: bool) -> bool {
 }
 
 impl Http {
-    fn check_access(&self, req: &Request, origin: Option<&str>, allowed_origin: Option<&str>) -> Option<Resp> {
+    pub(super) fn check_access(
+        &self,
+        req: &Request,
+        origin: Option<&str>,
+        allowed_origin: Option<&str>,
+    ) -> Option<Resp> {
         let host_ok = header(req, "Host").is_some_and(|h| self.allowed_hosts.contains(&h.to_ascii_lowercase()));
         let api = req.url().starts_with("/api/");
         // A page on another site can issue GETs that carry no Origin (<img>, no-cors
@@ -105,8 +111,11 @@ impl Http {
             && allowed_origin.is_none()
             && header(req, "Sec-Fetch-Site").is_some_and(|site| !matches!(site, "same-origin" | "none"));
         let sandbox_view = req.method() == &Method::Get
-            && (req.url().starts_with("/view/") || req.url().starts_with("/ext/"))
-            && origin == Some("null");
+            && origin == Some("null")
+            && matches!(
+                self.sandboxed(req.url()),
+                Sandboxed::View(_, _) | Sandboxed::Ext(_, _) | Sandboxed::Theme
+            );
         if !host_ok {
             Some(err(421, "host not allowed"))
         } else if origin.is_some() && allowed_origin.is_none() && !sandbox_view {
@@ -140,22 +149,30 @@ impl Http {
             self.start_live(req, allowed_origin);
             return;
         }
-        let mut resp = refusal.unwrap_or_else(|| self.route(&mut req));
+        let resp = self.answer(&mut req, refusal, allowed_origin.as_deref());
+        let _ = req.respond(resp);
+    }
+
+    /// The routed answer, or the refusal, with the headers every answer of its kind carries.
+    pub(super) fn answer(&self, req: &mut Request, refusal: Option<Resp>, allowed_origin: Option<&str>) -> Resp {
+        let mut resp = refusal.unwrap_or_else(|| self.route(req));
         let path = req.url().split('?').next().unwrap_or("");
         let is_sandbox = path.starts_with("/view/") || path.starts_with("/ext/");
-        if let Some(o) = allowed_origin.as_deref() {
+        if let Some(o) = allowed_origin {
             add_cors_headers(&mut resp, o);
         } else if is_sandbox {
             add_header(&mut resp, "Access-Control-Allow-Origin", "*");
         }
         if is_sandbox {
             add_header(&mut resp, "Cache-Control", "no-store");
+            // The address holds the key: it must not travel in a `Referer`.
+            add_header(&mut resp, "Referrer-Policy", "no-referrer");
         } else {
             let immutable = resp.status_code().0 == 200
                 && (path.starts_with("/assets/") || matches!(path, GHOSTTY_JS | GHOSTTY_EXT));
             add_security_headers(&mut resp, immutable);
         }
-        let _ = req.respond(resp);
+        resp
     }
 
     fn start_live(&self, req: Request, origin: Option<String>) {
@@ -214,9 +231,17 @@ impl Http {
             "/api/settings" => json_resp(200, &json!(crate::settings::get())),
             "/api/sessions" => self.api_sessions_get(url),
             "/api/screen" => self.api_screen(url),
-            p if p.starts_with("/view/") => self.serve_view(p),
-            p if p.starts_with("/ext/") => self.serve_ext(p),
+            p if p.starts_with("/view/") || p.starts_with("/ext/") => self.serve_sandboxed(url),
             _ => err(404, "not found"),
+        }
+    }
+
+    fn serve_sandboxed(&self, url: &str) -> Resp {
+        match self.sandboxed(url) {
+            Sandboxed::View(key, file) => self.serve_view(key, file),
+            Sandboxed::Ext(key, asset) => self.serve_ext(key, asset),
+            Sandboxed::Theme => Self::serve_ext_theme(),
+            Sandboxed::Refused => err(404, "not found"),
         }
     }
 
@@ -230,6 +255,7 @@ impl Http {
             "/api/push/unsubscribe" => self.api_push_unsubscribe(req),
             "/api/push/test" => self.api_push_test(req),
             "/api/quota-cache" => self.api_quota_cache(req),
+            "/api/preview-capability" => self.api_preview_capability(req),
             "/api/ext/reload" => self.api_ext_reload(req),
             "/api/ext/config" => self.api_ext_config(req),
             "/api/transcribe" => self.api_transcribe(req),

@@ -1,6 +1,6 @@
 // The host's answer about a file named on a terminal, and how its bytes may be
 // shown. Pure, so it can be unit tested.
-import { record, text, number } from './protocol';
+import { api, headers, record, text, number } from './protocol';
 import { fileClass } from './links';
 
 /** Persisted scroll offsets for open file previews across terminal switches. */
@@ -36,7 +36,20 @@ export const fileQuery = (pane: string, path: string, meta = false): string =>
 export function viewUrl(baseUrl: string, pane: string, path: string): string {
   const id = pane.startsWith('%') ? pane.slice(1) : pane;
   const encoded = path.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
-  return `${baseUrl}/view/${encodeURIComponent(id)}/${encoded}`;
+  return `${baseUrl.replace(/\/+$/, '')}/view/${encodeURIComponent(id)}/${encoded}`;
+}
+
+/** Obtain a scoped preview address from the trusted dashboard, never from a frame navigation. */
+export async function grantPreview(baseUrl: string, target: string): Promise<string> {
+  const path = target.slice(baseUrl.replace(/\/+$/, '').length);
+  const answer = record(
+    await api(baseUrl, '/api/preview-capability', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ target: path }),
+    }),
+  );
+  return baseUrl.replace(/\/+$/, '') + text(answer['url']);
 }
 
 const IMAGES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'];
