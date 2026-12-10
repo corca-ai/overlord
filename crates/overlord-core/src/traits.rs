@@ -12,7 +12,7 @@ pub struct Task {
 }
 
 /// A file path or web URL recently mentioned or touched by an agent.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RecentLink {
     /// `"file"` or `"url"`.
     pub kind: String,

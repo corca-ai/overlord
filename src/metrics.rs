@@ -18,7 +18,8 @@ mod sys;
 mod sys;
 
 pub const INTERVAL: Duration = Duration::from_secs(5);
-const IDLE_INTERVAL: Duration = Duration::from_secs(20);
+const IDLE_INTERVAL: Duration = Duration::from_secs(60);
+const IDLE_FLUSH_BATCH: usize = 10;
 const IDLE_CUTOFF_MS: u64 = 5 * 60_000;
 const FLUSH_BATCH: usize = 6;
 const CAPACITY: usize = 720;
@@ -208,7 +209,7 @@ fn collector_loop(path: std::path::PathBuf) {
             &path,
             snapshot,
             &mut pending,
-            if idle { 1 } else { FLUSH_BATCH },
+            if idle { IDLE_FLUSH_BATCH } else { FLUSH_BATCH },
             &mut save_failed,
         );
     }

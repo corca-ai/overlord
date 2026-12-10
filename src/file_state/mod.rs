@@ -25,7 +25,7 @@ pub(super) const TAIL: u64 = 4 * 1024 * 1024;
 /// checkpoints), or backwards from the end for one never seen before. About half a
 /// second of parsing. A log further behind than this starts over from its tail.
 pub(super) const RECOVER: u64 = 256 * 1024 * 1024;
-pub(super) const CHUNK: usize = 4 * 1024 * 1024;
+pub(super) const CHUNK: usize = 512 * 1024;
 /// Checkpoints are written at most this often. A stale one costs only the re-reading
 /// of what was appended since.
 pub(super) const SAVE_EVERY: u64 = 30_000;

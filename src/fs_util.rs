@@ -80,9 +80,18 @@ pub(crate) struct LineFramer {
     skipping: bool,
 }
 
+const FRAMER_SHRINK_THRESHOLD: usize = 64 * 1024;
+
 impl LineFramer {
-    pub(crate) fn clear(&mut self) {
+    fn clear_partial(&mut self) {
         self.partial.clear();
+        if self.partial.capacity() > FRAMER_SHRINK_THRESHOLD {
+            self.partial.shrink_to(0);
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.clear_partial();
         self.skipping = false;
     }
 
@@ -110,7 +119,7 @@ impl LineFramer {
                 if self.partial.len() + chunk.len() <= max_line {
                     self.partial.extend_from_slice(chunk);
                 } else {
-                    self.partial.clear();
+                    self.clear_partial();
                     self.skipping = true;
                 }
             }

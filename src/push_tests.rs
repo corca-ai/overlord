@@ -181,3 +181,11 @@ fn dedup_allows_needs_you_after_bell_and_fast_turns_after_cooldown() {
     // Switching shell -> agent with inherited bell must not trigger a phantom bell push.
     assert!(transition_notification("mac", &shell_snap(0), &snap("running", 0, 1, "")).is_none());
 }
+
+#[test]
+fn idle_poll_delay_backs_off_12_24_48() {
+    assert_eq!(idle_poll_delay(0), Duration::from_secs(12));
+    assert_eq!(idle_poll_delay(1), Duration::from_secs(24));
+    assert_eq!(idle_poll_delay(2), Duration::from_secs(48));
+    assert_eq!(idle_poll_delay(5), Duration::from_secs(48));
+}

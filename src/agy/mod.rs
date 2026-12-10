@@ -15,14 +15,17 @@ use std::path::{Path, PathBuf};
 
 use self::log::{Log, log_time};
 use std::os::unix::fs::MetadataExt;
+use std::time::{Duration, Instant};
 
 type OwnerKey = (PathBuf, u64, i32, u64);
+const PINNED_LOG_TTL: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct Tracker {
     logs: HashMap<i32, Log>,
     db_cache: db::DbCache,
     owners: HashMap<OwnerKey, LogOwnership>,
+    pinned_logs: HashMap<(i32, u64), (Instant, PathBuf)>,
 }
 
 fn open_cli_logs(pid: i32) -> HashSet<PathBuf> {
@@ -125,6 +128,7 @@ impl Tracker {
         let active: HashSet<_> = active.collect();
         self.logs.retain(|pid, _| active.contains(pid));
         self.owners.retain(|(_, _, pid, _), _| active.contains(pid));
+        self.pinned_logs.retain(|(pid, _), _| active.contains(pid));
         let active_ids: HashSet<_> = self.logs.values().filter_map(|l| l.id.as_deref()).collect();
         self.db_cache.retain(&active_ids);
     }
@@ -133,14 +137,29 @@ impl Tracker {
         let Some(born) = procs::bsd_info(pid).map(|i| i.start_secs) else {
             return Observation::default();
         };
-        let paths = open_cli_logs(pid);
-        let Some(path) = owned_log(&paths, pid, born, &mut self.owners) else {
-            self.logs.remove(&pid);
-            return Observation::default();
+        let pin_key = (pid, born);
+        let pinned = self
+            .pinned_logs
+            .get(&pin_key)
+            .filter(|(at, p)| at.elapsed() < PINNED_LOG_TTL && p.is_file())
+            .map(|(_, p)| p.clone());
+        let path = match pinned {
+            Some(p) => p,
+            None => {
+                let paths = open_cli_logs(pid);
+                let Some(found) = owned_log(&paths, pid, born, &mut self.owners) else {
+                    self.logs.remove(&pid);
+                    self.pinned_logs.remove(&pin_key);
+                    return Observation::default();
+                };
+                self.pinned_logs.insert(pin_key, (Instant::now(), found.clone()));
+                found
+            }
         };
         let log = self.logs.entry(pid).or_default();
         if log.refresh(&path, born).is_err() {
             self.logs.remove(&pid);
+            self.pinned_logs.remove(&pin_key);
             return Observation::default();
         }
         let home = path.parent().and_then(Path::parent);

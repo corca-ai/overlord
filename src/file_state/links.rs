@@ -3,8 +3,10 @@
 
 use overlord_core::RecentLink;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub(crate) const MAX_RECENT_LINKS: usize = 10;
 pub(crate) const MAX_TRACKED_LINKS: usize = 32;
@@ -369,14 +371,17 @@ fn normalize_link(
     }
 }
 
-/// Core validation and normalization of adapter-reported links:
-/// - `file` links must resolve through `crate::files::locate()` (exists, previewable, guarded).
-/// - `url` links must use `http://` or `https://` with no control/whitespace chars.
-/// - Deduplicates after normalization and caps at `MAX_RECENT_LINKS`.
-pub(crate) fn sanitize_links(cwd: &str, raw: &[RecentLink]) -> Vec<RecentLink> {
-    if raw.is_empty() {
-        return Vec::new();
-    }
+type SanitizeKey = (String, Vec<RecentLink>);
+type SanitizeCache = HashMap<SanitizeKey, (Instant, Vec<RecentLink>)>;
+
+const SANITIZE_TTL: Duration = Duration::from_secs(15);
+
+fn sanitize_cache() -> &'static Mutex<SanitizeCache> {
+    static CACHE: OnceLock<Mutex<SanitizeCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn sanitize_uncached(cwd: &str, raw: &[RecentLink]) -> Vec<RecentLink> {
     let cwd_path = Path::new(cwd);
     let canonical_cwd = std::fs::canonicalize(cwd_path).ok();
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
@@ -392,5 +397,31 @@ pub(crate) fn sanitize_links(cwd: &str, raw: &[RecentLink]) -> Vec<RecentLink> {
             out.push(link);
         }
     }
+    out
+}
+
+/// Core validation and normalization of adapter-reported links:
+/// - `file` links must resolve through `crate::files::locate()` (exists, previewable, guarded).
+/// - `url` links must use `http://` or `https://` with no control/whitespace chars.
+/// - Deduplicates after normalization and caps at `MAX_RECENT_LINKS`.
+pub(crate) fn sanitize_links(cwd: &str, raw: &[RecentLink]) -> Vec<RecentLink> {
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let key = (cwd.to_owned(), raw.to_vec());
+    if let Some((at, cached)) = crate::fs_util::lock(sanitize_cache()).get(&key)
+        && at.elapsed() < SANITIZE_TTL
+    {
+        return cached.clone();
+    }
+    let out = sanitize_uncached(cwd, raw);
+    let mut cache = crate::fs_util::lock(sanitize_cache());
+    if cache.len() >= 128 {
+        cache.retain(|_, (at, _)| at.elapsed() < SANITIZE_TTL);
+        if cache.len() >= 128 {
+            cache.clear();
+        }
+    }
+    cache.insert(key, (Instant::now(), out.clone()));
     out
 }
