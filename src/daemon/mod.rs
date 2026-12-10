@@ -6,6 +6,7 @@ mod files_api;
 mod http_util;
 mod input;
 mod peer;
+mod preview_caps;
 mod routes;
 mod scan;
 mod seen;
@@ -62,8 +63,7 @@ struct Http {
     allowed_hosts: HashSet<String>,
     allowed_origins: HashSet<String>,
     access: peer::Access,
-    /// The path segment that every address under `/view/` and `/ext/` carries.
-    view_key: String,
+    preview_caps: preview_caps::Capabilities,
 }
 
 fn build_allowed_sets(cfg: &Config) -> (HashSet<String>, HashSet<String>) {
@@ -121,7 +121,7 @@ fn build_http(cfg: Config, states: States) -> Arc<Http> {
         tailnet_cache: Mutex::new(None),
         allowed_hosts,
         allowed_origins,
-        view_key: routes::new_view_key(),
+        preview_caps: preview_caps::Capabilities::default(),
     })
 }
 

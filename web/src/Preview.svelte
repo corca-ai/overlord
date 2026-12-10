@@ -7,7 +7,7 @@
   import { mountMermaidDiagram, mountSvgElement, renderMathSvg } from './md-render';
   import { attachImageZoom, FIT, type Zoom } from './zoom';
   import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
-  import { previewScrolls, type SaveResult, type Shown } from './files';
+  import { grantPreview, previewScrolls, type SaveResult, type Shown } from './files';
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import type { EditorHandle } from './cm-editor';
   import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
@@ -47,7 +47,16 @@
   });
   const ready = $derived(shown.status === 'ready');
   const extPreviewer = $derived(ready && shown.path && shown.view !== 'image' && shown.view !== 'pdf' ? findPreviewerExtension(caps, shown.path) : null);
-  const extFrameUrl = $derived(extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null);
+  let extFrameUrl = $state<string | null>(null);
+  $effect(() => {
+    const target = extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null;
+    const base = hostUrl;
+    extFrameUrl = null;
+    if (!target) return;
+    let cancelled = false;
+    void grantPreview(base, target).then((address) => { if (!cancelled) extFrameUrl = address; }).catch(() => {});
+    return () => { cancelled = true; };
+  });
   const extRendered = $derived(extFrameUrl !== null && previewing);
   const htmlSourceAllowed = $derived(shown.view === 'html' && ready && shown.text.length <= 2 * 1024 * 1024);
   const editable = $derived(ready && !!shown.path && (shown.view === 'markdown' || shown.view === 'code' || shown.view === 'text' || htmlSourceAllowed));

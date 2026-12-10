@@ -114,12 +114,12 @@ impl Http {
     }
 
     /// The policy of extension `id`'s documents: they load only from their own keyed directory.
-    pub(super) fn ext_csp(&self, id: &str) -> String {
-        ext_html_csp(&self.allowed_origins, &format!("{}/{id}", self.view_key))
+    pub(super) fn ext_csp(&self, key: &str, id: &str) -> String {
+        ext_html_csp(&self.allowed_origins, &format!("{key}/{id}"))
     }
 
     /// `rest`: `<id>/<asset path>`, what follows the key in an `/ext/` address.
-    pub(super) fn serve_ext(&self, rest: &str) -> Resp {
+    pub(super) fn serve_ext(&self, key: &str, rest: &str) -> Resp {
         let Some((id, rel)) = rest.split_once('/') else {
             return err(404, "not found");
         };
@@ -133,7 +133,7 @@ impl Http {
         let csp = if mime == "image/svg+xml" {
             EXT_SVG_CSP.to_string()
         } else {
-            self.ext_csp(id)
+            self.ext_csp(key, id)
         };
         with_headers(
             Response::from_data(bytes),

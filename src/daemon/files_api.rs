@@ -31,7 +31,7 @@ fn pane_cwd(pane_id: &str) -> Result<String, Resp> {
     Ok(procs::cwd(pid).unwrap_or(pane.path))
 }
 
-fn locate_pane_file(pane_id: &str, name: &str) -> Result<Option<crate::files::Found>, Resp> {
+pub(super) fn locate_pane_file(pane_id: &str, name: &str) -> Result<Option<crate::files::Found>, Resp> {
     let cwd = pane_cwd(pane_id)?;
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     Ok(crate::files::locate(std::path::Path::new(&cwd), home.as_deref(), name))
@@ -98,7 +98,7 @@ fn view_mime(path: &std::path::Path, fallback: &'static str) -> &'static str {
 }
 
 /// The pane and the absolute path named by `<pane>/<path>`, what follows the key in a `/view/` address.
-fn parse_view_route(rest: &str) -> Option<(String, String)> {
+pub(super) fn parse_view_route(rest: &str) -> Option<(String, String)> {
     let (raw_pane, raw_file) = rest.split_once('/')?;
     if raw_pane.is_empty() || raw_file.is_empty() {
         return None;
