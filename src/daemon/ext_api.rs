@@ -1,5 +1,5 @@
 //! Extension HTTP endpoints: `/api/capabilities`, `/api/ext/reload`, `/api/ext/config`,
-//! shared OKLCH `/ext/theme.css`, and CSP-sandboxed `/ext/<key>/<id>/...` previewer assets.
+//! shared OKLCH `/ext/<key>/theme.css`, and CSP-sandboxed `/ext/<key>/<id>/...` previewer assets.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -56,7 +56,7 @@ fn mime_for(path: &std::path::Path) -> &'static str {
 }
 
 /// `scope`: the extension's own directory as addressed, `<key>/<id>`.
-fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>, scope: &str) -> String {
+fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>, key: &str, scope: &str) -> String {
     let mut origins: Vec<&str> = allowed_origins.iter().map(String::as_str).collect();
     origins.sort_unstable();
     let ancestors = if origins.is_empty() {
@@ -66,7 +66,7 @@ fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>, scope: &str
     };
     let theme: String = origins
         .iter()
-        .map(|o| format!("{o}/ext/theme.css"))
+        .map(|o| format!("{o}/ext/{key}/theme.css"))
         .collect::<Vec<_>>()
         .join(" ");
     let scoped: String = origins
@@ -116,7 +116,7 @@ impl Http {
 
     /// The policy of extension `id`'s documents: they load only from their own keyed directory.
     pub(super) fn ext_csp(&self, key: &str, id: &str) -> String {
-        ext_html_csp(&self.allowed_origins, &format!("{key}/{id}"))
+        ext_html_csp(&self.allowed_origins, key, &format!("{key}/{id}"))
     }
 
     /// `rest`: `<id>/<asset path>`, what follows the key in an `/ext/` address.

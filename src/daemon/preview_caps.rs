@@ -59,7 +59,7 @@ impl Http {
             let Some((prefix, rest)) = split_target(&body.target) else {
                 return err(400, "invalid preview target");
             };
-            let scope = match scope_for(prefix, rest) {
+            let (scope, target) = match scope_for(prefix, rest) {
                 Ok(scope) => scope,
                 Err(resp) => return resp,
             };
@@ -81,15 +81,12 @@ impl Http {
                     issued: Instant::now(),
                 },
             );
-            json_resp(200, &json!({"url": format!("{prefix}{key}/{rest}")}))
+            json_resp(200, &json!({"url": format!("{prefix}{key}/{target}")}))
         })
     }
 
     pub(super) fn sandboxed<'a>(&self, url: &'a str) -> Sandboxed<'a> {
         let path = url.split('?').next().unwrap_or("");
-        if path == "/ext/theme.css" {
-            return Sandboxed::Theme;
-        }
         let Some((prefix, tail)) = split_target(path) else {
             return Sandboxed::Refused;
         };
@@ -99,40 +96,63 @@ impl Http {
         let Some(scope) = self.preview_caps.scope(key) else {
             return Sandboxed::Refused;
         };
+        if prefix == "/ext/" && rest == "theme.css" && matches!(scope, Scope::Ext { .. }) {
+            return Sandboxed::Theme;
+        }
         match_scope(prefix, key, rest, scope)
     }
 }
 
-fn scope_for(prefix: &str, rest: &str) -> Result<Scope, Resp> {
+fn scope_for(prefix: &str, rest: &str) -> Result<(Scope, String), Resp> {
     if prefix == "/view/" {
-        let (pane, abs) = files_api::parse_view_route(rest).ok_or_else(|| err(400, "invalid view path"))?;
-        let found = files_api::locate_pane_file(&pane, &abs)?.ok_or_else(|| err(404, "no such file"))?;
-        let directory = found.path.parent().ok_or_else(|| err(400, "invalid view directory"))?;
-        let root = preview_open::open_root(directory).ok_or_else(|| err(404, "preview directory unavailable"))?;
-        let rel = found
-            .path
-            .strip_prefix(directory)
-            .map_err(|_| err(400, "invalid preview path"))?;
-        preview_open::open_file(&root, rel).ok_or_else(|| err(404, "preview file unavailable"))?;
-        Ok(Scope::View {
+        view_scope(rest)
+    } else {
+        ext_scope(rest)
+    }
+}
+
+fn view_scope(rest: &str) -> Result<(Scope, String), Resp> {
+    let (pane, abs) = files_api::parse_view_route(rest).ok_or_else(|| err(400, "invalid view path"))?;
+    let found = files_api::locate_pane_file(&pane, &abs)?.ok_or_else(|| err(404, "no such file"))?;
+    let directory = found.path.parent().ok_or_else(|| err(400, "invalid view directory"))?;
+    let root = preview_open::open_root(directory).ok_or_else(|| err(404, "preview directory unavailable"))?;
+    let rel = found
+        .path
+        .strip_prefix(directory)
+        .map_err(|_| err(400, "invalid preview path"))?;
+    preview_open::open_file(&root, rel).ok_or_else(|| err(404, "preview file unavailable"))?;
+    let raw_pane = rest
+        .split_once('/')
+        .map(|(p, _)| p)
+        .ok_or_else(|| err(400, "invalid view path"))?;
+    let absolute = found.path.to_str().ok_or_else(|| err(400, "invalid view path"))?;
+    let target = format!("{raw_pane}/{}", encode_path(absolute.trim_start_matches('/')));
+    Ok((
+        Scope::View {
             pane,
             directory: directory.to_path_buf(),
             root: Arc::new(root),
-        })
-    } else {
-        let (id, asset) = rest.split_once('/').ok_or_else(|| err(400, "invalid extension path"))?;
-        if crate::ext::resolve_previewer_asset(id, asset).is_none() {
-            return Err(err(404, "extension asset not found"));
-        }
-        let directory = crate::ext::previewer_root(id).ok_or_else(|| err(404, "extension unavailable"))?;
-        let root = preview_open::open_root(&directory).ok_or_else(|| err(404, "extension directory unavailable"))?;
-        preview_open::open_file(&root, Path::new(asset)).ok_or_else(|| err(404, "extension asset unavailable"))?;
-        Ok(Scope::Ext {
+        },
+        target,
+    ))
+}
+
+fn ext_scope(rest: &str) -> Result<(Scope, String), Resp> {
+    let (id, asset) = rest.split_once('/').ok_or_else(|| err(400, "invalid extension path"))?;
+    if crate::ext::resolve_previewer_asset(id, asset).is_none() {
+        return Err(err(404, "extension asset not found"));
+    }
+    let directory = crate::ext::previewer_root(id).ok_or_else(|| err(404, "extension unavailable"))?;
+    let root = preview_open::open_root(&directory).ok_or_else(|| err(404, "extension directory unavailable"))?;
+    preview_open::open_file(&root, Path::new(asset)).ok_or_else(|| err(404, "extension asset unavailable"))?;
+    Ok((
+        Scope::Ext {
             id: id.to_string(),
             directory,
             root: Arc::new(root),
-        })
-    }
+        },
+        rest.to_string(),
+    ))
 }
 
 fn match_scope<'a>(prefix: &str, key: &'a str, rest: &'a str, scope: Scope) -> Sandboxed<'a> {
@@ -157,6 +177,19 @@ fn match_scope<'a>(prefix: &str, key: &'a str, rest: &'a str, scope: Scope) -> S
         }
         _ => Sandboxed::Refused,
     }
+}
+
+fn encode_path(path: &str) -> String {
+    let mut out = String::new();
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 fn split_target(target: &str) -> Option<(&str, &str)> {
@@ -267,6 +300,19 @@ impl Capabilities {
                 },
                 issued: Instant::now(),
             },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_path;
+
+    #[test]
+    fn canonical_target_encodes_url_delimiters_and_utf8() {
+        assert_eq!(
+            encode_path("dir/a #+%/한글.html"),
+            "dir/a%20%23%2B%25/%ED%95%9C%EA%B8%80.html"
         );
     }
 }

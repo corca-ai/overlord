@@ -314,9 +314,13 @@
       const bytes = await response.arrayBuffer(), blob = new Blob([bytes], { type: shownType(info) });
       const text = info.kind === 'text' ? new TextDecoder().decode(bytes) : '';
       const etag = response.headers.get('ETag') ?? '';
-      const tabUrl = opened.view === 'html' ? await grantPreview(url, viewUrl(url, pane, info.path)).catch(() => '') : '';
+      let note = '';
+      const tabUrl = opened.view === 'html' ? await grantPreview(url, viewUrl(url, pane, info.path)).catch((e: unknown) => {
+        note = `Preview assets unavailable: ${errorMessage(e)}`;
+        return '';
+      }) : '';
       if (filePreview !== opened) return;
-      filePreview = { ...opened, status: 'ready', src: URL.createObjectURL(blob), blob, text, etag, tabUrl };
+      filePreview = { ...opened, status: 'ready', src: URL.createObjectURL(blob), blob, text, etag, tabUrl, note };
     } catch (e) {
       if (filePreview === opened) filePreview = { ...opened, status: 'failed', note: request.signal.aborted ? 'Timed out' : errorMessage(e) };
     } finally { clearTimeout(timeout); if (loading === request) loading = null; }

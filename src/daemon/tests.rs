@@ -426,6 +426,20 @@ mod preview_requests {
         );
     }
 
+    #[test]
+    fn theme_requires_an_extension_capability() {
+        let http = http();
+        http.preview_caps.insert_ext("ext-key", "csv-view");
+        let protected = get(&http, "/ext/ext-key/theme.css", &[NULL]);
+        assert!(protected.starts_with("HTTP/1.1 200 "), "{protected}");
+        for path in ["/ext/theme.css", "/ext/stale/theme.css"] {
+            let refused = get(&http, path, &[NULL]);
+            assert!(refused.starts_with("HTTP/1.1 403 "), "{refused}");
+        }
+        http.preview_caps.expire("ext-key");
+        assert!(get(&http, "/ext/ext-key/theme.css", &[NULL]).starts_with("HTTP/1.1 403 "));
+    }
+
     fn fixture() -> std::path::PathBuf {
         let root = std::env::temp_dir().join(format!("overlord-preview-cap-{}", std::process::id()));
         let allowed = root.join("allowed");

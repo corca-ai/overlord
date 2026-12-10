@@ -639,6 +639,13 @@ body.split-resizing iframe {
   line-height: 1.4;
   outline: none;
 }
+.preview-warning {
+  flex: none;
+  margin: 0;
+  padding: calc(var(--st) + 44px) 12px 8px;
+  background: var(--surface);
+  color: var(--fg);
+}
 .file-preview header {
   position: absolute;
   top: calc(var(--st) + 6px);
