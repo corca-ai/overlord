@@ -518,3 +518,59 @@ test('cancel() during an in-flight send does not strand new input, and explicit 
     f.controller.destroy();
   }
 });
+
+test('a single transient failure retries fast instead of freezing typing for 300ms', async () => {
+  const attempts: number[] = [];
+  const t0 = performance.now();
+  const node = new Input();
+  const controller = terminalInput(node as unknown as HTMLTextAreaElement, {
+    enabled: () => true,
+    send: () => {
+      attempts.push(performance.now() - t0);
+      return Promise.resolve(attempts.length === 1 ? ('retry' as const) : true);
+    },
+    focus: () => {},
+    composition: () => {},
+  });
+  try {
+    controller.text('a');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(attempts.length, 2, 'the failed command is retried');
+    assert.ok(attempts[1]! < 250, `second attempt lands quickly, got ${attempts[1]}ms`);
+  } finally {
+    controller.destroy();
+  }
+});
+
+test('virtual-keyboard text is shown at once, but control bytes and long pastes are not', async () => {
+  const f = fixture();
+  try {
+    f.controller.text('x');
+    await pause();
+    assert.deepEqual(f.echoes, ['x'], 'plain text is reported for immediate display');
+    f.controller.text('');
+    f.controller.text('🙂');
+    await pause();
+    assert.deepEqual(f.echoes, ['x', '🙂']);
+    f.controller.text('\x1b;');
+    f.controller.text('\x7f');
+    f.controller.text('a'.repeat(40));
+    await pause();
+    assert.equal(f.echoes.length, 2, 'escape/control bytes and long pastes stay off the display');
+  } finally {
+    f.controller.destroy();
+  }
+});
+
+test('text that never queues is never shown on screen', async () => {
+  const f = fixture();
+  try {
+    f.offline();
+    f.controller.text('x');
+    await pause();
+    assert.deepEqual(f.commands, [], 'nothing is sent while input is disabled');
+    assert.deepEqual(f.echoes, [], 'nothing is shown for text that never queued');
+  } finally {
+    f.controller.destroy();
+  }
+});

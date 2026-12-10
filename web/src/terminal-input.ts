@@ -10,8 +10,9 @@ interface Options {
   releaseControl?: () => void;
   send: (command: TerminalCommand, id: string) => Promise<SendResult>;
   focus: (focused: boolean) => void;
-  /** `text`: what the IME is still composing. `sent`: IME text handed to the
-   * terminal just now, which the screen will not show until its echo arrives. */
+  /** `text`: what the IME is still composing. `sent`: text just handed to the
+   * terminal, which the screen will not show until its echo arrives; where the
+   * terminal never echoes (password prompts), it stays visible briefly. */
   composition: (text: string, sent?: string) => void;
   /** Called with the number of buffered inputs when retrying after a transient failure (0 once flushed). */
   onQueue?: (count: number) => void;
@@ -37,6 +38,14 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   Tab: 'Tab',
 };
 const SENTINEL = '\u200b';
+// Escape and control bytes are keys, not display text; keep them off the echo overlay.
+const hasControlChars = (text: string): boolean => {
+  for (const c of text) {
+    const point = c.codePointAt(0) ?? 0;
+    if (point < 0x20 || point === 0x7f) return true;
+  }
+  return false;
+};
 // C0 control bytes; keep IME text and literal paste intact.
 export const controlText = (text: string): string =>
   Array.from(text, (c) => {
@@ -145,10 +154,10 @@ class TerminalInputController {
     this.node.setSelectionRange(1, 1);
   }
 
-  private enqueue(command: TerminalCommand, done?: (sent: boolean) => void): void {
+  private enqueue(command: TerminalCommand, done?: (sent: boolean) => void): boolean {
     if (this.disposed || this.failed || !this.options.enabled()) {
       done?.(false);
-      return;
+      return false;
     }
     // Coalesce adjacent committed text only into an unattempted tail item so a
     // retried command's payload and idempotency key stay immutable.
@@ -157,17 +166,21 @@ class TerminalInputController {
       last.command.text += (command as { text: string }).text;
     } else if (this.queue.length >= MAX_QUEUE) {
       done?.(false);
-      return;
+      return false;
     } else {
       this.queue.push({ id: `${this.sessionPrefix}-${++this.seq}`, command, done });
     }
     if (this.buffered > 0) this.reportQueue(this.queue.length);
     if (!this.retryTimer) void this.drain();
+    return true;
   }
 
   private scheduleRetry(): void {
     this.reportQueue(this.queue.length);
-    const delay = Math.min(2000, 300 * 2 ** Math.min(this.retries++, 3));
+    // Retry one transient failure quickly: it is usually one dropped packet,
+    // and waiting on it freezes fast typing mid-word. Later failures back off.
+    const delay = Math.min(2000, this.retries === 0 ? 50 : 300 * 2 ** Math.min(this.retries - 1, 3));
+    this.retries++;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
       void this.drain();
@@ -244,8 +257,9 @@ class TerminalInputController {
         submit: false,
         raw: true,
       });
-    // Only plain IME text is reported as sent: ordinary typing may never echo
-    // (passwords, shortcuts), and control input or a replacement is not text to show.
+    // Only IME text on this path is reported as sent: ordinary typing may never
+    // echo (passwords, shortcuts), and control input or a replacement is not
+    // text to show. The virtual keyboard reports in text() instead.
     const sent = this.composed && !ctrl && old.length === common ? text : '';
     this.composed = false;
     this.previous = next;
@@ -271,7 +285,7 @@ class TerminalInputController {
     return this.sendKey(k);
   };
 
-  readonly text = (value: string, ime = false): void => {
+  readonly text = (value: string): void => {
     if (!value || this.composing) return;
     if (this.failed) {
       this.failed = false;
@@ -281,8 +295,11 @@ class TerminalInputController {
     const ctrl = this.consumeControl();
     const parts = graphemes(value);
     const out = ctrl && parts.length ? controlText(parts[0]!) + parts.slice(1).join('') : value;
-    this.enqueue({ text: out, submit: false, raw: true });
-    if (ime && !ctrl) this.options.composition('', out);
+    const queued = this.enqueue({ text: out, submit: false, raw: true });
+    // Show plain text at once instead of waiting for its echo round trip: the
+    // screen draws it like the terminal's preedit and clears it when the echo
+    // arrives. Escape/control bytes and long pastes are not display text.
+    if (queued && !ctrl && !hasControlChars(out) && graphemes(out).length <= 32) this.options.composition('', out);
     this.reset();
   };
 
@@ -461,6 +478,7 @@ export function terminalInput(
   flush: () => void;
   shifted: () => boolean;
   key: (key: string) => Promise<boolean>;
+  // Callers still pass `ime`, but immediate display no longer depends on it.
   text: (value: string, ime?: boolean) => void;
 } {
   const ctl = new TerminalInputController(node, options);
