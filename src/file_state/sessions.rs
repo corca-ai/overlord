@@ -65,6 +65,22 @@ pub(super) fn claude_task(log: Option<&Log>, state: Option<&State>) -> Option<Ta
     task
 }
 
+/// Claude Code keeps its status busy after a turn while a background agent or a teammate
+/// still runs, though it waits for a new message like an idle one. Its transcript tells:
+/// the main chain ended with the turn's final answer, and the status has not changed
+/// since. A status written later is that of a turn the transcript does not show yet.
+pub(super) fn claude_between_turns(state: &mut Option<State>, log: Option<&Log>) {
+    if let Some(state) = state
+        .as_mut()
+        .filter(|s| s.kind == "working" && s.source == "claude_session")
+        && let Some(ended) = log.and_then(|l| l.turn_ended).filter(|ended| state.since <= *ended)
+    {
+        state.kind = "idle";
+        state.since = ended;
+        state.source = "claude_turn_ended";
+    }
+}
+
 fn parse_claude_state(v: &Value, start: u64, session_id: &Option<String>) -> Option<State> {
     let kind = match v["status"].as_str()? {
         "busy" | "working" | "running" | "thinking" => "working",

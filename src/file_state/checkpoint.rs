@@ -35,6 +35,8 @@ pub(super) struct Checkpoint {
     pub(super) activity: Option<String>,
     pub(super) state: Option<(String, u64)>,
     pub(super) task: Option<Task>,
+    #[serde(default)]
+    pub(super) turn_ended: Option<u64>,
     pub(super) turn_id: Option<String>,
     pub(super) questions: Value,
     #[serde(default)]
@@ -134,6 +136,7 @@ impl Log {
             activity: self.activity.clone(),
             state: self.state.as_ref().map(|s| (s.kind.into(), s.since)),
             task: self.task.clone(),
+            turn_ended: self.turn_ended,
             turn_id: self.turn_id.clone(),
             questions: serde_json::to_value(&self.questions).ok()?,
             recent_links: self.recent_links.clone(),
@@ -164,6 +167,7 @@ impl Log {
             state,
             task: c.task,
             last_stop_error: false,
+            turn_ended: c.turn_ended,
             turn_id: c.turn_id,
             questions: serde_json::from_value(c.questions).ok()?,
             recent_links: c.recent_links,
