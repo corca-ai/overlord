@@ -17,7 +17,7 @@ self.addEventListener('push', (e) => {
   let data = { title: 'Overlord', body: 'Agent update', url: '/', tag: 'overlord' };
   try { if (e.data) data = { ...data, ...e.data.json() }; } catch {}
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-    if (data.tag !== 'overlord:test' && list.some((c) => c.visibilityState === 'visible')) return;
+    if (!data.external && data.tag !== 'overlord:test' && list.some((c) => c.visibilityState === 'visible')) return;
     return self.registration.showNotification(data.title, {
       body: data.body,
       icon: '/icon-180.png',
@@ -35,7 +35,7 @@ self.addEventListener('notificationclick', (e) => {
     for (const c of list) {
       if ('focus' in c) {
         return c.focus().then((focused) =>
-          'navigate' in focused ? focused.navigate(target).catch(() => focused) : focused
+          'navigate' in focused ? focused.navigate(target).catch(() => self.clients.openWindow(target)) : self.clients.openWindow(target)
         );
       }
     }

@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+fn external_send_distinguishes_rejection_and_uncertain_delivery() {
+    let mut result = SendResult {
+        not_attempted: 5,
+        ..SendResult::default()
+    };
+    assert!(!account_delivery(&mut result, Ok((201, String::new()))));
+    assert!(account_delivery(&mut result, Ok((410, String::new()))));
+    assert!(!account_delivery(&mut result, Ok((503, String::new()))));
+    assert!(!account_delivery(&mut result, Err("timeout".into())));
+    assert_eq!(
+        (result.sent, result.rejected, result.unknown, result.not_attempted),
+        (1, 1, 2, 1)
+    );
+}
+
+#[test]
+fn targeted_push_selects_only_registered_endpoints_once() {
+    let sub = |endpoint: &str| Subscription {
+        endpoint: endpoint.into(),
+        p256dh: String::new(),
+        auth: String::new(),
+    };
+    let subs = vec![sub("one"), sub("two")];
+    let selected_endpoints = vec!["one".into(), "one".into(), "missing".into()];
+    assert_eq!(
+        selected(&subs, Some(&selected_endpoints))
+            .map(|s| s.endpoint.as_str())
+            .collect::<Vec<_>>(),
+        vec!["one"]
+    );
+    assert_eq!(selected(&subs, Some(&[])).count(), 0);
+    assert_eq!(selected(&subs, None).count(), 2);
+}
+
 fn snap(state: &str, pending: u64, bell: u64, preview: &str) -> PaneSnapshot {
     PaneSnapshot {
         agent: "claude".into(),
