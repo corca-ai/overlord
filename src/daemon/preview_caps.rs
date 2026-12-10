@@ -161,7 +161,7 @@ fn match_scope<'a>(prefix: &str, key: &'a str, rest: &'a str, scope: Scope) -> S
             let Some((asked_pane, abs)) = files_api::parse_view_route(rest) else {
                 return Sandboxed::Refused;
             };
-            if asked_pane != pane || !relative_path(Path::new(&abs), &directory).is_some() {
+            if asked_pane != pane || relative_path(Path::new(&abs), &directory).is_none() {
                 return Sandboxed::Refused;
             }
             Sandboxed::View(key, rest)
