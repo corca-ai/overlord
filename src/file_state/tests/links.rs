@@ -1,5 +1,5 @@
 use crate::file_state::RecentLink;
-use crate::file_state::links::{extract_from_event_tools, extract_from_text, push_recent, sanitize_links};
+use crate::file_state::links::{extract_from_event_tools, extract_from_text, push_recent, sanitize_links_with_roots};
 use serde_json::json;
 
 #[test]
@@ -117,7 +117,7 @@ fn sanitize_links_validates_files_urls_dedups_and_caps_at_ten() {
     ];
     raw.extend((0..12).map(|i| link("url", &format!("https://example.com/{i}"))));
 
-    let cleaned = sanitize_links(&dir.to_string_lossy(), &raw);
+    let cleaned = sanitize_links_with_roots(&dir.to_string_lossy(), &raw, std::slice::from_ref(&dir));
     assert_eq!(cleaned.len(), 10);
     assert_eq!(cleaned[0], link("file", "IFC 기반 메모리.md"));
     assert!(cleaned.iter().all(|l| l.target != "missing.md"));

@@ -4,6 +4,7 @@
 //! no index, nothing kept.
 use std::fs::File;
 use std::io::Read;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 /// Images and PDFs are shown as they are; HTML is served as text (rendered in a
@@ -12,10 +13,7 @@ const BINARY_LIMIT: u64 = 16 * 1024 * 1024;
 const HTML_LIMIT: u64 = 32 * 1024 * 1024;
 const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
 
-/// `guarded`: source and configuration files. Outside the agent's own directory
-/// they are served only from paths without a hidden component, which keeps
-/// credentials (`~/.ssh`, `~/.codex/auth.json`, `~/.config/…`) out of reach,
-/// or from under a directory listed in `OVERLORD_FILE_ROOTS`.
+/// File metadata and size limit. Configured roots restrict all file kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kind {
     pub name: &'static str,
@@ -78,6 +76,8 @@ pub struct Found {
     pub path: PathBuf,
     pub size: u64,
     pub kind: Kind,
+    file: Option<File>,
+    writable: bool,
 }
 impl Found {
     pub fn previewable(&self) -> bool {
@@ -85,35 +85,31 @@ impl Found {
     }
 }
 
-/// `OVERLORD_FILE_ROOTS`: absolute directories, separated like `PATH`, under which
-/// guarded files are served although the path has a hidden component. None by default.
-fn extra_roots() -> Vec<PathBuf> {
+/// Absolute directories, separated like `PATH`, under which files may be served.
+pub(crate) fn extra_roots() -> Vec<PathBuf> {
     std::env::var_os("OVERLORD_FILE_ROOTS")
         .map(|list| std::env::split_paths(&list).collect())
         .unwrap_or_default()
 }
 
-/// Whether `path`, already canonical, lies under one of `roots`. A root is compared in
-/// its canonical form, so a link inside a root that leads out of it admits nothing.
-fn under_root(path: &Path, roots: &[PathBuf]) -> bool {
-    roots
-        .iter()
-        .filter(|root| root.is_absolute())
-        .filter_map(|root| std::fs::canonicalize(root).ok())
-        .any(|root| path.starts_with(root))
-}
-
 /// The existing regular file that `name` refers to when written in a terminal
 /// whose working directory is `cwd`: absolute, `~/…`, or relative to `cwd`.
 pub fn locate(cwd: &Path, home: Option<&Path>, name: &str) -> Option<Found> {
+    if std::env::var_os("OVERLORD_FILE_ROOTS").is_none() {
+        return locate_legacy(cwd, home, name);
+    }
     locate_with(cwd, home, name, &extra_roots())
 }
 
-/// The existing regular file at the absolute path `name`, for an address that names
-/// no terminal. There is no working directory to resolve a relative name or `~/`
-/// against, and none whose hidden directories are the agent's own: a guarded file on a
-/// hidden path is served only under a directory listed in `OVERLORD_FILE_ROOTS`.
+/// The existing regular file named by an absolute path under a configured root.
 pub fn locate_absolute(name: &str) -> Option<Found> {
+    if std::env::var_os("OVERLORD_FILE_ROOTS").is_none() {
+        let path = Path::new(name);
+        if !nameable(name) || !path.is_absolute() {
+            return None;
+        }
+        return legacy_admit(path.to_path_buf(), kind(path)?, None);
+    }
     locate_absolute_with(name, &extra_roots())
 }
 
@@ -122,14 +118,14 @@ fn locate_absolute_with(name: &str, roots: &[PathBuf]) -> Option<Found> {
     if !nameable(name) || !path.is_absolute() {
         return None;
     }
-    admit(path.to_path_buf(), kind(path)?, None, roots)
+    admit(path.to_path_buf(), kind(path)?, roots)
 }
 
 fn nameable(name: &str) -> bool {
     !name.is_empty() && name.len() <= 4096 && !name.contains('\0')
 }
 
-fn locate_with(cwd: &Path, home: Option<&Path>, name: &str, roots: &[PathBuf]) -> Option<Found> {
+pub(crate) fn locate_with(cwd: &Path, home: Option<&Path>, name: &str, roots: &[PathBuf]) -> Option<Found> {
     if !nameable(name) {
         return None;
     }
@@ -138,13 +134,23 @@ fn locate_with(cwd: &Path, home: Option<&Path>, name: &str, roots: &[PathBuf]) -
         Some(rest) => home?.join(rest),
         None => cwd.join(name), // an absolute name replaces `cwd`
     };
-    admit(path, asked, std::fs::canonicalize(cwd).ok().as_deref(), roots)
+    admit(path, asked, roots)
 }
 
-/// The file at `path` if it is of the kind `asked` for and may be served: `project` is
-/// the directory whose hidden paths are the agent's own, when there is one.
-fn admit(path: PathBuf, asked: Kind, project: Option<&Path>, roots: &[PathBuf]) -> Option<Found> {
-    // A link named like a picture must not hand out another kind of file.
+// Preserve upstream behavior when no roots are configured.
+fn locate_legacy(cwd: &Path, home: Option<&Path>, name: &str) -> Option<Found> {
+    if !nameable(name) {
+        return None;
+    }
+    let asked = kind(Path::new(name))?;
+    let path = match name.strip_prefix("~/") {
+        Some(rest) => home?.join(rest),
+        None => cwd.join(name),
+    };
+    legacy_admit(path, asked, std::fs::canonicalize(cwd).ok().as_deref())
+}
+
+fn legacy_admit(path: PathBuf, asked: Kind, project: Option<&Path>) -> Option<Found> {
     let path = std::fs::canonicalize(path).ok()?;
     let actual = kind(&path).filter(|k| k.name == asked.name)?;
     if actual.guarded {
@@ -153,24 +159,81 @@ fn admit(path: PathBuf, asked: Kind, project: Option<&Path>, roots: &[PathBuf]) 
                 .to_str()
                 .is_none_or(|name| name.starts_with('.') && name != "." && name != "..")
         });
-        if hidden && !project.is_some_and(|project| path.starts_with(project)) && !under_root(&path, roots) {
+        if hidden && !project.is_some_and(|project| path.starts_with(project)) {
             return None;
         }
     }
     let meta = std::fs::metadata(&path).ok()?;
     meta.is_file().then_some(Found {
-        kind: actual,
-        size: meta.len(),
         path,
+        size: meta.len(),
+        kind: actual,
+        file: None,
+        writable: false,
     })
 }
 
-/// The file's bytes, or `None` when it is (or has grown) too large to preview.
+/// Admit only names below a configured root and retain the opened file. Every
+/// component is traversed without following symlinks, including after validation.
+fn admit(path: PathBuf, asked: Kind, roots: &[PathBuf]) -> Option<Found> {
+    let path = crate::rooted::normalized(&path)?;
+    for root in roots {
+        let Some(root) = crate::rooted::normalized(root) else {
+            continue;
+        };
+        let Ok(relative) = path.strip_prefix(&root) else {
+            continue;
+        };
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        let Some((file, writable)) = open_file(&root, relative) else {
+            continue;
+        };
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        return Some(Found {
+            path,
+            kind: asked,
+            size: meta.len(),
+            file: Some(file),
+            writable,
+        });
+    }
+    None
+}
+
+fn open_file(root: &Path, relative: &Path) -> Option<(File, bool)> {
+    match crate::rooted::open(root, relative, libc::O_RDWR | libc::O_NONBLOCK) {
+        Ok(file) => Some((file, true)),
+        Err(_) => crate::rooted::open(root, relative, libc::O_RDONLY | libc::O_NONBLOCK)
+            .ok()
+            .map(|file| (file, false)),
+    }
+}
+
+/// Reads from the admitted descriptor, even if its name is subsequently replaced.
 pub fn read(found: &Found) -> std::io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
-    File::open(&found.path)?
-        .take(found.kind.limit + 1)
-        .read_to_end(&mut bytes)?;
+    let Some(file) = &found.file else {
+        File::open(&found.path)?
+            .take(found.kind.limit + 1)
+            .read_to_end(&mut bytes)?;
+        return Ok((bytes.len() as u64 <= found.kind.limit).then_some(bytes));
+    };
+    let mut offset = 0;
+    let mut chunk = [0; 8192];
+    while offset <= found.kind.limit {
+        let remaining = (found.kind.limit + 1 - offset).min(chunk.len() as u64) as usize;
+        let n = file.read_at(&mut chunk[..remaining], offset)?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        offset += n as u64;
+    }
     Ok((bytes.len() as u64 <= found.kind.limit).then_some(bytes))
 }
 
@@ -219,7 +282,17 @@ pub fn write(
             return Err(WriteError::Conflict(current));
         }
     }
-    std::fs::write(&found.path, bytes).map_err(|e| WriteError::Invalid(e.to_string()))?;
+    let Some(file) = &found.file else {
+        std::fs::write(&found.path, bytes).map_err(|e| WriteError::Invalid(e.to_string()))?;
+        return Ok((bytes.len() as u64, etag(bytes)));
+    };
+    if !found.writable {
+        return Err(WriteError::Invalid("file is not writable".into()));
+    }
+    file.write_all_at(bytes, 0)
+        .map_err(|e| WriteError::Invalid(e.to_string()))?;
+    file.set_len(bytes.len() as u64)
+        .map_err(|e| WriteError::Invalid(e.to_string()))?;
     Ok((bytes.len() as u64, etag(bytes)))
 }
 
@@ -260,7 +333,12 @@ mod tests {
         }
 
         fn find(&self, name: &str) -> Option<Found> {
-            locate(&self.cwd, Some(&self.home), name)
+            locate_with(
+                &self.cwd,
+                Some(&self.home),
+                name,
+                &[self.cwd.clone(), self.home.clone()],
+            )
         }
     }
 
@@ -271,7 +349,25 @@ mod tests {
     }
 
     #[test]
-    fn only_existing_images_and_documents_are_found_wherever_the_terminal_names_them() {
+    fn unset_roots_preserve_legacy_file_admission_and_symlinks() {
+        use std::os::unix::fs::symlink;
+        let f = Fixture::new();
+        f.write(&f.cwd, ".local/config.json", b"project");
+        f.write(&f.home, ".private/config.json", b"secret");
+        f.write(&f.home, "shots/readme.txt", b"visible");
+        symlink(f.home.join("shots/readme.txt"), f.cwd.join("link.txt")).unwrap();
+        let find = |name| locate_legacy(&f.cwd, Some(&f.home), name);
+        assert_eq!(read(&find(".local/config.json").unwrap()).unwrap().unwrap(), b"project");
+        assert!(find("~/.private/config.json").is_none());
+        let linked = find("link.txt").unwrap();
+        assert_eq!(linked.path, f.home.join("shots/readme.txt"));
+        assert_eq!(read(&linked).unwrap().unwrap(), b"visible");
+        assert!(write(&linked, "updated", None, true).is_ok());
+        assert_eq!(std::fs::read(f.home.join("shots/readme.txt")).unwrap(), b"updated");
+    }
+
+    #[test]
+    fn configured_roots_allow_supported_files() {
         let f = Fixture::new();
         for (path, bytes) in [
             ("docs/plan.md", &b"# plan"[..]),
@@ -371,8 +467,8 @@ mod tests {
         let find = |name: &str, roots: &[PathBuf]| locate_absolute_with(name, roots);
         // Inside a listed root, and where no guard applies: no hidden component, or not a guarded kind.
         assert!(find(&at(&f.home, ".cache/app/run.log"), &root).is_some());
-        assert!(find(&at(&f.cwd, "src/main.rs"), &[]).is_some());
-        assert!(find(&at(&f.home, ".cache/app/shot.png"), &[]).is_some());
+        assert!(find(&at(&f.cwd, "src/main.rs"), &[]).is_none());
+        assert!(find(&at(&f.home, ".cache/app/shot.png"), &[]).is_none());
         // A guarded kind on a hidden path: outside the root, a link out of it, or no root at all.
         // A terminal's own directory would have admitted the last one; here there is none.
         for (refused, roots) in [
@@ -389,18 +485,18 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_root_is_canonical_and_a_relative_or_missing_one_admits_nothing() {
+    fn symlink_relative_and_missing_roots_admit_nothing() {
         let (f, _) = rooted();
         std::os::unix::fs::symlink(f.home.join(".cache/app"), f.home.join("linked-root")).unwrap();
         let find = |roots: &[PathBuf]| locate_with(&f.cwd, Some(&f.home), "~/.cache/app/run.log", roots);
-        assert!(find(&[f.home.join("linked-root")]).is_some());
+        assert!(find(&[f.home.join("linked-root")]).is_none());
         for useless in [PathBuf::from(".cache/app"), PathBuf::new(), f.home.join(".cache/none")] {
             assert!(find(std::slice::from_ref(&useless)).is_none(), "{useless:?}");
         }
     }
 
     #[test]
-    fn guarded_source_files_allow_project_hidden_dirs_and_block_external_hidden_paths() {
+    fn configured_roots_include_hidden_files() {
         let f = Fixture::new();
         for (base, path) in [
             (&f.cwd, "src/main.rs"),
@@ -422,14 +518,13 @@ mod tests {
             let file = f.find(found).expect(found);
             assert_eq!((file.kind.name, file.kind.guarded), ("text", true), "{found}");
         }
-        for refused in ["~/.ssh/config.json", "~/.codex/auth.json", "~/other/.cache/x.toml"] {
-            assert!(f.find(refused).is_none(), "{refused}");
+        for allowed in ["~/.ssh/config.json", "~/.codex/auth.json", "~/other/.cache/x.toml"] {
+            assert!(f.find(allowed).is_some(), "{allowed}");
         }
-        assert!(f.find(f.home.join(".codex/auth.json").to_str().unwrap()).is_none());
     }
 
     #[test]
-    fn guarded_symlinks_and_unguarded_images_in_hidden_dirs() {
+    fn symlinks_are_refused_and_hidden_files_in_roots_are_allowed() {
         let f = Fixture::new();
         f.write(&f.home, ".codex/auth.json", b"x");
         // Not by a harmless-looking name either: the guard is on where the link leads.
@@ -443,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn symlinks_follow_matching_kinds_and_reject_mismatched_or_unserved_targets() {
+    fn symlinks_and_unsupported_targets_are_refused() {
         let f = Fixture::new();
         f.write(&f.cwd, "docs/plan.md", b"# plan");
         f.write(&f.cwd, "page.html", b"<script>alert(1)</script>");
@@ -459,7 +554,7 @@ mod tests {
             "an image name must not yield a document"
         );
         assert!(f.find("folder.pdf").is_none());
-        assert_eq!(f.find("alias.txt").unwrap().path, f.cwd.join("docs/plan.md"));
+        assert!(f.find("alias.txt").is_none());
     }
 
     #[test]
@@ -480,6 +575,30 @@ mod tests {
         let found = f.find("report.html").unwrap();
         assert!(found.previewable());
         assert_eq!(found.kind.mime, "text/plain; charset=utf-8");
+    }
+
+    #[test]
+    fn admitted_handle_survives_replacement_without_reading_or_writing_symlink_target() {
+        let f = Fixture::new();
+        f.write(&f.cwd, "safe.txt", b"safe");
+        f.write(&f.home, "outside.txt", b"secret");
+        let found = locate_with(&f.cwd, Some(&f.home), "safe.txt", std::slice::from_ref(&f.cwd)).unwrap();
+        std::fs::rename(f.cwd.join("safe.txt"), f.cwd.join("moved.txt")).unwrap();
+        std::os::unix::fs::symlink(f.home.join("outside.txt"), f.cwd.join("safe.txt")).unwrap();
+        assert_eq!(read(&found).unwrap().unwrap(), b"safe");
+        assert!(write(&found, "changed", None, false).is_ok());
+        assert_eq!(std::fs::read(f.home.join("outside.txt")).unwrap(), b"secret");
+        assert!(locate_with(&f.cwd, Some(&f.home), "safe.txt", std::slice::from_ref(&f.cwd)).is_none());
+    }
+
+    #[test]
+    fn every_file_kind_requires_a_root() {
+        let f = Fixture::new();
+        for name in ["x.txt", "x.png", "x.html", "x.rs"] {
+            f.write(&f.cwd, name, b"data");
+            assert!(locate_with(&f.cwd, Some(&f.home), name, &[]).is_none());
+            assert!(locate_with(&f.cwd, Some(&f.home), name, std::slice::from_ref(&f.cwd)).is_some());
+        }
     }
 
     #[test]
