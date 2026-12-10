@@ -706,6 +706,20 @@ body.split-resizing iframe {
   padding: 0;
   justify-content: center;
 }
+@media (pointer: coarse) {
+  .file-preview footer a,
+  .file-preview footer button,
+  .file-banner button {
+    min-height: 44px;
+  }
+  .file-preview footer .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .file-close {
+    min-width: 44px;
+  }
+}
 .file-preview footer button.active {
   background: oklch(0.32 0.06 250);
   color: var(--work);
@@ -1120,6 +1134,17 @@ body.split-resizing iframe {
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--dim);
+}
+/* A table takes the width its text asks for and scrolls sideways, rather than
+   narrow columns breaking inside words; a cell of prose still wraps. */
+.markdown table {
+  width: max-content;
+  min-width: 100%;
+}
+.markdown th,
+.markdown td {
+  max-width: 22em;
+  overflow-wrap: break-word;
 }
 .markdown th:first-child,
 .markdown td:first-child {

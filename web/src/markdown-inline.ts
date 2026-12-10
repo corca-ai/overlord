@@ -7,6 +7,7 @@ export type Inline =
   | { t: 'math'; v: string; display?: boolean }
   | { t: 'strong' | 'em' | 'del'; c: Inline[] }
   | { t: 'link'; href: string; c: Inline[] }
+  | { t: 'file'; path: string; line: number; c: Inline[] }
   | { t: 'wikilink'; target: string; label: string }
   | { t: 'br' };
 
@@ -164,14 +165,33 @@ function readCodeSpan(source: string, i: number, budget: Budget, push: (node: In
   return end + ticks.length;
 }
 
+/** A link target that names a file of the host rather than an address: no scheme, and
+ *  more than an anchor of this page. `#L12` names a line; any other fragment is dropped. */
+export function fileTarget(target: string): { path: string; line: number } | null {
+  if (!target || target.startsWith('#') || target.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(target)) return null;
+  const hash = target.indexOf('#'),
+    raw = hash < 0 ? target : target.slice(0, hash),
+    line = Number(/^#L(\d+)/.exec(hash < 0 ? '' : target.slice(hash))?.[1] ?? 0);
+  let path = raw;
+  try {
+    path = decodeURIComponent(raw);
+  } catch {
+    // Not percent-encoded after all: the name as written.
+  }
+  return path ? { path, line } : null;
+}
+
 function pushLinkOrImage(ctx: InlineCtx, item: { image: boolean; label: string; target: string }): void {
   const { image, label, target } = item;
-  const href = webUrl(target);
-  // An image is not fetched: its description stands in for it. A link that
-  // is not a web address keeps its text only.
-  if (image) ctx.push(text(label ? `[${label}]` : '[image]'));
-  else if (href) ctx.push({ t: 'link', href, c: readInline(label, ctx.budget, ctx.depth + 1) });
-  else for (const node of readInline(label, ctx.budget, ctx.depth + 1)) ctx.push(node);
+  const href = image ? null : webUrl(target),
+    file = href ? null : fileTarget(target);
+  // An image is not fetched: its description stands in for it, and opens the file
+  // when the host has it. A link that is neither a web address nor a file keeps its text only.
+  const shown = (): Inline[] =>
+    image ? [text(label ? `[${label}]` : '[image]')] : readInline(label, ctx.budget, ctx.depth + 1);
+  if (href) ctx.push({ t: 'link', href, c: shown() });
+  else if (file) ctx.push({ t: 'file', ...file, c: shown() });
+  else for (const node of shown()) ctx.push(node);
 }
 
 function tryWikilink(ctx: InlineCtx, i: number): number {
@@ -200,7 +220,8 @@ function tryLinkOrImage(ctx: InlineCtx, i: number): number {
   const end = closing(source, close + 1, ['(', ')'], budget);
   if (end <= 0) return -1;
   const label = source.slice(open + 1, close),
-    target = /^\s*<?([^\s>]*)>?/.exec(source.slice(close + 2, end))?.[1] ?? '';
+    found = /^\s*(?:<([^>\n]*)>|([^\s>]*))/.exec(source.slice(close + 2, end)),
+    target = found?.[1] ?? found?.[2] ?? '';
   pushLinkOrImage(ctx, { image, label, target });
   return end + 1;
 }

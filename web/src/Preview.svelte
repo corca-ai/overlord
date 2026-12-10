@@ -7,11 +7,12 @@
   import { mountMermaidDiagram, mountSvgElement, renderMathSvg } from './md-render';
   import { attachImageZoom, FIT, type Zoom } from './zoom';
   import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
-  import { previewScrolls, type SaveResult, type Shown } from './files';
+  import { baseName, PREVIEW_DOC_EXT, previewScrolls, type SaveResult, type Shown } from './files';
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import type { EditorHandle } from './cm-editor';
   import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
   import ExtPreviewFrame from './ExtPreviewFrame.svelte';
+  import { fileSearch } from './route';
   interface Props {
     shown: Shown;
     hostUrl?: string;
@@ -22,7 +23,8 @@
     onclose: () => void;
     onsave?: (path: string, content: string, expectedEtag?: string, force?: boolean) => Promise<SaveResult>;
     onreload?: (path: string) => Promise<{ text: string; etag: string }>;
-    onopenfile?: (path: string, startPreview?: boolean) => void;
+    /** Resolves `false` when the host has no such file; the panel then says so. */
+    onopenfile?: (path: string, startPreview?: boolean, line?: number) => void | Promise<boolean>;
     oneditor?: (handle: EditorHandle | null) => void;
     oneditmode?: (active: boolean) => void;
     onpreviewchange?: (previewing: boolean) => void;
@@ -54,7 +56,8 @@
   const canTogglePreview = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed || extFrameUrl !== null));
   const editing = $derived(editable && !previewing);
   const dirty = $derived(editable && draft !== savedText);
-  const rendered = $derived(!extRendered && shown.view === 'markdown' && ready && previewing ? parseMarkdown(draft) : null);
+  // Not before the text has arrived: the place a document was left at is restored when its body mounts, which needs the text to scroll.
+  const rendered = $derived(!extRendered && shown.view === 'markdown' && ready && previewing && draft ? parseMarkdown(draft) : null);
   const htmlRendered = $derived(!extRendered && shown.view === 'html' && ready && previewing);
   const htmlSrcdoc = $derived(htmlRendered && (dirty || !shown.tabUrl) ? injectInspectShim(draft) : '');
   const textual = $derived(ready && shown.view !== 'image' && shown.view !== 'pdf' && !htmlRendered);
@@ -98,6 +101,16 @@
     const safe = resolveSafeOpenPath(withExt, shown.path, cwd) ?? (cwd ? resolveSafeOpenPath(withExt, `${cwd.replace(/\/+$/, '')}/_`, cwd) : null);
     if (safe) onopenfile?.(safe, previewing);
   }
+  /** A Markdown link to a file of the host: opened in this panel, rendered when it is a document. */
+  async function openFileLink(e: MouseEvent, path: string, line: number): Promise<void> {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || !onopenfile) return;
+    e.preventDefault();
+    if (dirty) { confirmDiscard = true; return; }
+    const safe = resolveSafeOpenPath(path, shown.path, cwd);
+    if (!safe) { flashSaveState('Outside this project', 2000); return; }
+    const found = await onopenfile(safe, line === 0 && PREVIEW_DOC_EXT.test(safe) ? previewing : undefined, line);
+    if (found === false) flashSaveState(`Not found: ${baseName(safe)}`, 2000);
+  }
   function setInspect(next: boolean, fromTerminal = false): void {
     if (!htmlRendered) { inspecting = false; return; }
     if (next) inspectRefocus = fromTerminal || document.activeElement?.id === 'terminal-input';
@@ -134,6 +147,11 @@
       document.removeEventListener('keydown', onInspectKey, true);
     };
   });
+  /** The address of a linked file beside the one shown: the same page with another `?file=`, so the link also opens in a tab of its own. */
+  const fileHref = (path: string, line: number): string => {
+    const safe = resolveSafeOpenPath(path, shown.path, cwd);
+    return safe ? `?${fileSearch({ path: safe, line, preview: line === 0 && PREVIEW_DOC_EXT.test(safe) })}` : '';
+  };
   const scrollKey = (): string => (shown.path ? `${shown.path}|${previewing ? 'p' : 'e'}` : '');
   function clearSavedScroll(): void {
     if (!shown.path) return;
@@ -348,7 +366,7 @@
   }
 </script>
 
-{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'wikilink'}<button type="button" class="md-wikilink" title={n.target} onclick={() => { openWikilink(n.target); }}>{n.label}</button>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
+{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { void openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'wikilink'}<button type="button" class="md-wikilink" title={n.target} onclick={() => { openWikilink(n.target); }}>{n.label}</button>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
 {#snippet items(list: Item[])}{#each list as item}<li class:task={item.checked !== null}>{#if item.checked !== null}<input type="checkbox" checked={item.checked} disabled />{/if}{@render blocks(item.c)}</li>{/each}{/snippet}
 {#snippet blocks(list: Block[])}{#each list as b}
   {#if b.t === 'heading'}<svelte:element this={'h' + b.level}>{@render inlines(b.c)}</svelte:element>
@@ -365,7 +383,7 @@
 {/each}{/snippet}
 
 <div class="file-preview" class:vkb-shown={touch && editing && vkbOpen} role="dialog" aria-label={shown.title} tabindex="-1" use:trackScroll>
-  <header class:hidden={headerHidden}>
+  <header class:hidden={headerHidden && !saveState}>
     <span class="file-name" title={shown.path || shown.title}>{shown.title}{#if dirty}<span class="file-dirty" aria-label="Modified"> •</span>{/if}</span>
     <span class="file-size">{saveState || shown.detail}{shown.view === 'image' && zoom.scale > 1 ? ` · ${Math.round(zoom.scale * 100)}%` : ''}</span>
   </header>

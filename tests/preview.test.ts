@@ -11,6 +11,7 @@ import {
   type FileInfo,
 } from '../web/src/files';
 import { parseInline, parseMarkdown, type Block, type Inline } from '../web/src/markdown';
+import { fileTarget } from '../web/src/markdown-inline';
 import { renderMathSvg } from '../web/src/md-render';
 import { formatPickedElement, injectInspectShim, parseInspectPick, relativePath } from '../web/src/html-inspect';
 
@@ -100,9 +101,11 @@ const inline = (nodes: readonly Inline[]): string =>
               ? '<br>'
               : n.t === 'link'
                 ? `<a ${n.href}>${inline(n.c)}</a>`
-                : n.t === 'wikilink'
-                  ? `<wiki ${n.target}>${n.label}</wiki>`
-                  : `<${n.t}>${inline(n.c)}</${n.t}>`,
+                : n.t === 'file'
+                  ? `<file ${n.path}${n.line ? `:${n.line}` : ''}>${inline(n.c)}</file>`
+                  : n.t === 'wikilink'
+                    ? `<wiki ${n.target}>${n.label}</wiki>`
+                    : `<${n.t}>${inline(n.c)}</${n.t}>`,
     )
     .join('');
 const block = (b: Block): string =>
@@ -153,7 +156,7 @@ test('inline marks: code, emphasis, links; nothing else is interpreted', () => {
     text(
       '[run](javascript:alert(1)) [file](../secret.md) [mail](mailto:a@example.com) ![shot](https://example.com/a.png) ![](x.png)',
     ),
-    'run file mail [shot] [image]',
+    'run <file ../secret.md>file</file> mail [shot] <file x.png>[image]</file>',
   );
   assert.equal(
     text('<script>alert(1)</script> <img src=x onerror=alert(1)> &lt; <b>'),
@@ -268,6 +271,23 @@ test('Obsidian wikilinks parse plain, aliased, and heading-anchored forms', () =
     'Jump to <wiki Note>Sec</wiki> or <wiki Note>Note#Top</wiki>',
   );
   assert.equal(text('Malformed [[a\nb]] and [[]] stay text'), 'Malformed [[a b]] and [[]] stay text');
+});
+
+test('Markdown links to files of the host keep their path and line; other targets keep their text', () => {
+  assert.equal(
+    text('[guide](docs/Guide.md) [abs](/repo/a.ts#L40) [sec](./b.md#usage) ![shot](img/a.png)'),
+    '<file docs/Guide.md>guide</file> <file /repo/a.ts:40>abs</file> <file ./b.md>sec</file> <file img/a.png>[shot]</file>',
+  );
+  assert.equal(
+    text('[spaced](<docs/My Guide.md>) [encoded](My%20Guide.md) [bad](100%.md)'),
+    '<file docs/My Guide.md>spaced</file> <file My Guide.md>encoded</file> <file 100%.md>bad</file>',
+  );
+  assert.equal(
+    text('[top](#top) [mail](mailto:a@example.com) [ftp](ftp://host/a) [net](//host/a) [none]()'),
+    'top mail ftp net none',
+  );
+  assert.deepEqual(fileTarget('src/a.ts#L12-L20'), { path: 'src/a.ts', line: 12 });
+  assert.equal(fileTarget('C:\\notes.md'), null);
 });
 
 test('MathJax and Pele render SVG output', async () => {

@@ -89,6 +89,9 @@ export interface Shown {
   bottom: boolean;
 }
 
+/** Documents that have a rendered view beside their source. */
+export const PREVIEW_DOC_EXT = /\.(?:md|markdown|html?)$/i;
+
 export type SaveResult = { ok: true; etag: string } | { ok: false; conflict: true; etag: string };
 
 export const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1) || path;
