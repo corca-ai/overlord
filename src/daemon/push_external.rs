@@ -236,12 +236,9 @@ mod external_push_tests {
     fn readiness_checks_the_entire_application_path() {
         let origin = Some("https://example.test");
         let check = |url, prefix| readiness(true, true, url, origin, Some(prefix))["ready"] == true;
-        assert!(!check("https://example.test/agent-company/", "/agent-company/other/"));
-        assert!(check("https://example.test/agent-company/", "/agent-company/"));
-        assert!(check(
-            "https://example.test/agent-company/repository/thread",
-            "/agent-company/"
-        ));
+        assert!(!check("https://example.test/app/", "/app/other/"));
+        assert!(check("https://example.test/app/", "/app/"));
+        assert!(check("https://example.test/app/repository/thread", "/app/"));
     }
 
     #[test]
