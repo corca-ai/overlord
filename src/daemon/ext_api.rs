@@ -2,6 +2,7 @@
 //! shared OKLCH `/ext/theme.css`, and CSP-sandboxed `/ext/<key>/<id>/...` previewer assets.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -123,13 +124,14 @@ impl Http {
         let Some((id, rel)) = rest.split_once('/') else {
             return err(404, "not found");
         };
-        let Some(file) = crate::ext::resolve_previewer_asset(id, rel) else {
+        let Some(mut file) = self.preview_caps.open_ext(key, id, std::path::Path::new(rel)) else {
             return err(404, "extension asset not found");
         };
-        let Ok(bytes) = std::fs::read(&file) else {
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() {
             return err(404, "unreadable asset");
-        };
-        let mime = mime_for(&file);
+        }
+        let mime = mime_for(std::path::Path::new(rel));
         let csp = if mime == "image/svg+xml" {
             EXT_SVG_CSP.to_string()
         } else {

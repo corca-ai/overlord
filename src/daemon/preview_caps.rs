@@ -1,7 +1,8 @@
 //! Short-lived, independently scoped capabilities for sandboxed previews.
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::fs::File;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -9,16 +10,24 @@ use serde_json::json;
 use tiny_http::Request;
 
 use super::http_util::{Resp, err, json_resp, with_mutation};
-use super::{Http, files_api};
+use super::{Http, files_api, preview_open};
 use crate::fs_util::lock;
 
 const LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
-const MAX_CAPABILITIES: usize = 2048;
+const MAX_CAPABILITIES: usize = 128;
 
 #[derive(Clone, Debug)]
 enum Scope {
-    View { pane: String, directory: PathBuf },
-    Ext { id: String },
+    View {
+        pane: String,
+        directory: PathBuf,
+        root: Arc<File>,
+    },
+    Ext {
+        id: String,
+        directory: PathBuf,
+        root: Arc<File>,
+    },
 }
 
 struct Capability {
@@ -37,7 +46,7 @@ struct Issue {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Sandboxed<'a> {
-    View(&'a str),
+    View(&'a str, &'a str),
     Ext(&'a str, &'a str),
     Theme,
     Refused,
@@ -56,8 +65,13 @@ impl Http {
             };
             let mut caps = lock(&self.preview_caps.0);
             caps.retain(|_, cap| cap.issued.elapsed() < LIFETIME);
-            if caps.len() >= MAX_CAPABILITIES {
-                return err(429, "too many previews");
+            if caps.len() >= MAX_CAPABILITIES
+                && let Some(oldest) = caps
+                    .iter()
+                    .min_by_key(|(_, cap)| cap.issued)
+                    .map(|(key, _)| key.clone())
+            {
+                caps.remove(&oldest);
             }
             let key = new_view_key();
             caps.insert(
@@ -82,12 +96,8 @@ impl Http {
         let Some((key, rest)) = tail.split_once('/') else {
             return Sandboxed::Refused;
         };
-        let scope = {
-            let caps = lock(&self.preview_caps.0);
-            match caps.get(key) {
-                Some(cap) if cap.issued.elapsed() < LIFETIME => cap.scope.clone(),
-                _ => return Sandboxed::Refused,
-            }
+        let Some(scope) = self.preview_caps.scope(key) else {
+            return Sandboxed::Refused;
         };
         match_scope(prefix, key, rest, scope)
     }
@@ -98,35 +108,49 @@ fn scope_for(prefix: &str, rest: &str) -> Result<Scope, Resp> {
         let (pane, abs) = files_api::parse_view_route(rest).ok_or_else(|| err(400, "invalid view path"))?;
         let found = files_api::locate_pane_file(&pane, &abs)?.ok_or_else(|| err(404, "no such file"))?;
         let directory = found.path.parent().ok_or_else(|| err(400, "invalid view directory"))?;
+        let root = preview_open::open_root(directory).ok_or_else(|| err(404, "preview directory unavailable"))?;
+        let rel = found
+            .path
+            .strip_prefix(directory)
+            .map_err(|_| err(400, "invalid preview path"))?;
+        preview_open::open_file(&root, rel).ok_or_else(|| err(404, "preview file unavailable"))?;
         Ok(Scope::View {
             pane,
             directory: directory.to_path_buf(),
+            root: Arc::new(root),
         })
     } else {
         let (id, asset) = rest.split_once('/').ok_or_else(|| err(400, "invalid extension path"))?;
         if crate::ext::resolve_previewer_asset(id, asset).is_none() {
             return Err(err(404, "extension asset not found"));
         }
-        Ok(Scope::Ext { id: id.to_string() })
+        let directory = crate::ext::previewer_root(id).ok_or_else(|| err(404, "extension unavailable"))?;
+        let root = preview_open::open_root(&directory).ok_or_else(|| err(404, "extension directory unavailable"))?;
+        preview_open::open_file(&root, Path::new(asset)).ok_or_else(|| err(404, "extension asset unavailable"))?;
+        Ok(Scope::Ext {
+            id: id.to_string(),
+            directory,
+            root: Arc::new(root),
+        })
     }
 }
 
 fn match_scope<'a>(prefix: &str, key: &'a str, rest: &'a str, scope: Scope) -> Sandboxed<'a> {
     match scope {
-        Scope::View { pane, directory } if prefix == "/view/" => {
+        Scope::View { pane, directory, .. } if prefix == "/view/" => {
             let Some((asked_pane, abs)) = files_api::parse_view_route(rest) else {
                 return Sandboxed::Refused;
             };
-            if asked_pane != pane || !safe_path(Path::new(&abs), &directory) {
+            if asked_pane != pane || !relative_path(Path::new(&abs), &directory).is_some() {
                 return Sandboxed::Refused;
             }
-            Sandboxed::View(rest)
+            Sandboxed::View(key, rest)
         }
-        Scope::Ext { id } if prefix == "/ext/" => {
+        Scope::Ext { id, .. } if prefix == "/ext/" => {
             let Some((asked_id, asset)) = rest.split_once('/') else {
                 return Sandboxed::Refused;
             };
-            if asked_id != id || crate::ext::resolve_previewer_asset(asked_id, asset).is_none() {
+            if asked_id != id || !valid_ext_path(Path::new(asset)) {
                 return Sandboxed::Refused;
             }
             Sandboxed::Ext(key, rest)
@@ -144,8 +168,60 @@ fn split_target(target: &str) -> Option<(&str, &str)> {
         .find_map(|prefix| target.strip_prefix(prefix).map(|rest| (prefix, rest)))
 }
 
-fn safe_path(path: &Path, directory: &Path) -> bool {
-    path.is_absolute() && std::fs::canonicalize(path).is_ok_and(|actual| actual.starts_with(directory))
+fn valid_relative(path: &Path) -> bool {
+    path.components().next().is_some() && path.components().all(|part| matches!(part, Component::Normal(_)))
+}
+
+fn valid_ext_path(path: &Path) -> bool {
+    valid_relative(path)
+        && path.components().all(|part| match part {
+            Component::Normal(name) => !name.to_string_lossy().starts_with('.'),
+            _ => false,
+        })
+}
+
+fn relative_path<'a>(path: &'a Path, directory: &Path) -> Option<&'a Path> {
+    let rel = path.strip_prefix(directory).ok()?;
+    valid_relative(rel).then_some(rel)
+}
+
+impl Capabilities {
+    fn scope(&self, key: &str) -> Option<Scope> {
+        let caps = lock(&self.0);
+        caps.get(key)
+            .filter(|cap| cap.issued.elapsed() < LIFETIME)
+            .map(|cap| cap.scope.clone())
+    }
+
+    pub(super) fn open_view(&self, key: &str, pane: &str, path: &Path) -> Option<File> {
+        let Scope::View {
+            pane: expected,
+            directory,
+            root,
+        } = self.scope(key)?
+        else {
+            return None;
+        };
+        if pane != expected {
+            return None;
+        }
+        preview_open::open_file(&root, relative_path(path, &directory)?)
+    }
+
+    pub(super) fn open_ext(&self, key: &str, id: &str, path: &Path) -> Option<File> {
+        let Scope::Ext {
+            id: expected,
+            directory,
+            root,
+        } = self.scope(key)?
+        else {
+            return None;
+        };
+        if id != expected || !valid_ext_path(path) || crate::ext::previewer_root(id).as_deref() != Some(&directory) {
+            return None;
+        }
+        preview_open::open_file(&root, path)
+    }
 }
 
 /// 128 random bits in hex, freshly generated for each preview.
@@ -164,7 +240,11 @@ impl Capabilities {
         lock(&self.0).insert(
             key.into(),
             Capability {
-                scope: Scope::Ext { id: id.into() },
+                scope: Scope::Ext {
+                    id: id.into(),
+                    directory: PathBuf::from("/"),
+                    root: Arc::new(File::open("/").unwrap()),
+                },
                 issued: Instant::now(),
             },
         );
@@ -182,6 +262,7 @@ impl Capabilities {
             Capability {
                 scope: Scope::View {
                     pane: pane.into(),
+                    root: Arc::new(preview_open::open_root(&directory).unwrap()),
                     directory,
                 },
                 issued: Instant::now(),

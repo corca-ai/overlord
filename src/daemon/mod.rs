@@ -7,6 +7,7 @@ mod http_util;
 mod input;
 mod peer;
 mod preview_caps;
+mod preview_open;
 mod routes;
 mod scan;
 mod seen;

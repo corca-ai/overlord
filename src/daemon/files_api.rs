@@ -3,6 +3,7 @@
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::PathBuf;
 use tiny_http::{Request, Response};
 
@@ -185,8 +186,11 @@ fn view_csp(mime: &str, frame_ancestors: &str) -> Option<String> {
     }
 }
 
-fn view_bytes_resp(found: &crate::files::Found, frame_ancestors: &str) -> Resp {
-    let mut bytes = match crate::files::read(found) {
+fn view_bytes_resp(found: &crate::files::Found, file: std::fs::File, frame_ancestors: &str) -> Resp {
+    let mut content = Vec::new();
+    let read = file.take(found.kind.limit + 1).read_to_end(&mut content);
+    let result = read.map(|_| (content.len() as u64 <= found.kind.limit).then_some(content));
+    let mut bytes = match result {
         Ok(Some(b)) => b,
         Ok(None) => return err(413, "file too large to preview"),
         Err(e) => {
@@ -211,7 +215,7 @@ fn view_bytes_resp(found: &crate::files::Found, frame_ancestors: &str) -> Resp {
 }
 
 impl Http {
-    pub(super) fn serve_view(&self, rest: &str) -> Resp {
+    pub(super) fn serve_view(&self, key: &str, rest: &str) -> Resp {
         let Some((pane, abs)) = parse_view_route(rest) else {
             return err(400, "invalid view path");
         };
@@ -220,8 +224,11 @@ impl Http {
             Ok(None) => return err(404, "no such file"),
             Err(r) => return r,
         };
+        let Some(file) = self.preview_caps.open_view(key, &pane, std::path::Path::new(&abs)) else {
+            return err(404, "preview file unavailable");
+        };
         let ancestors = self.allowed_origins.iter().cloned().collect::<Vec<_>>().join(" ");
-        view_bytes_resp(&found, &ancestors)
+        view_bytes_resp(&found, file, &ancestors)
     }
 
     pub(super) fn api_file(&self, url: &str) -> Resp {

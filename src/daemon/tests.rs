@@ -435,14 +435,14 @@ mod preview_requests {
         std::fs::write(allowed.join("asset.js"), b"ok").unwrap();
         std::fs::write(outside.join("secret.txt"), b"secret").unwrap();
         std::os::unix::fs::symlink(outside.join("secret.txt"), allowed.join("link.txt")).unwrap();
-        root
+        std::fs::canonicalize(root).unwrap()
     }
 
     fn check_request_boundary(http: &Http, own: &str) {
         let own_with_query = format!("{own}?version=1");
         assert!(matches!(
             http.sandboxed(&own_with_query),
-            super::super::preview_caps::Sandboxed::View(_)
+            super::super::preview_caps::Sandboxed::View(_, _)
         ));
         let foreign = get(http, own, &[("Origin", "https://evil.example")]);
         assert!(foreign.starts_with("HTTP/1.1 403 "), "{foreign}");
@@ -454,6 +454,13 @@ mod preview_requests {
         assert_eq!(http.sandboxed(own), super::super::preview_caps::Sandboxed::Refused);
     }
 
+    fn preview_path(pane: &str, file: &std::path::Path) -> String {
+        format!(
+            "/view/test-key/{pane}/{}",
+            file.display().to_string().trim_start_matches('/')
+        )
+    }
+
     #[test]
     fn leaked_capability_is_confined_to_one_pane_and_directory() {
         let root = fixture();
@@ -461,21 +468,14 @@ mod preview_requests {
         let outside = root.join("outside");
         let http = http();
         http.preview_caps.insert_view("test-key", "%0", allowed.clone());
-        let make = |pane: &str, file: &std::path::Path| {
-            format!(
-                "/view/test-key/{pane}/{}",
-                file.display().to_string().trim_start_matches('/')
-            )
-        };
-        let own = make("0", &allowed.join("asset.js"));
+        let own = preview_path("0", &allowed.join("asset.js"));
         assert!(matches!(
             http.sandboxed(&own),
-            super::super::preview_caps::Sandboxed::View(_)
+            super::super::preview_caps::Sandboxed::View(_, _)
         ));
         for denied in [
-            make("1", &allowed.join("asset.js")),
-            make("0", &outside.join("secret.txt")),
-            make("0", &allowed.join("link.txt")),
+            preview_path("1", &allowed.join("asset.js")),
+            preview_path("0", &outside.join("secret.txt")),
             "/ext/test-key/csv/index.html".to_string(),
         ] {
             assert_eq!(
@@ -484,6 +484,11 @@ mod preview_requests {
                 "{denied}"
             );
         }
+        assert!(
+            http.preview_caps
+                .open_view("test-key", "%0", &allowed.join("link.txt"))
+                .is_none()
+        );
         check_request_boundary(&http, &own);
         let _ = std::fs::remove_dir_all(root);
     }

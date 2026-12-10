@@ -114,7 +114,7 @@ impl Http {
             && origin == Some("null")
             && matches!(
                 self.sandboxed(req.url()),
-                Sandboxed::View(_) | Sandboxed::Ext(_, _) | Sandboxed::Theme
+                Sandboxed::View(_, _) | Sandboxed::Ext(_, _) | Sandboxed::Theme
             );
         if !host_ok {
             Some(err(421, "host not allowed"))
@@ -238,7 +238,7 @@ impl Http {
 
     fn serve_sandboxed(&self, url: &str) -> Resp {
         match self.sandboxed(url) {
-            Sandboxed::View(file) => self.serve_view(file),
+            Sandboxed::View(key, file) => self.serve_view(key, file),
             Sandboxed::Ext(key, asset) => self.serve_ext(key, asset),
             Sandboxed::Theme => Self::serve_ext_theme(),
             Sandboxed::Refused => err(404, "not found"),
