@@ -178,6 +178,61 @@ mod external_push_tests {
     use super::{readiness, valid_push_url};
 
     #[test]
+    fn busy_external_send_leaves_dashboard_responsive_and_recovers() {
+        const CHILD: &str = "OVERLORD_TEST_BUSY_SEND_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "daemon::push_external::external_push_tests::busy_external_send_leaves_dashboard_responsive_and_recovers"])
+                .env(CHILD, "1")
+                .env("OVERLORD_PUSH_EXTERNAL_PATH_PREFIX", "/")
+                .status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        busy_child();
+    }
+
+    fn busy_child() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let address = server.server_addr().to_ip().unwrap();
+        let cfg = super::super::Config {
+            listen: address.to_string(),
+            name: "test".into(),
+            peers: vec![],
+        };
+        let http = super::super::build_http(cfg, Arc::new(Mutex::new(Default::default())));
+        let worker = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let req = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+                http.handle(req);
+            }
+        });
+        let permit = super::EXTERNAL_SEND.lock().unwrap();
+        let body = r#"{"title":"test","body":"test","url":"/app/","tag":"test","endpoints":["endpoint","endpoint"]}"#;
+        let busy = request(address, "POST", "/api/push/send", body);
+        assert!(busy.contains(r#""not_attempted":1"#), "{busy}");
+        request(address, "GET", "/api/push/external-origin", "");
+        drop(permit);
+        let later = request(address, "POST", "/api/push/send", body);
+        assert!(later.contains(r#""not_attempted":1"#), "{later}");
+        worker.join().unwrap();
+    }
+
+    fn request(address: std::net::SocketAddr, method: &str, path: &str, body: &str) -> String {
+        use std::io::{Read, Write};
+        use std::time::Duration;
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        write!(stream, "{method} {path} HTTP/1.1\r\nHost: {address}\r\nX-Overlord: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        reply
+    }
+
+    #[test]
     fn readiness_checks_the_entire_application_path() {
         let origin = Some("https://example.test");
         let check = |url, prefix| readiness(true, true, url, origin, Some(prefix))["ready"] == true;
