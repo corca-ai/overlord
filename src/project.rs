@@ -323,6 +323,13 @@ fn read_dir_entries(root: &Path, target: &Path) -> Result<Vec<Value>, String> {
 }
 
 pub fn list_files(cwd: &Path, dir: &str, query: &str) -> Result<Value, String> {
+    if std::env::var_os("OVERLORD_FILE_ROOTS").is_some() {
+        return crate::project_rooted::list_files(cwd, dir, query);
+    }
+    list_files_unrestricted(cwd, dir, query)
+}
+
+fn list_files_unrestricted(cwd: &Path, dir: &str, query: &str) -> Result<Value, String> {
     let root = std::fs::canonicalize(cwd).map_err(|e| e.to_string())?;
     let trimmed_q = query.trim();
     if !trimmed_q.is_empty() {

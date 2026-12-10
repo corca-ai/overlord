@@ -346,6 +346,7 @@ fn normalize_link(
     cwd: &Path,
     canonical_cwd: Option<&Path>,
     home: Option<&Path>,
+    roots: Option<&[std::path::PathBuf]>,
 ) -> Option<RecentLink> {
     match item.kind.as_str() {
         "url" => url_link(&item.target).map(|mut l| {
@@ -353,7 +354,10 @@ fn normalize_link(
             l
         }),
         "file" => {
-            let found = crate::files::locate(cwd, home, &item.target)?;
+            let found = match roots {
+                Some(roots) => crate::files::locate_with(cwd, home, &item.target, roots),
+                None => crate::files::locate(cwd, home, &item.target),
+            }?;
             let target = canonical_cwd
                 .and_then(|root| found.path.strip_prefix(root).ok())
                 .unwrap_or(&found.path)
@@ -374,6 +378,19 @@ fn normalize_link(
 /// - `url` links must use `http://` or `https://` with no control/whitespace chars.
 /// - Deduplicates after normalization and caps at `MAX_RECENT_LINKS`.
 pub(crate) fn sanitize_links(cwd: &str, raw: &[RecentLink]) -> Vec<RecentLink> {
+    sanitize_links_inner(cwd, raw, None)
+}
+
+#[cfg(test)]
+pub(crate) fn sanitize_links_with_roots(
+    cwd: &str,
+    raw: &[RecentLink],
+    roots: &[std::path::PathBuf],
+) -> Vec<RecentLink> {
+    sanitize_links_inner(cwd, raw, Some(roots))
+}
+
+fn sanitize_links_inner(cwd: &str, raw: &[RecentLink], roots: Option<&[std::path::PathBuf]>) -> Vec<RecentLink> {
     if raw.is_empty() {
         return Vec::new();
     }
@@ -386,7 +403,7 @@ pub(crate) fn sanitize_links(cwd: &str, raw: &[RecentLink]) -> Vec<RecentLink> {
         if out.len() >= MAX_RECENT_LINKS {
             break;
         }
-        if let Some(link) = normalize_link(item, cwd_path, canonical_cwd.as_deref(), home.as_deref())
+        if let Some(link) = normalize_link(item, cwd_path, canonical_cwd.as_deref(), home.as_deref(), roots)
             && seen.insert((link.kind.clone(), link.target.clone()))
         {
             out.push(link);
