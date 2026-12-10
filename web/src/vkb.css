@@ -183,6 +183,7 @@
   bottom: calc(var(--kh) + 3px);
   width: clamp(14px, 3.6cqi, 20px);
   height: clamp(14px, 3.6cqi, 20px);
+  padding: 0;
   border-radius: 50%;
   z-index: 30;
   background: radial-gradient(circle at 35% 30%, oklch(0.48 0.11 25), oklch(0.32 0.09 25));
@@ -253,6 +254,7 @@
   flex: 1 1 0;
   min-width: 0;
   height: var(--kh);
+  padding: 0;
   padding-top: calc(var(--kh) * 0.16);
   display: flex;
   align-items: center;
@@ -526,4 +528,141 @@
 }
 .vkb .vkb-hidden {
   display: none;
+}
+/* A page that asks for light gets light keys; the keyboard never argues with its page. Dark stays the default. */
+:root[data-theme='light'] .vkb-key:not(.vkb-cube-key),
+:root[data-theme='light'] .vkb-cube-key .vkb-cube-front {
+  background: linear-gradient(180deg, oklch(0.97 0.005 250), oklch(0.93 0.008 250));
+  color: oklch(0.3 0.01 250);
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.8),
+    inset 0 -1px 0 oklch(0.8 0.012 250),
+    0 1.5px 0 oklch(0.86 0.01 250),
+    0 2.5px 3px oklch(0 0 0 / 0.12);
+}
+:root[data-theme='light'] .vkb-key.vkb-num-key .vkb-cube-front,
+:root[data-theme='light'] .vkb-key.vkb-num-key,
+:root[data-theme='light'] .vkb-cube-key.vkb-punct .vkb-cube-front,
+:root[data-theme='light'] .vkb-cube-key.vkb-mod .vkb-cube-front,
+:root[data-theme='light'] .vkb-key.vkb-mod,
+:root[data-theme='light'] .vkb-mod {
+  background: linear-gradient(180deg, oklch(0.94 0.008 250), oklch(0.9 0.01 250));
+  color: oklch(0.38 0.012 250);
+}
+:root[data-theme='light'] .vkb-key.active:not(.vkb-cube-key),
+:root[data-theme='light'] .vkb-cube-key.active .vkb-cube-front {
+  background: linear-gradient(180deg, oklch(0.91 0.01 250), oklch(0.88 0.012 250));
+  box-shadow:
+    inset 0 1px 2px oklch(0 0 0 / 0.12),
+    0 0.5px 0 oklch(0.88 0.01 250);
+}
+:root[data-theme='light'] .vkb-key.vkb-sc,
+:root[data-theme='light'] .vkb-sc {
+  background: linear-gradient(180deg, oklch(0.93 0.06 158), oklch(0.88 0.05 158));
+  color: oklch(0.32 0.06 158);
+}
+:root[data-theme='light'] .vkb-key.vkb-return,
+:root[data-theme='light'] .vkb-return {
+  background: linear-gradient(180deg, oklch(0.88 0.09 250), oklch(0.84 0.08 250));
+  color: oklch(0.3 0.06 250);
+}
+:root[data-theme='light'] .vkb-key.vkb-return.active,
+:root[data-theme='light'] .vkb-return.active {
+  background: linear-gradient(180deg, oklch(0.83 0.08 250), oklch(0.8 0.07 250));
+}
+:root[data-theme='light'] .vkb-hint {
+  color: oklch(0.55 0.01 250);
+}
+:root[data-theme='light'] .vkb-pop-stack {
+  background: oklch(0.97 0.005 250 / 0.97);
+  box-shadow:
+    0 6px 18px oklch(0 0 0 / 0.2),
+    inset 0 0 0 1px var(--line-strong);
+}
+:root[data-theme='light'] .vkb-ring-sec path {
+  fill: oklch(0.88 0.01 250 / 0.96);
+  stroke: oklch(0.75 0.012 250);
+  stroke-width: 1.5;
+}
+:root[data-theme='light'] .vkb-ring-sec text {
+  fill: oklch(0.45 0.01 250);
+}
+:root[data-theme='light'] .vkb-ring-sec.on path {
+  fill: oklch(0.6 0.14 250 / 0.96);
+  stroke: oklch(0.5 0.14 250);
+}
+:root[data-theme='light'] .vkb-dot {
+  background: oklch(0.75 0.01 250);
+}
+:root[data-theme='light'] .vkb-dot.on {
+  background: oklch(0.5 0.02 250);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .vkb-key:not(.vkb-cube-key),
+  :root:not([data-theme]) .vkb-cube-key .vkb-cube-front {
+    background: linear-gradient(180deg, oklch(0.97 0.005 250), oklch(0.93 0.008 250));
+    color: oklch(0.3 0.01 250);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 0.8),
+      inset 0 -1px 0 oklch(0.8 0.012 250),
+      0 1.5px 0 oklch(0.86 0.01 250),
+      0 2.5px 3px oklch(0 0 0 / 0.12);
+  }
+  :root:not([data-theme]) .vkb-key.vkb-num-key .vkb-cube-front,
+  :root:not([data-theme]) .vkb-key.vkb-num-key,
+  :root:not([data-theme]) .vkb-cube-key.vkb-punct .vkb-cube-front,
+  :root:not([data-theme]) .vkb-cube-key.vkb-mod .vkb-cube-front,
+  :root:not([data-theme]) .vkb-key.vkb-mod,
+  :root:not([data-theme]) .vkb-mod {
+    background: linear-gradient(180deg, oklch(0.94 0.008 250), oklch(0.9 0.01 250));
+    color: oklch(0.38 0.012 250);
+  }
+  :root:not([data-theme]) .vkb-key.active:not(.vkb-cube-key),
+  :root:not([data-theme]) .vkb-cube-key.active .vkb-cube-front {
+    background: linear-gradient(180deg, oklch(0.91 0.01 250), oklch(0.88 0.012 250));
+    box-shadow:
+      inset 0 1px 2px oklch(0 0 0 / 0.12),
+      0 0.5px 0 oklch(0.88 0.01 250);
+  }
+  :root:not([data-theme]) .vkb-key.vkb-sc,
+  :root:not([data-theme]) .vkb-sc {
+    background: linear-gradient(180deg, oklch(0.93 0.06 158), oklch(0.88 0.05 158));
+    color: oklch(0.32 0.06 158);
+  }
+  :root:not([data-theme]) .vkb-key.vkb-return,
+  :root:not([data-theme]) .vkb-return {
+    background: linear-gradient(180deg, oklch(0.88 0.09 250), oklch(0.84 0.08 250));
+    color: oklch(0.3 0.06 250);
+  }
+  :root:not([data-theme]) .vkb-key.vkb-return.active,
+  :root:not([data-theme]) .vkb-return.active {
+    background: linear-gradient(180deg, oklch(0.83 0.08 250), oklch(0.8 0.07 250));
+  }
+  :root:not([data-theme]) .vkb-hint {
+    color: oklch(0.55 0.01 250);
+  }
+  :root:not([data-theme]) .vkb-pop-stack {
+    background: oklch(0.97 0.005 250 / 0.97);
+    box-shadow:
+      0 6px 18px oklch(0 0 0 / 0.2),
+      inset 0 0 0 1px var(--line-strong);
+  }
+  :root:not([data-theme]) .vkb-ring-sec path {
+    fill: oklch(0.88 0.01 250 / 0.96);
+    stroke: oklch(0.75 0.012 250);
+    stroke-width: 1.5;
+  }
+  :root:not([data-theme]) .vkb-ring-sec text {
+    fill: oklch(0.45 0.01 250);
+  }
+  :root:not([data-theme]) .vkb-ring-sec.on path {
+    fill: oklch(0.6 0.14 250 / 0.96);
+    stroke: oklch(0.5 0.14 250);
+  }
+  :root:not([data-theme]) .vkb-dot {
+    background: oklch(0.75 0.01 250);
+  }
+  :root:not([data-theme]) .vkb-dot.on {
+    background: oklch(0.5 0.02 250);
+  }
 }
