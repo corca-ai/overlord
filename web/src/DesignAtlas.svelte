@@ -1,29 +1,29 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import DesignDashboard from './DesignDashboard.svelte';
   import DesignLayouts from './DesignLayouts.svelte';
+  import DesignModes from './DesignModes.svelte';
   import DesignTokens from './DesignTokens.svelte';
-  import PaneTree from './PaneTree.svelte';
+  import DesignTerminals from './DesignTerminals.svelte';
   import Preview from './Preview.svelte';
-  import QuotaBar from './QuotaBar.svelte';
   import SettingsModal from './SettingsModal.svelte';
-  import Spark from './Spark.svelte';
   import VirtualKeyboard from './VirtualKeyboard.svelte';
   import VkbArcMenu from './VkbArcMenu.svelte';
+  import { loadLocalSettings } from './settings';
+  import { followTheme, normalizeTheme, THEME_MODES, type ThemeMode } from './theme';
   import {
     ATLAS_ARC_GEO,
     ATLAS_ARC_LEFT_GEO,
     ATLAS_CODE_SHOWN,
     ATLAS_HTML_SHOWN,
     ATLAS_MARKDOWN_SHOWN,
-    ATLAS_METRICS,
-    ATLAS_NOW,
-    ATLAS_PEERS,
-    ATLAS_QUOTAS,
-    ATLAS_ROWS,
     ATLAS_SETTINGS,
   } from './design-fixtures';
 
   const AREAS = [
     { id: 'desktop-workspace', label: 'Desktop Workspace' },
+    { id: 'light-dark', label: 'Light & Dark' },
+    { id: 'terminal-recordings', label: 'Terminal recordings' },
     { id: 'tokens', label: 'Tokens & Type' },
     { id: 'primitives', label: 'Primitives & Banners' },
     { id: 'dashboard-mobile', label: 'Mobile Dashboard' },
@@ -38,7 +38,17 @@
   const params = new URLSearchParams(location.search);
   let only = $state(params.get('only') ?? '');
   const captureMode = params.get('capture') === '1';
-  let atlasSettings = $state({ ...ATLAS_SETTINGS });
+  let mode = $state<ThemeMode>(normalizeTheme(params.get('theme') ?? loadLocalSettings().theme));
+  let atlasSettings = $state({ ...ATLAS_SETTINGS, theme: untrack(() => mode) });
+  $effect(() => followTheme(mode));
+  // The board's own atlas, when the daemon was started with OVERLORD_BOARD (its address ends at the board's /agent-company/).
+  let boardAtlas = $state('');
+  void fetch('/api/peers')
+    .then((r) => r.json())
+    .then((peers: { board?: unknown }) => {
+      if (typeof peers.board === 'string' && peers.board) boardAtlas = `${peers.board}design/`;
+    })
+    .catch(() => undefined);
   let settingsDesktop = $state(false);
   let arcHand = $state<'right' | 'left'>('right');
   let arcIndex = $state(1);
@@ -52,7 +62,6 @@
   }
 
   const noop = (): void => {};
-  const noopMove = (): Promise<boolean> => Promise.resolve(false);
 </script>
 
 <div class="atlas-page" class:solo={Boolean(only)} class:capture={captureMode}>
@@ -66,6 +75,12 @@
         {#each AREAS as area (area.id)}
           <a href={`?only=${area.id}`} onclick={(e) => { e.preventDefault(); focusArea(area.id); }}>{area.label}</a>
         {/each}
+        <span class="atlas-mode" role="group" aria-label="Atlas appearance">
+          {#each THEME_MODES as m (m)}
+            <button type="button" class:on={mode === m} aria-pressed={mode === m} onclick={() => { mode = m; atlasSettings = { ...atlasSettings, theme: m }; }}>{m}</button>
+          {/each}
+        </span>
+        {#if boardAtlas}<a href={`${boardAtlas}?theme=${mode === 'system' ? '' : mode}`.replace(/\?theme=$/, '')}>Board atlas</a>{/if}
         <a class="atlas-home" href="/">← App</a>
       </nav>
     </header>
@@ -84,6 +99,23 @@
           {#if !only}<button type="button" onclick={() => { focusArea('desktop-workspace'); }}>Focus</button>{/if}
         </div>
         <DesignLayouts section="desktop-workspace" />
+      </section>
+    {/if}
+
+    {#if visible('light-dark')}
+      <section class="atlas-section full" data-area="light-dark">
+        <div class="atlas-sec-head">
+          <h2>Light &amp; Dark (same specimens, scoped data-theme frames)</h2>
+          {#if !only}<button type="button" onclick={() => { focusArea('light-dark'); }}>Focus</button>{/if}
+        </div>
+        <DesignModes />
+      </section>
+    {/if}
+
+    {#if visible('terminal-recordings')}
+      <section class="atlas-section full" data-area="terminal-recordings">
+        <div class="atlas-sec-head"><h2>Terminal recordings</h2></div>
+        <DesignTerminals />
       </section>
     {/if}
 
@@ -113,36 +145,7 @@
           <h2>Dashboard (Mobile 390px)</h2>
           {#if !only}<button type="button" onclick={() => { focusArea('dashboard-mobile'); }}>Focus</button>{/if}
         </div>
-        <div class="phone-frame" data-capture="dashboard-mobile">
-          <div class="phone-screen">
-            <QuotaBar snapshots={ATLAS_QUOTAS} now={ATLAS_NOW} columns="118px repeat(4, minmax(0, 1fr))" />
-            <div class="list-divider" aria-hidden="true"></div>
-            <div class="atlas-list-scroll">
-              <PaneTree
-                rows={[...ATLAS_ROWS]}
-                peers={[...ATLAS_PEERS]}
-                knownHosts={new Set(ATLAS_PEERS.map((p) => p.name))}
-                onlineHosts={new Set(['mac-studio', 'macbook-pro'])}
-                now={ATLAS_NOW}
-                codexAccounts={{ 'mac-studio': 1 }}
-                selected="mac-studio%1"
-                busy={false}
-                onopen={noop}
-                onmove={noopMove}
-                oncreate={noop}
-              >
-                {#snippet machineStats(peer)}
-                  {#each [['CPU', 'cpu'], ['GPU', 'gpu'], ['MEM', 'mem']] as const as [label, key] (key)}
-                    <Spark {label} {key} now={ATLAS_NOW} showLabel={true} metrics={ATLAS_METRICS[peer.name] ?? null} stale={peer.name === 'mac-mini'} />
-                  {/each}
-                {/snippet}
-                {#snippet machineStatus(peer)}
-                  {#if peer.name === 'mac-mini'}<span>offline</span>{/if}
-                {/snippet}
-              </PaneTree>
-            </div>
-          </div>
-        </div>
+        <DesignDashboard />
       </section>
     {/if}
 
@@ -245,7 +248,7 @@
               settings={atlasSettings}
               syncNote="Synced to 3/3 hosts"
               desktop={settingsDesktop}
-              onchange={(next) => { atlasSettings = next; }}
+              onchange={(next) => { atlasSettings = next; mode = next.theme; }}
               onclose={noop}
             />
           </div>
@@ -281,7 +284,7 @@
   .atlas-page {
     min-height: 100dvh;
     padding: 20px 24px 64px;
-    background: oklch(0.13 0.008 250);
+    background: var(--tone-13-8);
     color: var(--fg);
     font-family: var(--mono);
   }
@@ -309,7 +312,7 @@
     gap: 12px;
     padding: 12px 0 14px;
     margin: -20px 0 24px;
-    background: oklch(0.13 0.008 250 / 0.92);
+    background: var(--tone-13-8-a92);
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--line);
   }
@@ -331,6 +334,24 @@
     flex-wrap: wrap;
     gap: 6px;
   }
+  .atlas-mode {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+  }
+  .atlas-mode button {
+    padding: 3px 8px;
+    border-radius: 6px;
+    color: var(--dim);
+    font: 11px var(--mono);
+    text-transform: capitalize;
+  }
+  .atlas-mode button.on {
+    background: var(--surface);
+    color: var(--fg);
+  }
   .atlas-nav a,
   .atlas-sec-head button,
   .atlas-solo-bar button {
@@ -342,11 +363,11 @@
     text-decoration: none;
   }
   .atlas-nav a.atlas-home {
-    background: oklch(0.26 0.04 250);
+    background: var(--tone-26-40);
     color: var(--work);
   }
   .atlas-sec-head button.on {
-    background: oklch(0.32 0.06 250);
+    background: var(--tone-32-60);
     color: var(--fg);
   }
   .atlas-solo-bar {
@@ -367,6 +388,10 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .atlas-section[data-area="terminal-recordings"] {
+    min-width: 0;
+    max-width: 100%;
   }
   .atlas-section.full {
     flex: 1 0 100%;
@@ -389,7 +414,7 @@
     border: 1px solid var(--line-strong);
     background: var(--bg);
     overflow: hidden;
-    box-shadow: 0 18px 44px oklch(0 0 0 / 0.55);
+    box-shadow: 0 18px 44px color-mix(in oklch, var(--shade) 55%, transparent);
     transform: translateZ(0);
   }
   .phone-frame.tall,
@@ -403,12 +428,6 @@
     display: flex;
     flex-direction: column;
     background: var(--bg);
-  }
-  .atlas-list-scroll {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 6px 0;
   }
   .kbd-screen {
     background: var(--termbg);

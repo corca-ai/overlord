@@ -118,6 +118,38 @@ pub(super) fn add_cors_headers(resp: &mut Resp, origin: &str) {
     }
 }
 
+/// `OVERLORD_BOARD`: the address of the board page this dashboard belongs to, which the
+/// dashboard links back to. Anything but a plain `http(s)` address is no board.
+pub(super) fn board(setting: &str) -> Option<String> {
+    let plain = |rest: &str| {
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~:/[]".contains(&b))
+    };
+    let setting = setting.trim();
+    let rest = setting
+        .strip_prefix("https://")
+        .or_else(|| setting.strip_prefix("http://"))?;
+    let slash = if setting.ends_with('/') { "" } else { "/" };
+    (plain(rest) && !rest.starts_with('/')).then(|| format!("{setting}{slash}"))
+}
+
+/// The origin (`scheme://host[:port]`) of a board address, spelled as a browser sends it in
+/// `Origin`: lower case, without the port its scheme implies.
+pub(super) fn board_origin(board: &str) -> Option<String> {
+    let (scheme, rest) = board.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let authority = rest.split('/').next()?.to_ascii_lowercase();
+    let implied = if scheme == "https" { ":443" } else { ":80" };
+    let host = authority.strip_suffix(implied).unwrap_or(&authority);
+    (!host.is_empty()).then(|| format!("{scheme}://{host}"))
+}
+
+pub(super) fn configured_board() -> Option<String> {
+    board(&std::env::var("OVERLORD_BOARD").unwrap_or_default())
+}
+
 pub(super) fn add_security_headers(resp: &mut Resp, immutable: bool) {
     let cc = if immutable {
         "public, max-age=31536000, immutable"

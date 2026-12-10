@@ -41,11 +41,12 @@
         <div class="swatch-grid">
           {#each group.tokens as tok (tok.name)}
             <button type="button" class="swatch-card" onclick={() => { copyVar(tok.name); }} title={`Copy var(${tok.name})`}>
-              <span class="swatch-chip" style:background={tok.spec}></span>
+              <span class="swatch-chip" style:background={`var(${tok.name})`}></span>
               <span class="swatch-meta">
                 <strong>{copiedToken === tok.name ? 'Copied!' : tok.name}</strong>
                 <span class="swatch-role">{tok.role}</span>
-                <code>{tok.spec}</code>
+                <code>dark {tok.dark}</code>
+                <code>light {tok.light}</code>
               </span>
             </button>
           {/each}
@@ -171,7 +172,7 @@
     width: 30px;
     height: 30px;
     border-radius: 6px;
-    border: 1px solid oklch(0.8 0.01 250 / 0.16);
+    border: 1px solid var(--tone-80-10-a16);
   }
   .swatch-meta {
     min-width: 0;

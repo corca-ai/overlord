@@ -225,14 +225,14 @@
   }
   @keyframes fresh-cool {
     from {
-      color: oklch(0.84 0.008 250);
+      color: var(--ink-84-8);
     }
     to {
       color: inherit;
     }
   }
   .fresh {
-    color: oklch(0.84 0.008 250);
+    color: var(--ink-84-8);
   }
   .flip-stage {
     position: relative;

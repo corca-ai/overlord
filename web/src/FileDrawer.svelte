@@ -274,8 +274,8 @@
   .drawer-footer { align-items: center; gap: 8px; }
   .drawer-tabs { display: flex; gap: 4px; }
   .drawer-tabs button { min-height: 28px; padding: 0 10px; border-radius: 6px; background: var(--surface); color: var(--dim); font-family: var(--mono); font-weight: 600; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1; display: inline-flex; align-items: center; gap: 5px; }
-  .drawer-tabs button.active { background: oklch(0.32 0.04 250); color: var(--fg); }
-  .badge { padding: 1px 5px; border-radius: 9px; background: oklch(0.56 0.16 250); color: oklch(0.98 0.005 250); font-size: calc(10px * var(--ui-scale, 1)); }
+  .drawer-tabs button.active { background: var(--tone-32-40); color: var(--fg); }
+  .badge { padding: 1px 5px; border-radius: 9px; background: var(--tone-56-160); color: var(--ink-98-5); font-size: calc(10px * var(--ui-scale, 1)); }
   .drawer-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: calc(11px * var(--ui-scale, 1)); }
   .drawer-icon { margin-left: auto; min-width: 28px; min-height: 28px; border-radius: 6px; background: var(--surface); color: var(--fg); font-size: calc(13px * var(--ui-scale, 1)); display: inline-flex; align-items: center; justify-content: center; }
   .drawer-branch + .drawer-icon,
@@ -284,7 +284,7 @@
   .drawer-items { margin-top: auto; display: flex; flex-direction: column; width: 100%; }
   .drawer-empty { margin: 0; padding: 20px 14px; color: var(--dim); font-size: calc(12px * var(--ui-scale, 1)); }
   .drawer-empty.err { color: var(--err-fg); }
-  .drawer-row { flex: none; display: flex; align-items: center; min-height: calc(38px * var(--ui-scale, 1)); border-top: 1px solid oklch(0.24 0.012 250 / 0.6); }
+  .drawer-row { flex: none; display: flex; align-items: center; min-height: calc(38px * var(--ui-scale, 1)); border-top: 1px solid var(--tone-24-12-a60); }
   .row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 12px; text-align: left; color: var(--fg); background: none; font-family: var(--mono); font-size: calc(13px * var(--ui-scale, 1)); line-height: 1.3; }
   .drawer-row.row-main { flex: none; width: 100%; }
   .row-main:active { background: var(--row); }
@@ -304,14 +304,14 @@
   .search-bar input:focus { border-color: var(--work); }
   .diff-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--bg); }
   .diff-bar button { min-height: 30px; padding: 0 10px; border-radius: 5px; background: var(--surface); color: var(--fg); font-family: var(--mono); font-size: calc(12px * var(--ui-scale, 1)); line-height: 1; }
-  .diff-bar .edit-btn { background: oklch(0.56 0.16 250); color: oklch(0.98 0.005 250); font-weight: 600; }
+  .diff-bar .edit-btn { background: var(--tone-56-160); color: var(--ink-98-5); font-weight: 600; }
   .diff-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-size: calc(12px * var(--ui-scale, 1)); }
-  .diff-badge { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 500; color: oklch(0.84 0.08 256); background: oklch(0.66 0.24 256 / 0.16); border: 1px solid oklch(0.66 0.24 256 / 0.35); }
+  .diff-badge { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 500; color: var(--ink-84-80-256); background: var(--tone-66-240-256-a16); border: 1px solid var(--tone-66-240-256-a35); }
   .diff-body { display: block; overflow-x: hidden; overflow-y: auto; }
   .diff-pre { margin: 0; padding: 8px 0; font-family: var(--mono); font-size: var(--editor-font-size, 12px); line-height: var(--editor-line-height, 1.5); white-space: pre-wrap; overflow-wrap: anywhere; }
   .dl { display: block; padding: 0 10px; }
-  .dl.add { background: oklch(0.28 0.06 150 / 0.45); color: oklch(0.84 0.12 150); }
-  .dl.del { background: oklch(0.28 0.06 25 / 0.45); color: oklch(0.82 0.12 25); }
-  .dl.hunk { background: oklch(0.26 0.04 250 / 0.5); color: var(--work); }
+  .dl.add { background: var(--tone-28-60-150-a45); color: var(--ink-84-120-150); }
+  .dl.del { background: var(--tone-28-60-25-a45); color: var(--ink-82-120-25); }
+  .dl.hunk { background: var(--tone-26-40-a50); color: var(--work); }
   .dl.meta { color: var(--dim); }
 </style>

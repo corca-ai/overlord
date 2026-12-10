@@ -14,6 +14,7 @@ Verification combines fast Rust and TypeScript unit tests, an inert Design Atlas
 ## Visual verification (Design Atlas)
 
 - Open `/design` on a running daemon or `http://127.0.0.1:5173/design.html` under `npm run dev` to inspect production Svelte components rendered with privacy-safe fixtures from [`web/src/design-fixtures.ts`](../web/src/design-fixtures.ts).
+- The atlas follows the device's light/dark setting; the topbar toggle (or `?theme=light|dark|system`) switches it, and the `light-dark` area renders the same specimens in a light and a dark frame at once through scoped `data-theme` containers.
 - Pass `?only=<panel>` (e.g. `dashboard`, `keyboard-arc`, `markdown-preview`, `settings`) to isolate a panel and `&capture=1` for clean screenshot framing.
 
 ## Git hooks and CI
@@ -22,3 +23,9 @@ Verification combines fast Rust and TypeScript unit tests, an inert Design Atlas
 - [`.githooks/pre-commit`](../.githooks/pre-commit) runs incremental lint, type-check, format, OKLCH, `cargo clippy`, `cargo deny`, `shellcheck`, and `gitleaks` checks on staged files (see [Coding standard.md](<Coding standard.md>)).
 - [`.githooks/pre-push`](../.githooks/pre-push) runs `cargo test`, `npm test`, `knip`, and `cargo machete`.
 - [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs three parallel jobs: `static-checks` (`ubuntu-latest`), `frontend` (`ubuntu-latest`), and `rust` (`macos-latest` and `ubuntu-latest`, using a placeholder `web/dist/index.html` so it starts without waiting for `frontend`; see [Architecture.md](Architecture.md)).
+
+The terminal recording contrast check uses the design atlas and a local Vite server. Run
+`npm run dev -- --port 5178` in one terminal and `npm run test:browser:contrast` in another.
+It uses Google Chrome at `/usr/bin/google-chrome` by default; set `CHROME` to another
+Chromium executable. The recordings are anonymized terminal captures, not synthetic
+samples; Muse is covered by the renderer unit tests until an actual capture is available.

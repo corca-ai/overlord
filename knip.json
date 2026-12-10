@@ -1,6 +1,15 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["tests/*.test.ts"],
-  "project": ["web/src/**/*.{ts,svelte}", "tests/**/*.ts"],
-  "ignore": ["assets/**"]
+  "entry": [
+    "tests/*.test.ts",
+    "tests/browser/*.mjs"
+  ],
+  "project": [
+    "web/src/**/*.{ts,svelte}",
+    "tests/**/*.ts",
+    "tests/browser/*.mjs"
+  ],
+  "ignore": [
+    "assets/**"
+  ]
 }

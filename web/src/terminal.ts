@@ -3,13 +3,13 @@
 import { Ghostty, CanvasRenderer } from 'ghostty-web';
 import type { GhosttyCell, GhosttyTerminal } from 'ghostty-web';
 import type { Cell, Size, Snapshot } from './protocol';
+import { currentScheme, SCHEME_EVENT } from './theme';
+import { contrastCell } from './terminal-contrast';
 import { findLinks, hyperlinkRows, hyperlinkSpans, linkAt } from './links';
 import type { Link, LinkSpan, ScreenRow } from './links';
 import {
-  CONFIG,
   FONT,
   FONT_STACK,
-  THEME,
   canReusePainted,
   changedStrips,
   findFakeCursor,
@@ -17,6 +17,7 @@ import {
   paintPreedit,
   preeditBackground,
   prepareSnapshotPayload,
+  setTerminalScheme,
   resolvePreeditLayout,
   scanLinkRow,
   snapshotCells,
@@ -74,6 +75,18 @@ export class SnapshotView {
   private lastCanvasTop = '';
   private fontSize = 12;
   private lineHeight = 1;
+  private colors = setTerminalScheme(currentScheme());
+  private last: { snapshot: Snapshot; wrap: boolean; fit: boolean } | null = null;
+  // A new mode needs new default colours baked into the wasm cells, so the frame is written again.
+  private readonly rescheme = (): void => {
+    this.colors = setTerminalScheme(currentScheme());
+    this.renderer.setTheme(this.colors.theme);
+    this.buffer?.free();
+    this.buffer = null;
+    this.bufCols = this.bufRows = 0;
+    this.painted = null;
+    if (this.last) this.render(this.last.snapshot, this.last.wrap, this.last.fit);
+  };
   private readonly scroll = (): void => {
     if (!this.frame)
       this.frame = requestAnimationFrame(() => {
@@ -112,11 +125,12 @@ export class SnapshotView {
     this.renderer = new CanvasRenderer(canvas, {
       fontSize: 12,
       fontFamily: FONT_STACK,
-      theme: THEME,
+      theme: this.colors.theme,
       cursorBlink: false,
       cursorStyle: 'bar',
     });
     box.addEventListener('scroll', this.scroll, { passive: true });
+    window.addEventListener(SCHEME_EVENT, this.rescheme);
     document.addEventListener('visibilitychange', this.invalidate);
     window.addEventListener('pageshow', this.invalidate);
     canvas.addEventListener('contextlost', this.invalidate);
@@ -173,7 +187,7 @@ export class SnapshotView {
       this.buffer = null;
       this.bufCols = 0;
       this.bufRows = 0;
-      this.buffer = this.ghostty.createTerminal(cols, targetRows, CONFIG);
+      this.buffer = this.ghostty.createTerminal(cols, targetRows, this.colors.config);
       this.bufCols = cols;
       this.bufRows = targetRows;
     }
@@ -220,6 +234,7 @@ export class SnapshotView {
     if (box.scrollLeft !== nextLeft) box.scrollLeft = nextLeft;
   }
   render(snapshot: Snapshot, wrap: boolean, fit = false): void {
+    this.last = { snapshot, wrap, fit };
     const { box, renderer } = this;
     const top = box.scrollTop,
       left = box.scrollLeft;
@@ -416,7 +431,10 @@ export class SnapshotView {
           getDimensions: () => ({ cols, rows }),
           getCursor: () => caret,
           getLine: (row) =>
-            rowCache[row] ?? (rowCache[row] = cells.slice((y + row) * this.cols + x, (y + row) * this.cols + x + cols)),
+            rowCache[row] ??
+            (rowCache[row] = cells
+              .slice((y + row) * this.cols + x, (y + row) * this.cols + x + cols)
+              .map((cell) => contrastCell(cell, this.colors.config.bgColor))),
           getGraphemeString: (row, col) =>
             graphemes.get((y + row) * this.cols + x + col) ?? buffer.getGraphemeString(y + row, x + col),
           isRowDirty: (row) => row >= first && row <= last,
@@ -455,6 +473,7 @@ export class SnapshotView {
   dispose(): void {
     cancelAnimationFrame(this.frame);
     this.box.removeEventListener('scroll', this.scroll);
+    window.removeEventListener(SCHEME_EVENT, this.rescheme);
     document.removeEventListener('visibilitychange', this.invalidate);
     window.removeEventListener('pageshow', this.invalidate);
     this.canvas.removeEventListener('contextlost', this.invalidate);

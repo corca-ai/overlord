@@ -15,8 +15,8 @@ Overlord enforces strict static limits across Rust, TypeScript, Svelte, CSS, and
 
 ## CSS and styling
 
-- No Tailwind or external CSS frameworks; styles live in plain CSS (`web/src/app.css`, `web/src/vkb.css`) and scoped Svelte blocks.
-- Colors must use `oklch(...)` exclusively — no hex, `rgb()`, or `hsl()` literals — enforced by [`scripts/check-oklch.sh`](../scripts/check-oklch.sh).
+- No Tailwind or external CSS frameworks; styles live in plain CSS (`web/src/app.css`, `web/src/vkb.css`, and the light/dark colour tokens in `web/src/theme.css`) and scoped Svelte blocks.
+- Colors must use `oklch(...)` exclusively — no hex, `rgb()`, or `hsl()` literals — enforced by [`scripts/check-oklch.sh`](../scripts/check-oklch.sh). Components use the tokens of `web/src/theme.css` (`var(--surface)`, `var(--ink-84-8)`, ...), never an oklch literal, so both colour modes stay legible; text pairs must reach 4.5:1 in light and dark.
 - Continuous animations must stay GPU-composited and pause when off-screen via the shared `IntersectionObserver` in [`web/src/flip-observers.ts`](../web/src/flip-observers.ts).
 
 ## Shell, docs, and security

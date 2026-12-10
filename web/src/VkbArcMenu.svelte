@@ -86,11 +86,11 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: oklch(0.26 0.014 250 / 0.94);
-    color: oklch(0.78 0.012 250);
+    background: var(--tone-26-14-a94);
+    color: var(--ink-78-12);
     box-shadow:
-      0 4px 14px oklch(0 0 0 / 0.45),
-      inset 0 0 0 1px oklch(0.4 0.015 250 / 0.7);
+      0 4px 14px color-mix(in oklch, var(--shade) 45%, transparent),
+      inset 0 0 0 1px var(--tone-40-15-a70);
     transition:
       transform 90ms ease,
       background-color 90ms ease,
@@ -102,24 +102,24 @@
   }
   .vkb-arc-node.selected {
     transform: translate(-50%, -50%) scale(1.18);
-    background: oklch(0.54 0.14 250);
+    background: var(--tone-54-140);
     color: var(--accent-fg);
     box-shadow:
-      0 6px 18px oklch(0 0 0 / 0.5),
-      inset 0 0 0 1px oklch(0.78 0.15 250);
+      0 6px 18px color-mix(in oklch, var(--shade) 50%, transparent),
+      inset 0 0 0 1px var(--tone-78-150);
   }
   .vkb-arc-label {
     position: fixed;
     --label-x: 0%;
     transform-origin: left center;
     transform: translate(var(--label-x), -50%) rotate(var(--label-rot, 0deg));
-    color: oklch(0.78 0.012 250);
+    color: var(--ink-78-12);
     font-family: var(--mono);
     font-weight: 600;
     font-size: calc(12px * var(--ui-scale, 1));
     line-height: 1.2;
     white-space: nowrap;
-    text-shadow: 0 1px 6px oklch(0 0 0 / 0.85);
+    text-shadow: 0 1px 6px color-mix(in oklch, var(--shade) 85%, transparent);
     animation: vkb-arc-label-in 190ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 32ms + 30ms) both;
     transition: color 90ms ease;
   }
@@ -128,7 +128,7 @@
     transform-origin: right center;
   }
   .vkb-arc-label.selected {
-    color: var(--accent-fg);
+    color: var(--fg-hi);
   }
   @keyframes vkb-arc-node-in {
     from {

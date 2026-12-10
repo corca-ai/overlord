@@ -35,7 +35,7 @@
     width:18px;
     height:18px;
     border-radius:50%;
-    border:1.5px solid oklch(0.68 0.17 150 / 0.22);
+    border:1.5px solid var(--tone-68-170-150-a22);
     border-top-color:var(--ind-work);
     border-right-color:var(--ind-work);
     transform:translate(-50%,-50%);

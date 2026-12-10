@@ -42,7 +42,7 @@
  .label { display:flex; align-items:center; gap:6px; min-width:0; padding-right:9px; color:var(--fg); }
  .name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:calc(11px * var(--ui-scale, 1)); color:var(--fg-muted); }
  .window { display:flex; gap:3px; min-width:0; padding-right:4px; align-items:baseline; overflow:hidden; font-size:calc(12px * var(--ui-scale, 1)); }
- .pie { display:inline-block; flex:0 0 calc(11px * var(--ui-scale, 1)); width:calc(11px * var(--ui-scale, 1)); height:calc(11px * var(--ui-scale, 1)); border-radius:50%; align-self:center; background:conic-gradient(currentColor var(--remaining),oklch(0.57 0.010 250 / 0.19) 0); box-shadow:inset 0 0 0 .5px currentColor; transition:color .3s linear; }
+ .pie { display:inline-block; flex:0 0 calc(11px * var(--ui-scale, 1)); width:calc(11px * var(--ui-scale, 1)); height:calc(11px * var(--ui-scale, 1)); border-radius:50%; align-self:center; background:conic-gradient(currentColor var(--remaining),var(--tone-57-10-a19) 0); box-shadow:inset 0 0 0 .5px currentColor; transition:color .3s linear; }
  .reset { margin-left:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; }
  .quota > .unavailable { grid-column:2 / 5; min-width:0; overflow:hidden; text-overflow:ellipsis; }
  .quota > .banked { grid-column:5; min-width:0; overflow:hidden; text-overflow:ellipsis; }

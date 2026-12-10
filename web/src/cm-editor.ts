@@ -148,10 +148,10 @@ const overlordTheme = EditorView.theme(
       borderLeftWidth: '2px',
     },
     '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-      backgroundColor: 'oklch(0.68 0.16 250 / 0.28)',
+      backgroundColor: 'var(--tone-68-160-a28)',
     },
     '.cm-activeLine': {
-      backgroundColor: 'oklch(0.24 0.015 250 / 0.45)',
+      backgroundColor: 'var(--tone-24-15-a45)',
     },
     '.cm-gutters': {
       backgroundColor: 'var(--bg)',
@@ -160,7 +160,7 @@ const overlordTheme = EditorView.theme(
       userSelect: 'none',
     },
     '.cm-activeLineGutter': {
-      backgroundColor: 'oklch(0.24 0.015 250 / 0.6)',
+      backgroundColor: 'var(--tone-24-15-a60)',
       color: 'var(--fg)',
     },
     '.cm-lineNumbers .cm-gutterElement': {
@@ -168,11 +168,11 @@ const overlordTheme = EditorView.theme(
       minWidth: '2.5em',
     },
     '.cm-matchingBracket': {
-      backgroundColor: 'oklch(0.68 0.16 250 / 0.24)',
-      outline: '1px solid oklch(0.70 0.16 250 / 0.5)',
+      backgroundColor: 'var(--tone-68-160-a24)',
+      outline: '1px solid var(--tone-70-160-a50)',
     },
     '.cm-searchMatch': {
-      backgroundColor: 'oklch(0.79 0.16 75 / 0.25)',
+      backgroundColor: 'var(--tone-79-160-75-a25)',
     },
     '.cm-panels': {
       backgroundColor: 'var(--bg)',
@@ -194,9 +194,9 @@ const overlordTheme = EditorView.theme(
       fontSize: '16px',
     },
     '.cm-wikilink': {
-      color: 'oklch(0.74 0.15 245)',
+      color: 'var(--ink-74-150-245)',
       textDecoration: 'underline',
-      textDecorationColor: 'oklch(0.74 0.15 245 / 0.45)',
+      textDecorationColor: 'var(--ink-74-150-245-a45)',
       textUnderlineOffset: '2px',
     },
   },
@@ -257,26 +257,26 @@ const touchCursorTheme = EditorView.theme({
     display: 'block',
   },
   '& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
-    backgroundColor: 'oklch(0.68 0.16 250 / 0.28)',
+    backgroundColor: 'var(--tone-68-160-a28)',
   },
 });
 
 const overlordHighlight = HighlightStyle.define([
-  { tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.moduleKeyword], color: 'oklch(0.75 0.14 300)' },
-  { tag: [t.string, t.special(t.string)], color: 'oklch(0.78 0.12 145)' },
-  { tag: [t.number, t.bool, t.null, t.atom], color: 'oklch(0.80 0.13 65)' },
-  { tag: [t.comment, t.lineComment, t.blockComment], color: 'oklch(0.56 0.015 250)', fontStyle: 'italic' },
-  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'oklch(0.78 0.14 235)' },
-  { tag: [t.typeName, t.className, t.namespace], color: 'oklch(0.81 0.11 85)' },
-  { tag: [t.propertyName, t.attributeName], color: 'oklch(0.80 0.09 210)' },
-  { tag: [t.tagName], color: 'oklch(0.74 0.14 25)' },
-  { tag: [t.heading], color: 'oklch(0.88 0.11 250)', fontWeight: '700' },
-  { tag: [t.link, t.url], color: 'oklch(0.74 0.15 245)', textDecoration: 'underline' },
+  { tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.moduleKeyword], color: 'var(--ink-75-140-300)' },
+  { tag: [t.string, t.special(t.string)], color: 'var(--ink-78-120-145)' },
+  { tag: [t.number, t.bool, t.null, t.atom], color: 'var(--ink-80-130-65)' },
+  { tag: [t.comment, t.lineComment, t.blockComment], color: 'var(--ink-56-15)', fontStyle: 'italic' },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'var(--ink-78-140-235)' },
+  { tag: [t.typeName, t.className, t.namespace], color: 'var(--ink-81-110-85)' },
+  { tag: [t.propertyName, t.attributeName], color: 'var(--ink-80-90-210)' },
+  { tag: [t.tagName], color: 'var(--ink-74-140-25)' },
+  { tag: [t.heading], color: 'var(--ink-88-110)', fontWeight: '700' },
+  { tag: [t.link, t.url], color: 'var(--ink-74-150-245)', textDecoration: 'underline' },
   { tag: [t.emphasis], fontStyle: 'italic' },
   { tag: [t.strong], fontWeight: '700' },
   { tag: [t.strikethrough], textDecoration: 'line-through' },
-  { tag: [t.monospace], color: 'oklch(0.82 0.09 195)' },
-  { tag: [t.operator, t.punctuation], color: 'oklch(0.72 0.02 250)' },
+  { tag: [t.monospace], color: 'var(--ink-82-90-195)' },
+  { tag: [t.operator, t.punctuation], color: 'var(--ink-72-20)' },
 ]);
 
 const VKB_COMMANDS: Readonly<Record<string, Command>> = {

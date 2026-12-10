@@ -2,7 +2,10 @@
 
 use tiny_http::Response;
 
-use super::http_util::{Resp, with_headers};
+use tiny_http::{Method, Request};
+
+use super::Http;
+use super::http_util::{Resp, header, with_headers};
 
 /// ghostty-web (Ghostty VT core as WASM, inlined in the bundle); vendored by scripts/vendor-ghostty.sh.
 /// Versioned paths, so they are served as immutable.
@@ -10,6 +13,36 @@ pub(super) const GHOSTTY_JS: &str = "/vendor/ghostty-web-0.4.0/ghostty-web.js";
 pub(super) const GHOSTTY_EXT: &str = "/vendor/ghostty-web-0.4.0/__vite-browser-external-2447137e.js";
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
+
+/// Inconsolata under addresses that do not change with a build, for the board page on another
+/// origin. Vite bundles the same files as `/assets/<name>-<hash>.woff2`; those bytes are served.
+const FONT_ALIASES: [(&str, &str); 2] = [
+    ("/vendor/inconsolata-3.5.1/Regular.woff2", "/assets/Regular-"),
+    ("/vendor/inconsolata-3.5.1/Bold.woff2", "/assets/Bold-"),
+];
+
+pub(super) fn is_font_alias(path: &str) -> bool {
+    FONT_ALIASES.iter().any(|(alias, _)| *alias == path)
+}
+
+pub(super) fn hashed_font(path: &str) -> Option<&'static str> {
+    let (_, prefix) = FONT_ALIASES.iter().find(|(alias, _)| *alias == path)?;
+    WEB_ASSETS
+        .iter()
+        .map(|(p, _, _)| *p)
+        .find(|p| p.starts_with(prefix) && p.ends_with(".woff2"))
+}
+
+impl Http {
+    /// The board's origin when this is a GET of a font alias that it sent: the one request
+    /// whose answer another site may read. Nothing else is opened to the board.
+    pub(super) fn board_font_origin(&self, req: &Request) -> Option<&str> {
+        let board = self.board_origin.as_deref()?;
+        let path = req.url().split('?').next().unwrap_or("");
+        let sent = header(req, "Origin")?;
+        (req.method() == &Method::Get && is_font_alias(path) && sent.eq_ignore_ascii_case(board)).then_some(board)
+    }
+}
 
 const SW_JS: &str = r#"self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
@@ -74,6 +107,8 @@ fn license(bytes: &'static [u8]) -> Resp {
 pub(super) fn serve_web_asset(path: &str) -> Option<Resp> {
     let target = if WEB_ASSETS.iter().any(|(p, _, _)| *p == path) {
         path
+    } else if let Some(hashed) = hashed_font(path) {
+        hashed
     } else if matches!(path, "/design/" | "/design.html") {
         "/design"
     } else if path.starts_with("/t/") || path.starts_with("/f/") {

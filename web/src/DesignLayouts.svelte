@@ -169,7 +169,7 @@
     border: 1px solid var(--line-strong);
     background: var(--termbg);
     overflow: hidden;
-    box-shadow: 0 18px 44px oklch(0 0 0 / 0.55);
+    box-shadow: 0 18px 44px color-mix(in oklch, var(--shade) 55%, transparent);
   }
   .desk-side {
     display: flex;
@@ -254,7 +254,7 @@
     border: 1px solid var(--line-strong);
     background: var(--bg);
     overflow: hidden;
-    box-shadow: 0 18px 44px oklch(0 0 0 / 0.55);
+    box-shadow: 0 18px 44px color-mix(in oklch, var(--shade) 55%, transparent);
     transform: translateZ(0);
   }
 </style>

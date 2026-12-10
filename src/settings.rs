@@ -27,6 +27,9 @@ pub struct Settings {
     pub desktop_editor_line_height: f64,
     #[serde(default = "default_mobile_rail")]
     pub mobile_rail: bool,
+    /// Colour mode: `system` (follow the device), `light` or `dark`.
+    #[serde(default = "default_theme")]
+    pub theme: String,
     #[serde(default)]
     pub voice_hosts: String,
     #[serde(default)]
@@ -61,6 +64,10 @@ const fn default_mobile_rail() -> bool {
     true
 }
 
+fn default_theme() -> String {
+    "system".into()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -75,6 +82,7 @@ impl Default for Settings {
             desktop_editor_font_size: default_editor_font_size(),
             desktop_editor_line_height: default_editor_line_height(),
             mobile_rail: default_mobile_rail(),
+            theme: default_theme(),
             voice_hosts: String::new(),
             voice_language: String::new(),
             voice_keywords: String::new(),
@@ -110,6 +118,9 @@ fn clamp(mut s: Settings) -> Settings {
     s.desktop_term_line_height = clamp_lh(s.desktop_term_line_height, 1.0, 1.8);
     s.desktop_editor_font_size = s.desktop_editor_font_size.clamp(9, 22);
     s.desktop_editor_line_height = clamp_lh(s.desktop_editor_line_height, 1.5, 2.0);
+    if !matches!(s.theme.as_str(), "system" | "light" | "dark") {
+        s.theme = default_theme();
+    }
     s.voice_hosts = clamp_str(&s.voice_hosts, 256);
     s.voice_language = clamp_str(&s.voice_language, 32);
     s.voice_keywords = clamp_str(&s.voice_keywords, 2048);
@@ -203,6 +214,23 @@ mod tests {
             (1.35, 22, 1.8)
         );
         assert_eq!((c.desktop_editor_font_size, c.desktop_editor_line_height), (9, 1.0));
+    }
+
+    #[test]
+    fn clamp_keeps_known_themes_and_resets_unknown_ones() {
+        for theme in ["system", "light", "dark"] {
+            let kept = clamp(Settings {
+                theme: theme.into(),
+                ..Settings::default()
+            });
+            assert_eq!(kept.theme, theme);
+        }
+        let reset = clamp(Settings {
+            theme: "sepia".into(),
+            ..Settings::default()
+        });
+        assert_eq!(reset.theme, "system");
+        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().theme, "system");
     }
 
     #[test]

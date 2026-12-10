@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tiny_http::{Method, Request, Response};
 
 use super::Http;
-use super::assets::{GHOSTTY_EXT, GHOSTTY_JS, serve_static, serve_web_asset};
+use super::assets::{GHOSTTY_EXT, GHOSTTY_JS, is_font_alias, serve_static, serve_web_asset};
 use super::http_util::{
     Resp, add_cors_headers, add_header, add_security_headers, err, header, json_resp, query, with_mutation,
 };
@@ -94,7 +94,12 @@ pub(super) fn shows_user_presence(path: &str, has_origin: bool) -> bool {
 }
 
 impl Http {
-    fn check_access(&self, req: &Request, origin: Option<&str>, allowed_origin: Option<&str>) -> Option<Resp> {
+    pub(super) fn check_access(
+        &self,
+        req: &Request,
+        origin: Option<&str>,
+        allowed_origin: Option<&str>,
+    ) -> Option<Resp> {
         let host_ok = header(req, "Host").is_some_and(|h| self.allowed_hosts.contains(&h.to_ascii_lowercase()));
         let api = req.url().starts_with("/api/");
         // A page on another site can issue GETs that carry no Origin (<img>, no-cors
@@ -109,7 +114,8 @@ impl Http {
             && origin == Some("null");
         if !host_ok {
             Some(err(421, "host not allowed"))
-        } else if origin.is_some() && allowed_origin.is_none() && !sandbox_view {
+        } else if origin.is_some() && allowed_origin.is_none() && !sandbox_view && self.board_font_origin(req).is_none()
+        {
             Some(err(403, "origin not allowed"))
         } else if foreign_fetch {
             Some(err(403, "cross-site request"))
@@ -140,22 +146,34 @@ impl Http {
             self.start_live(req, allowed_origin);
             return;
         }
-        let mut resp = refusal.unwrap_or_else(|| self.route(&mut req));
+        let resp = self.answer(&mut req, refusal, allowed_origin.as_deref());
+        let _ = req.respond(resp);
+    }
+
+    /// The routed answer, or the refusal, with the headers every answer of its kind carries.
+    pub(super) fn answer(&self, req: &mut Request, refusal: Option<Resp>, allowed_origin: Option<&str>) -> Resp {
+        let mut resp = refusal.unwrap_or_else(|| self.route(req));
         let path = req.url().split('?').next().unwrap_or("");
         let is_sandbox = path.starts_with("/view/") || path.starts_with("/ext/");
-        if let Some(o) = allowed_origin.as_deref() {
+        if let Some(o) = allowed_origin {
             add_cors_headers(&mut resp, o);
         } else if is_sandbox {
             add_header(&mut resp, "Access-Control-Allow-Origin", "*");
+        } else if is_font_alias(path) {
+            // The same bytes are read from two origins, so a cache must keep the answers apart.
+            add_header(&mut resp, "Vary", "Origin");
+            if let Some(board) = self.board_font_origin(req).filter(|_| resp.status_code().0 == 200) {
+                add_header(&mut resp, "Access-Control-Allow-Origin", board);
+            }
         }
         if is_sandbox {
             add_header(&mut resp, "Cache-Control", "no-store");
         } else {
             let immutable = resp.status_code().0 == 200
-                && (path.starts_with("/assets/") || matches!(path, GHOSTTY_JS | GHOSTTY_EXT));
+                && (path.starts_with("/assets/") || is_font_alias(path) || matches!(path, GHOSTTY_JS | GHOSTTY_EXT));
             add_security_headers(&mut resp, immutable);
         }
-        let _ = req.respond(resp);
+        resp
     }
 
     fn start_live(&self, req: Request, origin: Option<String>) {
