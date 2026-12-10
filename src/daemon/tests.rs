@@ -299,3 +299,216 @@ fn keys_from_a_non_browser_client_do_not_hold_back_push() {
     assert!(presence("/api/seen", false));
     assert!(!presence("/api/settings", true));
 }
+
+mod preview_address {
+    use super::super::routes::{Sandboxed, sandboxed};
+
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+    fn fetch(url: &str) -> Sandboxed<'_> {
+        sandboxed(url, KEY, false)
+    }
+
+    fn navigate(url: &str) -> Sandboxed<'_> {
+        sandboxed(url, KEY, true)
+    }
+
+    /// The preview and its own files: every relative link keeps the key.
+    #[test]
+    fn is_served_with_the_key() {
+        let page = format!("/view/{KEY}/0/work/index.html");
+        assert_eq!(fetch(&page), Sandboxed::View("0/work/index.html"));
+        assert_eq!(navigate(&page), Sandboxed::View("0/work/index.html"));
+        let script = format!("/view/{KEY}/0/work/app.js?v=2");
+        assert_eq!(fetch(&script), Sandboxed::View("0/work/app.js"));
+        let asset = format!("/ext/{KEY}/csv-view/dist/main.js");
+        assert_eq!(fetch(&asset), Sandboxed::Ext("csv-view/dist/main.js"));
+        assert_eq!(fetch("/ext/theme.css"), Sandboxed::Theme);
+    }
+
+    /// A page that was not given the address cannot fetch a file by writing the rest of it.
+    #[test]
+    fn is_refused_to_a_fetch_without_the_key() {
+        for guess in [
+            "/view/0/work/secret.txt",
+            "/view/%250/work/secret.txt",
+            "/view/0123456789abcdef0123456789abcdee/0/work/secret.txt",
+            "/view/0123456789ABCDEF0123456789ABCDEF/0/work/secret.txt",
+            "/view/0123456789abcdef0123456789abcdef",
+            "/view//0/work/secret.txt",
+            "/ext/csv-view/index.html",
+            "/ext/csv-view/extension.json",
+            "/ext/theme.css/x",
+            "/view/",
+            "/api/file",
+        ] {
+            assert_eq!(fetch(guess), Sandboxed::Refused, "{guess}");
+        }
+    }
+
+    /// The dashboard opens a preview by navigating a frame or a tab, which is sent on.
+    #[test]
+    fn is_where_a_navigation_without_the_key_is_sent() {
+        let to = |address: String| Sandboxed::Redirect(address);
+        let page = format!("/view/{KEY}/0/work/index.html");
+        assert_eq!(navigate("/view/0/work/index.html"), to(page.clone()));
+        let entry = format!("/ext/{KEY}/csv-view/index.html");
+        assert_eq!(navigate("/ext/csv-view/index.html"), to(entry));
+        // A key from before a restart is replaced, not kept as the pane.
+        let old = "/view/ffffffffffffffffffffffffffffffff/0/work/index.html";
+        assert_eq!(navigate(old), to(page));
+        assert_eq!(navigate("/api/file"), Sandboxed::Refused);
+    }
+
+    #[test]
+    fn keeps_the_query_and_an_extension_id_shaped_like_a_key() {
+        let to = |address: String| Sandboxed::Redirect(address);
+        let page = format!("/view/{KEY}/0/work/index.html?tab=2");
+        assert_eq!(navigate("/view/0/work/index.html?tab=2"), to(page.clone()));
+        let old = "/view/ffffffffffffffffffffffffffffffff/0/work/index.html?tab=2";
+        assert_eq!(navigate(old), to(page));
+        let id = "ffffffffffffffffffffffffffffffff";
+        let entry = format!("/ext/{KEY}/{id}/index.html");
+        assert_eq!(navigate(&format!("/ext/{id}/index.html")), to(entry));
+    }
+    /// Only a segment shaped like a key is taken for an old one.
+    #[test]
+    fn keeps_a_first_segment_that_is_no_key() {
+        for kept in ["f".repeat(33), "z".repeat(32), format!("0{}", "z".repeat(31))] {
+            let sent = Sandboxed::Redirect(format!("/view/{KEY}/{kept}/0/index.html"));
+            assert_eq!(navigate(&format!("/view/{kept}/0/index.html")), sent);
+        }
+    }
+}
+
+/// The same rule where requests arrive: the origin check, the route and the headers.
+mod preview_requests {
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::{Arc, Mutex};
+
+    use tiny_http::{HTTPVersion, Header, Request, TestRequest};
+
+    use super::super::http_util::header;
+    use super::super::routes::new_view_key;
+    use super::super::scan::ScanCache;
+    use super::super::seen::IdleSettle;
+    use super::super::{Config, Http, peer};
+
+    const HOST: &str = "127.0.0.1:7377";
+    const NULL: (&str, &str) = ("Origin", "null");
+    const NAVIGATE: (&str, &str) = ("Sec-Fetch-Mode", "navigate");
+
+    fn http() -> Http {
+        Http {
+            cfg: Config {
+                listen: HOST.into(),
+                name: "test".into(),
+                peers: Vec::new(),
+            },
+            states: Arc::new(Mutex::new(crate::file_state::Tracker::default())),
+            scan_cache: Mutex::new(ScanCache::default()),
+            scan_flight: Mutex::new(()),
+            seen: Mutex::new(HashMap::new()),
+            idle_settle: Mutex::new(IdleSettle::default()),
+            input: Mutex::new(VecDeque::new()),
+            prefix: Mutex::new(HashMap::new()),
+            quotas: Arc::new(Mutex::new(serde_json::Value::Null)),
+            tailnet_cache: Mutex::new(None),
+            allowed_hosts: [HOST.to_string()].into(),
+            allowed_origins: [format!("http://{HOST}")].into(),
+            access: peer::Access::from_env(HOST),
+            view_key: new_view_key(),
+        }
+    }
+
+    /// The answer to a GET as it is sent: status line, headers and body.
+    fn get(http: &Http, path: &str, headers: &[(&str, &str)]) -> String {
+        let mut request = TestRequest::new().with_path(path);
+        for (name, value) in [("Host", HOST)].iter().chain(headers) {
+            request = request.with_header(Header::from_bytes(*name, *value).unwrap());
+        }
+        let mut request: Request = request.into();
+        let origin = header(&request, "Origin").map(str::to_string);
+        let allowed = origin.as_deref().filter(|o| http.allowed_origins.contains(*o));
+        let refusal = http.check_access(&request, origin.as_deref(), allowed);
+        let answer = http.answer(&mut request, refusal, allowed);
+        let mut sent = Vec::new();
+        answer
+            .raw_print(&mut sent, HTTPVersion(1, 1), &[], false, None)
+            .unwrap();
+        String::from_utf8(sent).unwrap()
+    }
+
+    #[test]
+    fn a_key_is_128_random_bits_in_hex() {
+        let (one, other) = (new_view_key(), new_view_key());
+        for key in [&one, &other] {
+            assert_eq!(key.len(), 32);
+            assert!(key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "{key}");
+        }
+        assert_ne!(one, other);
+    }
+
+    #[test]
+    fn a_fetch_without_the_key_is_refused() {
+        let http = http();
+        let file = "/view/0/work/secret.txt";
+        for path in [file, "/ext/csv-view/index.html"] {
+            let from_sandbox = get(&http, path, &[NULL]);
+            assert!(from_sandbox.starts_with("HTTP/1.1 403 "), "{from_sandbox}");
+            assert!(from_sandbox.contains("origin not allowed"), "{from_sandbox}");
+        }
+        // No origin at all: a script, style or image element, or a client that says nothing.
+        for mode in [None, Some("no-cors"), Some("cors"), Some("same-origin")] {
+            let headers: Vec<_> = mode.iter().map(|mode| ("Sec-Fetch-Mode", *mode)).collect();
+            let answer = get(&http, file, &headers);
+            assert!(answer.starts_with("HTTP/1.1 404 "), "{mode:?}: {answer}");
+            assert!(answer.ends_with(r#"{"error":"not found"}"#), "{mode:?}: {answer}");
+        }
+        // Even a navigation is not answered to a sandboxed frame that names its origin.
+        assert!(get(&http, file, &[NULL, NAVIGATE]).starts_with("HTTP/1.1 403 "));
+    }
+
+    #[test]
+    fn a_navigation_without_the_key_is_redirected_to_the_keyed_address() {
+        let http = http();
+        let answer = get(&http, "/view/0/work/index.html?tab=2", &[NAVIGATE]);
+        assert!(answer.starts_with("HTTP/1.1 302 "), "{answer}");
+        let location = format!("\r\nLocation: /view/{}/0/work/index.html?tab=2\r\n", http.view_key);
+        assert!(answer.contains(&location), "{answer}");
+        assert!(answer.contains("\r\nReferrer-Policy: no-referrer\r\n"), "{answer}");
+        assert!(answer.ends_with("\r\n\r\n"), "no body: {answer}");
+    }
+
+    #[test]
+    fn a_fetch_with_the_key_reaches_the_preview() {
+        let http = http();
+        // Neither names a pane or an installed extension, so nothing outside the test is read.
+        let view = get(&http, &format!("/view/{}/malformed", http.view_key), &[NULL]);
+        assert!(view.starts_with("HTTP/1.1 400 "), "{view}");
+        assert!(view.contains("invalid view path"), "{view}");
+        let asset = get(&http, &format!("/ext/{}/NOT_AN_ID/main.js", http.view_key), &[NULL]);
+        assert!(asset.contains("extension asset not found"), "{asset}");
+        let theme = get(&http, "/ext/theme.css", &[NULL]);
+        assert!(theme.starts_with("HTTP/1.1 200 "), "{theme}");
+        for answer in [&view, &asset, &theme] {
+            assert!(answer.contains("\r\nAccess-Control-Allow-Origin: *\r\n"), "{answer}");
+            assert!(answer.contains("\r\nReferrer-Policy: no-referrer\r\n"), "{answer}");
+        }
+    }
+
+    #[test]
+    fn the_key_admits_no_other_site_and_scopes_an_extension() {
+        let http = http();
+        let keyed = format!("/view/{}/malformed", http.view_key);
+        let foreign = get(&http, &keyed, &[("Origin", "https://other.example")]);
+        assert!(foreign.starts_with("HTTP/1.1 403 "), "{foreign}");
+        let own = format!("http://{HOST}/ext/{}/csv-view/", http.view_key);
+        let policy = http.ext_csp("csv-view");
+        assert!(
+            policy.contains(&format!("script-src 'unsafe-inline' {own};")),
+            "{policy}"
+        );
+        assert!(!policy.contains(&format!("http://{HOST}/ext/csv-view/")), "{policy}");
+    }
+}

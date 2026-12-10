@@ -1,5 +1,5 @@
 //! Extension HTTP endpoints: `/api/capabilities`, `/api/ext/reload`, `/api/ext/config`,
-//! shared OKLCH `/ext/theme.css`, and CSP-sandboxed `/ext/<id>/...` previewer assets.
+//! shared OKLCH `/ext/theme.css`, and CSP-sandboxed `/ext/<key>/<id>/...` previewer assets.
 
 use std::collections::BTreeMap;
 
@@ -54,7 +54,8 @@ fn mime_for(path: &std::path::Path) -> &'static str {
     }
 }
 
-fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>, id: &str) -> String {
+/// `scope`: the extension's own directory as addressed, `<key>/<id>`.
+fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>, scope: &str) -> String {
     let mut origins: Vec<&str> = allowed_origins.iter().map(String::as_str).collect();
     origins.sort_unstable();
     let ancestors = if origins.is_empty() {
@@ -69,7 +70,7 @@ fn ext_html_csp(allowed_origins: &std::collections::HashSet<String>, id: &str) -
         .join(" ");
     let scoped: String = origins
         .iter()
-        .map(|o| format!("{o}/ext/{id}/"))
+        .map(|o| format!("{o}/ext/{scope}/"))
         .collect::<Vec<_>>()
         .join(" ");
     format!(
@@ -102,7 +103,7 @@ impl Http {
         })
     }
 
-    fn serve_ext_theme() -> Resp {
+    pub(super) fn serve_ext_theme() -> Resp {
         with_headers(
             Response::from_data(EXT_THEME_CSS.as_bytes().to_vec()),
             &[
@@ -112,11 +113,14 @@ impl Http {
         )
     }
 
-    pub(super) fn serve_ext(&self, path: &str) -> Resp {
-        if path == "/ext/theme.css" {
-            return Self::serve_ext_theme();
-        }
-        let Some((id, rel)) = path.strip_prefix("/ext/").and_then(|r| r.split_once('/')) else {
+    /// The policy of extension `id`'s documents: they load only from their own keyed directory.
+    pub(super) fn ext_csp(&self, id: &str) -> String {
+        ext_html_csp(&self.allowed_origins, &format!("{}/{id}", self.view_key))
+    }
+
+    /// `rest`: `<id>/<asset path>`, what follows the key in an `/ext/` address.
+    pub(super) fn serve_ext(&self, rest: &str) -> Resp {
+        let Some((id, rel)) = rest.split_once('/') else {
             return err(404, "not found");
         };
         let Some(file) = crate::ext::resolve_previewer_asset(id, rel) else {
@@ -129,7 +133,7 @@ impl Http {
         let csp = if mime == "image/svg+xml" {
             EXT_SVG_CSP.to_string()
         } else {
-            ext_html_csp(&self.allowed_origins, id)
+            self.ext_csp(id)
         };
         with_headers(
             Response::from_data(bytes),

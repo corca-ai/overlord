@@ -9,7 +9,8 @@ use tiny_http::{Method, Request, Response};
 use super::Http;
 use super::assets::{GHOSTTY_EXT, GHOSTTY_JS, serve_static, serve_web_asset};
 use super::http_util::{
-    Resp, add_cors_headers, add_header, add_security_headers, err, header, json_resp, query, with_mutation,
+    Resp, add_cors_headers, add_header, add_security_headers, err, header, json_resp, query, with_headers,
+    with_mutation,
 };
 use super::scan::{Session, requested_panes, session_json};
 use super::seen::{save_seen, stop_fingerprint, sync_seen};
@@ -93,8 +94,78 @@ pub(super) fn shows_user_presence(path: &str, has_origin: bool) -> bool {
     matches!(path, "/api/file" | "/api/seen" | "/api/pointer") || (path == "/api/keys" && has_origin)
 }
 
+/// What a GET under `/view/` or `/ext/` asks for. A previewed document runs in a
+/// sandbox, so its requests for its own files carry `Origin: null` (or no origin), a
+/// cross-site label and no referrer: exactly what a sandboxed frame on any other
+/// site sends. The address therefore has to carry the proof. Each of these paths
+/// starts with this daemon's key, which a page learns only by being navigated to:
+/// the redirect answers nothing but a navigation, whose answer the page that
+/// started it cannot read, and relative links in the document then keep the key.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Sandboxed<'a> {
+    /// `<pane>/<absolute path>` of a file to preview.
+    View(&'a str),
+    /// `<extension id>/<asset path>` of a previewer extension.
+    Ext(&'a str),
+    /// The shared stylesheet, the same for everyone and linked by an absolute path.
+    Theme,
+    /// A navigation to an address without the key: where to send it.
+    Redirect(String),
+    Refused,
+}
+
+fn is_view_key(segment: &str) -> bool {
+    segment.len() == 32 && segment.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn same_key(segment: &str, key: &str) -> bool {
+    segment.len() == key.len() && segment.bytes().zip(key.bytes()).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
+}
+
+pub(super) fn sandboxed<'a>(url: &'a str, key: &str, navigating: bool) -> Sandboxed<'a> {
+    let (path, query) = url.find('?').map_or((url, ""), |at| url.split_at(at));
+    if path == "/ext/theme.css" {
+        return Sandboxed::Theme;
+    }
+    let Some(prefix) = ["/view/", "/ext/"].into_iter().find(|prefix| path.starts_with(prefix)) else {
+        return Sandboxed::Refused;
+    };
+    let rest = &path[prefix.len()..];
+    match rest.split_once('/') {
+        Some((segment, tail)) if same_key(segment, key) => {
+            if prefix == "/view/" {
+                Sandboxed::View(tail)
+            } else {
+                Sandboxed::Ext(tail)
+            }
+        }
+        _ if !navigating => Sandboxed::Refused,
+        // A key from before a restart is replaced, so an open preview can be reloaded. A pane
+        // is a number and never has this shape; an extension id can, so `/ext/` keeps it.
+        Some((segment, tail)) if prefix == "/view/" && is_view_key(segment) => {
+            Sandboxed::Redirect(format!("{prefix}{key}/{tail}{query}"))
+        }
+        _ => Sandboxed::Redirect(format!("{prefix}{key}/{rest}{query}")),
+    }
+}
+
+/// 128 random bits in hex, new at every start.
+pub(super) fn new_view_key() -> String {
+    let mut bytes = [0u8; 16];
+    if let Err(e) = getrandom::getrandom(&mut bytes) {
+        eprintln!("overlord: no random source for the preview key: {e}");
+        std::process::exit(1);
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 impl Http {
-    fn check_access(&self, req: &Request, origin: Option<&str>, allowed_origin: Option<&str>) -> Option<Resp> {
+    pub(super) fn check_access(
+        &self,
+        req: &Request,
+        origin: Option<&str>,
+        allowed_origin: Option<&str>,
+    ) -> Option<Resp> {
         let host_ok = header(req, "Host").is_some_and(|h| self.allowed_hosts.contains(&h.to_ascii_lowercase()));
         let api = req.url().starts_with("/api/");
         // A page on another site can issue GETs that carry no Origin (<img>, no-cors
@@ -105,8 +176,11 @@ impl Http {
             && allowed_origin.is_none()
             && header(req, "Sec-Fetch-Site").is_some_and(|site| !matches!(site, "same-origin" | "none"));
         let sandbox_view = req.method() == &Method::Get
-            && (req.url().starts_with("/view/") || req.url().starts_with("/ext/"))
-            && origin == Some("null");
+            && origin == Some("null")
+            && matches!(
+                sandboxed(req.url(), &self.view_key, false),
+                Sandboxed::View(_) | Sandboxed::Ext(_) | Sandboxed::Theme
+            );
         if !host_ok {
             Some(err(421, "host not allowed"))
         } else if origin.is_some() && allowed_origin.is_none() && !sandbox_view {
@@ -140,22 +214,30 @@ impl Http {
             self.start_live(req, allowed_origin);
             return;
         }
-        let mut resp = refusal.unwrap_or_else(|| self.route(&mut req));
+        let resp = self.answer(&mut req, refusal, allowed_origin.as_deref());
+        let _ = req.respond(resp);
+    }
+
+    /// The routed answer, or the refusal, with the headers every answer of its kind carries.
+    pub(super) fn answer(&self, req: &mut Request, refusal: Option<Resp>, allowed_origin: Option<&str>) -> Resp {
+        let mut resp = refusal.unwrap_or_else(|| self.route(req));
         let path = req.url().split('?').next().unwrap_or("");
         let is_sandbox = path.starts_with("/view/") || path.starts_with("/ext/");
-        if let Some(o) = allowed_origin.as_deref() {
+        if let Some(o) = allowed_origin {
             add_cors_headers(&mut resp, o);
         } else if is_sandbox {
             add_header(&mut resp, "Access-Control-Allow-Origin", "*");
         }
         if is_sandbox {
             add_header(&mut resp, "Cache-Control", "no-store");
+            // The address holds the key: it must not travel in a `Referer`.
+            add_header(&mut resp, "Referrer-Policy", "no-referrer");
         } else {
             let immutable = resp.status_code().0 == 200
                 && (path.starts_with("/assets/") || matches!(path, GHOSTTY_JS | GHOSTTY_EXT));
             add_security_headers(&mut resp, immutable);
         }
-        let _ = req.respond(resp);
+        resp
     }
 
     fn start_live(&self, req: Request, origin: Option<String>) {
@@ -185,13 +267,13 @@ impl Http {
         let path = url.split('?').next().unwrap_or("");
         match req.method() {
             Method::Options => Response::from_data(Vec::new()).with_status_code(204),
-            Method::Get => self.route_get(path, &url),
+            Method::Get => self.route_get(path, &url, header(req, "Sec-Fetch-Mode") == Some("navigate")),
             Method::Post => self.route_post(path, req),
             _ => err(404, "not found"),
         }
     }
 
-    fn route_get(&self, path: &str, url: &str) -> Resp {
+    fn route_get(&self, path: &str, url: &str, navigating: bool) -> Resp {
         if let Some(resp) = serve_web_asset(path).or_else(|| serve_static(path)) {
             return resp;
         }
@@ -214,9 +296,21 @@ impl Http {
             "/api/settings" => json_resp(200, &json!(crate::settings::get())),
             "/api/sessions" => self.api_sessions_get(url),
             "/api/screen" => self.api_screen(url),
-            p if p.starts_with("/view/") => self.serve_view(p),
-            p if p.starts_with("/ext/") => self.serve_ext(p),
+            p if p.starts_with("/view/") || p.starts_with("/ext/") => self.serve_sandboxed(url, navigating),
             _ => err(404, "not found"),
+        }
+    }
+
+    fn serve_sandboxed(&self, url: &str, navigating: bool) -> Resp {
+        match sandboxed(url, &self.view_key, navigating) {
+            Sandboxed::View(file) => self.serve_view(file),
+            Sandboxed::Ext(asset) => self.serve_ext(asset),
+            Sandboxed::Theme => Self::serve_ext_theme(),
+            Sandboxed::Redirect(to) => with_headers(
+                Response::from_data(Vec::new()).with_status_code(302),
+                &[("Location", &to)],
+            ),
+            Sandboxed::Refused => err(404, "not found"),
         }
     }
 

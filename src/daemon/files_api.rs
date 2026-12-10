@@ -97,8 +97,8 @@ fn view_mime(path: &std::path::Path, fallback: &'static str) -> &'static str {
     }
 }
 
-fn parse_view_route(path: &str) -> Option<(String, String)> {
-    let rest = path.strip_prefix("/view/")?;
+/// The pane and the absolute path named by `<pane>/<path>`, what follows the key in a `/view/` address.
+fn parse_view_route(rest: &str) -> Option<(String, String)> {
     let (raw_pane, raw_file) = rest.split_once('/')?;
     if raw_pane.is_empty() || raw_file.is_empty() {
         return None;
@@ -211,8 +211,8 @@ fn view_bytes_resp(found: &crate::files::Found, frame_ancestors: &str) -> Resp {
 }
 
 impl Http {
-    pub(super) fn serve_view(&self, path: &str) -> Resp {
-        let Some((pane, abs)) = parse_view_route(path) else {
+    pub(super) fn serve_view(&self, rest: &str) -> Resp {
+        let Some((pane, abs)) = parse_view_route(rest) else {
             return err(400, "invalid view path");
         };
         let found = match locate_pane_file(&pane, &abs) {
