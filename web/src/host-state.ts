@@ -6,6 +6,7 @@ import type { Quotas } from './quotas';
 
 export interface Host extends Peer {
   lastRaw: string;
+  etag: string;
   connected: boolean;
   savedAt: number;
   fails: number;
@@ -79,9 +80,43 @@ export function countUnreadSessions(
   return hosts.reduce((n, h) => n + (h.online ? (h.sessions?.filter(isSessionUnread).length ?? 0) : 0), 0);
 }
 
-export function sessionPollInterval(opts: { listVisible: boolean; focused: boolean; hasActive: boolean }): number {
+export function sessionPollInterval(opts: {
+  listVisible: boolean;
+  focused: boolean;
+  hasActive: boolean;
+  anyBusy?: boolean;
+}): number {
   if (!opts.listVisible && !opts.hasActive) return 15_000;
-  return opts.focused ? 2000 : 12_000;
+  if (!opts.focused) return 12_000;
+  return opts.anyBusy === false ? 10_000 : 5000;
+}
+
+export function hasActiveSessions(sessions?: readonly Session[]): boolean {
+  return sessions?.some((s) => s.state === 'working' || s.state === 'needs_you' || s.pendingQuestions > 0) ?? true;
+}
+
+export async function fetchHostSessions(
+  url: string,
+  etag: string,
+  active: boolean,
+): Promise<{ data: Sessions | null; etag: string }> {
+  const params: string[] = [];
+  if (active) params.push('active=1');
+  if (etag) params.push(`etag=${encodeURIComponent(etag)}`);
+  const path = params.length ? `/api/sessions?${params.join('&')}` : '/api/sessions';
+  const ctl = new AbortController();
+  const timer = setTimeout(() => {
+    ctl.abort();
+  }, 6000);
+  try {
+    const res = await fetch(url + path, { signal: ctl.signal });
+    const nextTag = res.headers.get('ETag') ?? etag;
+    if (res.status === 304) return { data: null, etag: nextTag };
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return { data: parseSessions(await res.json()), etag: nextTag };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function metricsPollInterval(focused: boolean): number {
@@ -114,6 +149,7 @@ export function createHost(peer: Peer): { host: Host; data: Sessions | null } {
   const host: Host = {
     ...peer,
     lastRaw: '',
+    etag: '',
     connected: false,
     savedAt: 0,
     fails: 0,

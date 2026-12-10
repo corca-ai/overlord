@@ -224,6 +224,37 @@ impl Http {
         view_bytes_resp(&found, &ancestors)
     }
 
+    pub(super) fn try_stream_binary_file(&self, url: &str) -> Option<Response<std::fs::File>> {
+        let q = query(url);
+        if q.contains_key("meta") {
+            return None;
+        }
+        let name = q.get("path")?;
+        let found = match q.get("pane") {
+            Some(pane) => locate_pane_file(pane, name).ok().flatten()?,
+            None => crate::files::locate_absolute(name)?,
+        };
+        if !matches!(found.kind.name, "image" | "pdf") || !found.previewable() {
+            return None;
+        }
+        let file = std::fs::File::open(&found.path).ok()?;
+        let size = file.metadata().ok().map(|m| m.len())?;
+        if size > found.kind.limit {
+            return None;
+        }
+        Some(with_headers(
+            Response::from_file(file),
+            &[
+                ("Content-Type", found.kind.mime),
+                ("X-Content-Type-Options", "nosniff"),
+                (
+                    "Content-Security-Policy",
+                    "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+                ),
+            ],
+        ))
+    }
+
     pub(super) fn api_file(&self, url: &str) -> Resp {
         let q = query(url);
         let Some(name) = q.get("path") else {

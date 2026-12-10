@@ -484,28 +484,31 @@ pub fn spawn_watcher(
     peers: Vec<(String, String)>,
     local_sessions: Arc<dyn Fn() -> Vec<Value> + Send + Sync>,
 ) {
-    let _ = std::thread::Builder::new().name("push-watcher".into()).spawn(move || {
-        let mut state = WatcherState::default();
-        let mut idle_streak: usize = 0;
-        loop {
-            if !should_watch() {
-                state.reset();
-                idle_streak = 0;
-                wait_for_subscriptions();
+    let _ = std::thread::Builder::new()
+        .name("push-watcher".into())
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let mut state = WatcherState::default();
+            let mut idle_streak: usize = 0;
+            loop {
+                if !should_watch() {
+                    state.reset();
+                    idle_streak = 0;
+                    wait_for_subscriptions();
+                }
+                state.poll_once(&self_name, &peers, &*local_sessions);
+                let any_active = state.seen.values().any(|s| is_active_state(&s.state));
+                let delay = if any_active {
+                    idle_streak = 0;
+                    POLL_ACTIVE
+                } else {
+                    let d = idle_poll_delay(idle_streak);
+                    idle_streak = idle_streak.saturating_add(1);
+                    d
+                };
+                std::thread::sleep(delay);
             }
-            state.poll_once(&self_name, &peers, &*local_sessions);
-            let any_active = state.seen.values().any(|s| is_active_state(&s.state));
-            let delay = if any_active {
-                idle_streak = 0;
-                POLL_ACTIVE
-            } else {
-                let d = idle_poll_delay(idle_streak);
-                idle_streak = idle_streak.saturating_add(1);
-                d
-            };
-            std::thread::sleep(delay);
-        }
-    });
+        });
 }
 
 #[cfg(test)]

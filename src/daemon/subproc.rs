@@ -20,25 +20,28 @@ impl Drain {
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let (done, finished) = std::sync::mpsc::channel();
         let (sink, mut pipe) = (bytes.clone(), pipe);
-        std::thread::Builder::new().name("drain".into()).spawn(move || {
-            let mut chunk = [0u8; 8192];
-            while let Some(pipe) = pipe.as_mut() {
-                match pipe.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(n) => sink
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .extend_from_slice(&chunk[..n]),
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
+        std::thread::Builder::new()
+            .name("drain".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let mut chunk = [0u8; 8192];
+                while let Some(pipe) = pipe.as_mut() {
+                    match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => sink
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .extend_from_slice(&chunk[..n]),
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
                 }
-            }
-            let (lock, cvar) = &*signal;
-            let mut open = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            *open = open.saturating_sub(1);
-            cvar.notify_all();
-            let _ = done.send(());
-        })?;
+                let (lock, cvar) = &*signal;
+                let mut open = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                *open = open.saturating_sub(1);
+                cvar.notify_all();
+                let _ = done.send(());
+            })?;
         Ok(Self { bytes, finished })
     }
 

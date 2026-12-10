@@ -228,6 +228,7 @@ pub fn start() {
     }
     let _ = std::thread::Builder::new()
         .name("metrics".into())
+        .stack_size(256 * 1024)
         .spawn(move || collector_loop(path));
 }
 

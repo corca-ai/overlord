@@ -8,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub(super) fn home(var: &str, default: &str) -> PathBuf {
     std::env::var_os(var)
@@ -206,19 +208,33 @@ pub(super) fn collect_direct_open_files(
     direct
 }
 
+type CodexDaemonCache = Option<(Instant, Vec<PathBuf>)>;
+
+const CODEX_DAEMON_TTL: Duration = Duration::from_secs(10);
+
+fn codex_daemon_cache() -> &'static Mutex<CodexDaemonCache> {
+    static CACHE: OnceLock<Mutex<CodexDaemonCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
 pub(super) fn collect_codex_daemon_files(paths: &mut HashSet<PathBuf>) {
+    if let Some((at, cached)) = crate::fs_util::lock(codex_daemon_cache()).as_ref()
+        && at.elapsed() < CODEX_DAEMON_TTL
+    {
+        paths.extend(cached.iter().cloned());
+        return;
+    }
     let daemon = home("CODEX_HOME", ".codex").join("app-server-daemon/daemon.pid");
-    let Some(pid) = std::fs::read(daemon)
+    let files = std::fs::read(daemon)
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v["pid"].as_i64())
         .and_then(|p| i32::try_from(p).ok())
-    else {
-        return;
-    };
-    if procs::is_codex_server(pid) {
-        paths.extend(procs::open_files_matching(pid, is_rollout));
-    }
+        .filter(|&pid| procs::is_codex_server(pid))
+        .map(|pid| procs::open_files_matching(pid, is_rollout))
+        .unwrap_or_default();
+    *crate::fs_util::lock(codex_daemon_cache()) = Some((Instant::now(), files.clone()));
+    paths.extend(files);
 }
 
 pub(super) fn active_activity(log: Option<&Log>, state: Option<&State>, pending_questions: usize) -> Option<String> {

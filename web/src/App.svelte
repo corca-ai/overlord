@@ -22,7 +22,7 @@
   import { merge, parseMetrics, type Metrics } from './metrics';
   import { api, errorMessage, parseSessions, parseTailnet, record, headers, type Peer, type Session, type Sessions, type TailPeer } from './protocol';
   import { updateFavicon } from './favicon';
-  import { backoffMs, countUnreadSessions, createHost, hasShortRunningTask, hostConnectionNotice, isHostFailed, isHostOnline, loadCachedQuotas, loadInitialPeers, metricsPollInterval, saveCachedQuotas, saveCachedSessions, sessionPollInterval, sortSessionRows, type Host } from './host-state';
+  import { backoffMs, countUnreadSessions, createHost, fetchHostSessions, hasActiveSessions, hasShortRunningTask, hostConnectionNotice, isHostFailed, isHostOnline, loadCachedQuotas, loadInitialPeers, metricsPollInterval, saveCachedQuotas, saveCachedSessions, sessionPollInterval, sortSessionRows, type Host } from './host-state';
   interface Selection { host: Host; pane: string }
   const lastOkAt = new Map<string, number>();
   let hosts = $state<Host[]>([]), selected = $state<Selection | null>(null), hostData = $state.raw<Record<string, Sessions | null>>({}), hostMetrics = $state.raw<Record<string, Metrics | null>>({});
@@ -167,20 +167,14 @@
   $effect(() => { updateFavicon(unread); });
   const setHostData = (name: string, data: Sessions): void => { hostData = { ...hostData, [name]: data }; };
   async function refreshHostSessions(host: Host): Promise<void> {
-    try { host.lastRaw = ''; setHostData(host.name, parseSessions(await api(host.url, '/api/sessions'))); }
+    try { host.lastRaw = ''; host.etag = ''; setHostData(host.name, parseSessions(await api(host.url, '/api/sessions'))); }
     catch { void poll(host); }
   }
+  function markHostOk(h: Host): number { const okAt = Date.now(); lastOkAt.set(h.name, okAt); if (!h.connected) h.connected = true; if (h.fails !== 0) h.fails = 0; if (h.error !== null) h.error = null; return okAt; }
   function applyPollData(h: Host, data: Sessions): void {
-    const okAt = Date.now();
-    const raw = JSON.stringify(data);
-    const changed = raw !== h.lastRaw || h.error !== null || !h.connected;
-    lastOkAt.set(h.name, okAt);
-    if (!h.connected) h.connected = true;
-    if (h.fails !== 0) h.fails = 0;
-    if (h.error !== null) h.error = null;
+    const raw = JSON.stringify(data), changed = raw !== h.lastRaw || h.error !== null || !h.connected, okAt = markHostOk(h);
     if (changed) {
-      h.lastRaw = raw; h.savedAt = okAt;
-      now = okAt;
+      h.lastRaw = raw; h.savedAt = okAt; now = okAt;
       setHostData(h.name, data);
       saveCachedSessions(h.name, data, okAt);
     }
@@ -188,7 +182,8 @@
     const openSession = data.sessions.find((s) => s.pane === selected?.pane);
     if (openSession?.unseen) markSeen(h, openSession.pane);
   }
-  const pollInterval = (h: Host): number => h.error ? backoffMs(h.fails) : sessionPollInterval({ listVisible, focused, hasActive: selected?.host.name === h.name });
+  const pollInterval = (h: Host): number => h.error ? backoffMs(h.fails) : sessionPollInterval({ listVisible, focused, hasActive: selected?.host.name === h.name, anyBusy: hasActiveSessions(hostData[h.name]?.sessions) });
+  function applyPollResult(h: Host, res: { data: Sessions | null; etag: string }): void { h.etag = res.etag; if (res.data) applyPollData(h, res.data); else markHostOk(h); }
   async function poll(h: Host): Promise<void> {
     clearTimeout(h.timer); h.timer = undefined;
     if (stopped || document.hidden || h.polling) return;
@@ -196,8 +191,8 @@
     const revision = h.mutation;
     try {
       const active = touch || navigator.maxTouchPoints > 0 || document.hasFocus();
-      const data = parseSessions(await api(h.url, active ? '/api/sessions?active=1' : '/api/sessions'));
-      if (!stopped && revision === h.mutation) applyPollData(h, data);
+      const res = await fetchHostSessions(h.url, h.connected ? h.etag : '', active);
+      if (!stopped && revision === h.mutation) applyPollResult(h, res);
     } catch (e) { if (!stopped && revision === h.mutation) { h.fails++; h.error = errorMessage(e); } }
     finally { h.polling = false; }
     void lookupTailnet();

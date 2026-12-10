@@ -136,9 +136,11 @@ test('countUnreadSessions counts unseen, needs_you, and pendingQuestions only on
 });
 
 test('sessionPollInterval and metricsPollInterval reflect visibility, focus, and active host', () => {
-  assert.equal(sessionPollInterval({ listVisible: true, focused: true, hasActive: false }), 2000);
+  assert.equal(sessionPollInterval({ listVisible: true, focused: true, hasActive: false, anyBusy: true }), 5000);
+  assert.equal(sessionPollInterval({ listVisible: true, focused: true, hasActive: false, anyBusy: false }), 10_000);
   assert.equal(sessionPollInterval({ listVisible: true, focused: false, hasActive: false }), 12_000);
-  assert.equal(sessionPollInterval({ listVisible: false, focused: true, hasActive: true }), 2000);
+  assert.equal(sessionPollInterval({ listVisible: false, focused: true, hasActive: true, anyBusy: true }), 5000);
+  assert.equal(sessionPollInterval({ listVisible: false, focused: true, hasActive: true, anyBusy: false }), 10_000);
   assert.equal(sessionPollInterval({ listVisible: false, focused: false, hasActive: true }), 12_000);
   assert.equal(sessionPollInterval({ listVisible: false, focused: true, hasActive: false }), 15_000);
 

@@ -80,6 +80,7 @@ impl Viewer {
 fn spawn_grace_release(id: String) {
     let _ = std::thread::Builder::new()
         .name("viewport-grace".into())
+        .stack_size(256 * 1024)
         .spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(10));
             let mut r = lock(registry());

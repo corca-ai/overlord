@@ -9,7 +9,8 @@ use tiny_http::{Method, Request, Response};
 use super::Http;
 use super::assets::{GHOSTTY_EXT, GHOSTTY_JS, serve_static, serve_web_asset};
 use super::http_util::{
-    Resp, add_cors_headers, add_header, add_security_headers, err, header, json_resp, query, with_mutation,
+    Resp, add_cors_headers, add_header, add_security_headers, err, header, json_resp, query, with_headers,
+    with_mutation,
 };
 use super::scan::{Session, requested_panes, session_json};
 use super::seen::{save_seen, stop_fingerprint, sync_seen};
@@ -126,6 +127,34 @@ impl Http {
         )
     }
 
+    fn try_respond_file(&self, req: &Request, allowed_origin: Option<&str>) -> Option<Response<std::fs::File>> {
+        if req.method() != &Method::Get || req.url().split('?').next() != Some("/api/file") {
+            return None;
+        }
+        let mut resp = self.try_stream_binary_file(req.url())?;
+        if let Some(o) = allowed_origin {
+            add_cors_headers(&mut resp, o);
+        }
+        add_security_headers(&mut resp, false);
+        Some(resp)
+    }
+
+    fn finalize_resp(resp: &mut Resp, path: &str, allowed_origin: Option<&str>) {
+        let is_sandbox = path.starts_with("/view/") || path.starts_with("/ext/");
+        if let Some(o) = allowed_origin {
+            add_cors_headers(resp, o);
+        } else if is_sandbox {
+            add_header(resp, "Access-Control-Allow-Origin", "*");
+        }
+        if is_sandbox {
+            add_header(resp, "Cache-Control", "no-store");
+        } else {
+            let immutable = resp.status_code().0 == 200
+                && (path.starts_with("/assets/") || matches!(path, GHOSTTY_JS | GHOSTTY_EXT));
+            add_security_headers(resp, immutable);
+        }
+    }
+
     pub(super) fn handle(&self, mut req: Request) {
         let origin = header(&req, "Origin").map(str::to_string);
         let allowed_origin = origin
@@ -140,21 +169,15 @@ impl Http {
             self.start_live(req, allowed_origin);
             return;
         }
+        if refusal.is_none()
+            && let Some(file_resp) = self.try_respond_file(&req, allowed_origin.as_deref())
+        {
+            let _ = req.respond(file_resp);
+            return;
+        }
         let mut resp = refusal.unwrap_or_else(|| self.route(&mut req));
         let path = req.url().split('?').next().unwrap_or("");
-        let is_sandbox = path.starts_with("/view/") || path.starts_with("/ext/");
-        if let Some(o) = allowed_origin.as_deref() {
-            add_cors_headers(&mut resp, o);
-        } else if is_sandbox {
-            add_header(&mut resp, "Access-Control-Allow-Origin", "*");
-        }
-        if is_sandbox {
-            add_header(&mut resp, "Cache-Control", "no-store");
-        } else {
-            let immutable = resp.status_code().0 == 200
-                && (path.starts_with("/assets/") || matches!(path, GHOSTTY_JS | GHOSTTY_EXT));
-            add_security_headers(&mut resp, immutable);
-        }
+        Self::finalize_resp(&mut resp, path, allowed_origin.as_deref());
         let _ = req.respond(resp);
     }
 
@@ -185,13 +208,13 @@ impl Http {
         let path = url.split('?').next().unwrap_or("");
         match req.method() {
             Method::Options => Response::from_data(Vec::new()).with_status_code(204),
-            Method::Get => self.route_get(path, &url),
+            Method::Get => self.route_get(path, &url, req),
             Method::Post => self.route_post(path, req),
             _ => err(404, "not found"),
         }
     }
 
-    fn route_get(&self, path: &str, url: &str) -> Resp {
+    fn route_get(&self, path: &str, url: &str, req: &Request) -> Resp {
         if let Some(resp) = serve_web_asset(path).or_else(|| serve_static(path)) {
             return resp;
         }
@@ -212,7 +235,7 @@ impl Http {
             "/api/transcribe/speaker/sample" => self.api_transcribe_speaker_sample(url),
             "/api/quotas" => self.api_quotas(),
             "/api/settings" => json_resp(200, &json!(crate::settings::get())),
-            "/api/sessions" => self.api_sessions_get(url),
+            "/api/sessions" => self.api_sessions_get(req, url),
             "/api/screen" => self.api_screen(url),
             p if p.starts_with("/view/") => self.serve_view(p),
             p if p.starts_with("/ext/") => self.serve_ext(p),
@@ -266,13 +289,17 @@ impl Http {
         json_resp(200, &lock(&self.quotas))
     }
 
-    fn api_sessions_get(&self, url: &str) -> Resp {
+    fn api_sessions_get(&self, req: &Request, url: &str) -> Resp {
         let q = query(url);
         if q.contains_key("active") {
             crate::push::note_client_active();
         }
         let is_watcher = q.get("watcher").is_some_and(|v| v == "1");
-        self.api_sessions(!is_watcher)
+        let client_tag = q
+            .get("etag")
+            .map(String::as_str)
+            .or_else(|| header(req, "If-None-Match"));
+        self.api_sessions(!is_watcher, client_tag)
     }
 
     fn api_push_subscribe(&self, req: &mut Request) -> Resp {
@@ -337,14 +364,24 @@ impl Http {
         })
     }
 
-    fn api_sessions(&self, touch_quota: bool) -> Resp {
+    fn api_sessions(&self, touch_quota: bool, client_tag: Option<&str>) -> Resp {
         if touch_quota {
             crate::quota::touch();
         }
         let list = self.local_session_values();
-        json_resp(
-            200,
-            &json!({ "host": self.cfg.name, "now": crate::now_ms(), "sessions": list }),
+        let tag = serde_json::to_vec(&list)
+            .map(|b| crate::files::etag(&b))
+            .unwrap_or_default();
+        if !tag.is_empty() && client_tag == Some(tag.as_str()) {
+            return with_headers(
+                Response::from_data(Vec::new()).with_status_code(304),
+                &[("ETag", tag.as_str()), ("Access-Control-Expose-Headers", "ETag")],
+            );
+        }
+        let body = json!({ "host": self.cfg.name, "now": crate::now_ms(), "sessions": list });
+        with_headers(
+            json_resp(200, &body),
+            &[("ETag", tag.as_str()), ("Access-Control-Expose-Headers", "ETag")],
         )
     }
 
