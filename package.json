@@ -12,7 +12,8 @@
     "build": "npm run check && vite build && sh -c 'gz=$(gzip -c web/dist/assets/index-*.js | wc -c); if [ \"$gz\" -gt 102400 ]; then echo \"index bundle gzip ${gz}B > 100KB\" >&2; exit 1; fi'",
     "dev": "vite --host 127.0.0.1",
     "test": "tsx --test tests/*.test.ts",
-    "test:coverage": "tsx --test --experimental-test-coverage tests/*.test.ts"
+    "test:coverage": "tsx --test --experimental-test-coverage tests/*.test.ts",
+    "test:browser:contrast": "node tests/browser/terminal-contrast.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",
@@ -23,6 +24,7 @@
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
+    "playwright": "^1.55.1",
     "svelte": "5.59.2",
     "svelte-check": "^4.0.0",
     "tsrs": "^7.1.0-beta.tsrs9",

@@ -4,6 +4,7 @@
   import DesignLayouts from './DesignLayouts.svelte';
   import DesignModes from './DesignModes.svelte';
   import DesignTokens from './DesignTokens.svelte';
+  import DesignTerminals from './DesignTerminals.svelte';
   import Preview from './Preview.svelte';
   import SettingsModal from './SettingsModal.svelte';
   import VirtualKeyboard from './VirtualKeyboard.svelte';
@@ -22,6 +23,7 @@
   const AREAS = [
     { id: 'desktop-workspace', label: 'Desktop Workspace' },
     { id: 'light-dark', label: 'Light & Dark' },
+    { id: 'terminal-recordings', label: 'Terminal recordings' },
     { id: 'tokens', label: 'Tokens & Type' },
     { id: 'primitives', label: 'Primitives & Banners' },
     { id: 'dashboard-mobile', label: 'Mobile Dashboard' },
@@ -107,6 +109,13 @@
           {#if !only}<button type="button" onclick={() => { focusArea('light-dark'); }}>Focus</button>{/if}
         </div>
         <DesignModes />
+      </section>
+    {/if}
+
+    {#if visible('terminal-recordings')}
+      <section class="atlas-section full" data-area="terminal-recordings">
+        <div class="atlas-sec-head"><h2>Terminal recordings</h2></div>
+        <DesignTerminals />
       </section>
     {/if}
 
@@ -379,6 +388,10 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .atlas-section[data-area="terminal-recordings"] {
+    min-width: 0;
+    max-width: 100%;
   }
   .atlas-section.full {
     flex: 1 0 100%;

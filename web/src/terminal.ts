@@ -4,6 +4,7 @@ import { Ghostty, CanvasRenderer } from 'ghostty-web';
 import type { GhosttyCell, GhosttyTerminal } from 'ghostty-web';
 import type { Cell, Size, Snapshot } from './protocol';
 import { currentScheme, SCHEME_EVENT } from './theme';
+import { contrastCell } from './terminal-contrast';
 import { findLinks, hyperlinkRows, hyperlinkSpans, linkAt } from './links';
 import type { Link, LinkSpan, ScreenRow } from './links';
 import {
@@ -430,7 +431,10 @@ export class SnapshotView {
           getDimensions: () => ({ cols, rows }),
           getCursor: () => caret,
           getLine: (row) =>
-            rowCache[row] ?? (rowCache[row] = cells.slice((y + row) * this.cols + x, (y + row) * this.cols + x + cols)),
+            rowCache[row] ??
+            (rowCache[row] = cells
+              .slice((y + row) * this.cols + x, (y + row) * this.cols + x + cols)
+              .map((cell) => contrastCell(cell, this.colors.config.bgColor))),
           getGraphemeString: (row, col) =>
             graphemes.get((y + row) * this.cols + x + col) ?? buffer.getGraphemeString(y + row, x + col),
           isRowDirty: (row) => row >= first && row <= last,

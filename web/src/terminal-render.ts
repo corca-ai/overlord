@@ -4,6 +4,7 @@ import type { Cell } from './protocol';
 import { cellWidth, graphemes, trimTrailingSpaces } from './ansi';
 import type { LinkSpan, ScreenRow } from './links';
 import type { Scheme } from './theme';
+import { preeditForeground } from './terminal-contrast';
 
 export const FONT = 'Inconsolata Nerd Font Mono';
 export const FONT_STACK = `"${FONT}", "Noto Sans Symbols 2", monospace`;
@@ -311,8 +312,8 @@ export function paintPreedit(
   context.fillStyle = background;
   context.fillRect(0, 0, span * metrics.width, metrics.height);
   context.font = `${fontSize}px ${FONT_STACK}`;
-  context.fillStyle = active.theme.foreground;
-  context.strokeStyle = active.theme.foreground;
+  context.fillStyle = preeditForeground(active.config.fgColor, background);
+  context.strokeStyle = context.fillStyle;
   context.lineWidth = 1;
   drawPreeditCells(context, cells, metrics);
   if (used < span) {
