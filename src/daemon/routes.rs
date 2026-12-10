@@ -201,6 +201,9 @@ impl Http {
             "/api/git-diff" => self.api_git_diff(url),
             "/api/files" => self.api_files(url),
             "/api/push/vapid" => json_resp(200, &json!({ "publicKey": crate::push::public_key() })),
+            "/api/push/external-origin" => {
+                json_resp(200, &json!({ "origin": super::push_external::external_origin() }))
+            }
             "/api/peers" => self.api_peers(),
             "/api/tailnet" => match self.tailnet() {
                 Ok(v) => json_resp(200, &v),
@@ -229,6 +232,9 @@ impl Http {
             "/api/push/subscribe" => self.api_push_subscribe(req),
             "/api/push/unsubscribe" => self.api_push_unsubscribe(req),
             "/api/push/test" => self.api_push_test(req),
+            "/api/push/send" => self.api_push_send(req),
+            "/api/push/contains" => self.api_push_contains(req),
+            "/api/push/readiness" => self.api_push_readiness(req),
             "/api/quota-cache" => self.api_quota_cache(req),
             "/api/ext/reload" => self.api_ext_reload(req),
             "/api/ext/config" => self.api_ext_config(req),

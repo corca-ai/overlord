@@ -97,6 +97,10 @@ pub fn has_subscriptions() -> bool {
     !lock(store()).subs.is_empty()
 }
 
+pub fn contains_subscription(endpoint: &str) -> bool {
+    lock(store()).subs.iter().any(|sub| sub.endpoint == endpoint)
+}
+
 pub fn subscribe(sub: Subscription) -> Result<(), String> {
     if !sub.endpoint.starts_with("https://") || sub.endpoint.len() > 2048 {
         return Err("invalid push endpoint".into());
@@ -164,33 +168,11 @@ fn load_push_targets() -> Option<(VapidKeys, Vec<Subscription>)> {
     (!s.subs.is_empty()).then(|| (s.vapid.clone(), s.subs.clone()))
 }
 
-pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
-    let Some((vapid, subs)) = load_push_targets() else {
-        return 0;
-    };
-    let Ok(payload) = serde_json::to_vec(&json!({ "title": title, "body": body, "url": url, "tag": tag })) else {
-        return 0;
-    };
-    let Some(mut http) = HttpClient::new() else {
-        eprintln!("overlord: push error: curl init failed");
-        return 0;
-    };
-    let mut expired = Vec::new();
-    let mut sent = 0usize;
-    for sub in &subs {
-        match post_push(&mut http, &vapid, sub, &payload) {
-            Ok((200..=299, _)) => sent += 1,
-            Ok((404 | 410, detail)) => {
-                eprintln!("overlord: push expired ({detail})");
-                expired.push(sub.endpoint.clone());
-            }
-            Ok((code, detail)) => eprintln!("overlord: push failed HTTP {code}: {detail}"),
-            Err(e) => eprintln!("overlord: push error: {e}"),
-        }
-    }
-    prune_expired(&expired);
-    sent
-}
+#[path = "push_send.rs"]
+mod push_send;
+#[cfg(test)]
+use push_send::{SendResult, account_delivery, selected};
+pub use push_send::{send_all, send_to};
 
 #[derive(Clone, PartialEq, Eq)]
 struct PaneSnapshot {

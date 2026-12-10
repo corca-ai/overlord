@@ -36,3 +36,33 @@ npm ci --ignore-scripts && npm run build && cargo run --release -- daemon --list
 - [SECURITY.md](SECURITY.md) — Threat model, loopback/origin guards, and vulnerability reporting.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Development setup and pull request checklist.
 - [LICENSE](LICENSE) — MIT License.
+
+## External notifications
+
+A local process can send to selected existing Web Push subscriptions with
+`POST /api/push/send`, `X-Overlord: 1`, and JSON fields `title`, `body`, `url`,
+`tag`, and `endpoints` (an array of subscription endpoints). An empty list sends
+to nobody. The response partitions unique requested endpoints into `sent` (push
+service accepted), `rejected` (service returned 4xx), `unknown` (transport or
+other service response) and `not_attempted` (disabled, unregistered, or unable
+to initialize the sender). Acceptance does not establish delivery to a device.
+The Web Push extension must be enabled.
+The sender chooses the target subscriptions and owns event filtering.
+
+Set `OVERLORD_PUSH_EXTERNAL_PATH_PREFIX` to an absolute path ending in `/` to
+permit links within that path on the Overlord origin. Cross-origin HTTPS links
+also require `OVERLORD_PUSH_EXTERNAL_ORIGIN` to be the exact bare origin without
+a trailing slash. Without a valid path prefix the send endpoint rejects all
+links. `GET /api/push/external-origin` returns the valid configured origin or
+null for an enrollment handshake. External pushes are shown even if an Overlord
+window is visible.
+
+`POST /api/push/contains` with `X-Overlord: 1` and JSON `{"endpoint":"..."}`
+returns `{"subscribed":true}` or false for membership at request time. Both
+POST endpoints accept direct local connections without Origin or forwarding
+headers; the normal peer check and its platform limits in SECURITY.md apply.
+A subscription can disappear after membership is checked.
+`POST /api/push/readiness` takes `{"endpoint":"...","url":"..."}` with the
+same local restrictions and returns `subscribed`, `enabled`,
+`destination_allowed`, and `ready` booleans. `ready` is true only when all
+three checks pass at that moment.
