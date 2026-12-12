@@ -1,9 +1,10 @@
-//! Read-only in-process subscription quota adapters (Codex, Claude, Google, OpenCode Go).
+//! Read-only subscription quota adapters (Codex, Claude, Google, OpenCode Go, Muse).
 //! Credentials stay in this process and are never emitted in output or command argv.
 mod claude;
 mod codex;
 mod go;
 mod google;
+mod muse;
 mod transport;
 
 #[cfg(test)]
@@ -179,19 +180,51 @@ pub(super) fn new_account(provider: &str, key: &str, now_ms: u64) -> Value {
 /// Collects subscription quotas from all configured providers in parallel in-process.
 pub fn collect() -> Value {
     let env = Env::current();
-    let (r_codex, r_claude, r_google, r_go) = std::thread::scope(|s| {
+    let (r_codex, r_claude, r_google, r_go, r_muse) = std::thread::scope(|s| {
         let t1 = s.spawn(|| codex::codex(&env));
         let t2 = s.spawn(|| claude::claude(&env));
         let t3 = s.spawn(|| google::google(&env));
         let t4 = s.spawn(|| go::go(&env));
+        let t5 = s.spawn(|| muse::collect(&env));
         (
             t1.join().ok().flatten(),
             t2.join().ok().flatten(),
             t3.join().ok().flatten(),
             t4.join().ok().flatten(),
+            t5.join().ok().flatten(),
         )
     });
     let mut accounts: Vec<Value> = [r_codex, r_claude, r_google, r_go].into_iter().flatten().collect();
+    accounts.extend(r_muse);
     accounts.extend(crate::ext::collect_external_quotas());
+    limit_accounts(&mut accounts);
     json!({ "accounts": accounts, "updated_at": env.now_ms })
+}
+
+// Keep built-ins first when the feed overflows. Never hide a conflicting
+// observation by cutting off the second copy of an account.
+fn limit_accounts(accounts: &mut Vec<Value>) {
+    if accounts.len() <= 32 {
+        return;
+    }
+    let mut ids = std::collections::HashMap::new();
+    for id in accounts.iter().filter_map(|a| a["id"].as_str()) {
+        *ids.entry(id.to_owned()).or_insert(0_usize) += 1;
+    }
+    accounts.retain(|a| a["id"].as_str().is_some_and(|id| ids.get(id) == Some(&1)));
+    accounts.truncate(32);
+}
+
+#[test]
+fn muse_duplicate_beyond_cache_limit_cannot_appear_unique() {
+    let mut accounts = vec![json!({"id":"muse:local"})];
+    accounts.extend((0..32).map(|i| json!({"id":i.to_string()})));
+    let mut unique = accounts.clone();
+    limit_accounts(&mut unique);
+    assert_eq!(unique.len(), 32);
+    assert_eq!(unique[0]["id"], "muse:local");
+    accounts.push(json!({"id":"muse:local"}));
+    limit_accounts(&mut accounts);
+    assert_eq!(accounts.len(), 32);
+    assert!(accounts.iter().all(|a| a["id"] != "muse:local"));
 }

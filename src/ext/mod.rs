@@ -59,6 +59,21 @@ struct BuiltinSpec {
 
 const BUILTINS: &[BuiltinSpec] = &[
     BuiltinSpec {
+        id: "muse",
+        kind: ExtensionKind::Agent,
+        description: "Muse Code session registry and log",
+    },
+    BuiltinSpec {
+        id: "opencode",
+        kind: ExtensionKind::Agent,
+        description: "OpenCode v2 session database",
+    },
+    BuiltinSpec {
+        id: "muse-quota",
+        kind: ExtensionKind::Quota,
+        description: "Muse Code local allowances",
+    },
+    BuiltinSpec {
         id: "claude",
         kind: ExtensionKind::Agent,
         description: "Claude Code native session & transcript adapter",
@@ -93,18 +108,25 @@ pub struct Registry {
 
 static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
 
+// An upgrade may leave old command adapters on disk. Never run both providers.
+fn external_extensions(cfg: &ExtensionsConfig) -> Vec<LoadedExtension> {
+    let mut external = discover_extensions(&extensions_dir(), cfg);
+    external.retain(|e| !is_builtin_id(&e.manifest.id));
+    external
+}
+
 impl Registry {
     fn load() -> Self {
         let cfg = load_extensions_config(&extensions_config_path());
         let secrets = load_secrets(&secrets_path());
-        let external = discover_extensions(&extensions_dir(), &cfg);
+        let external = external_extensions(&cfg);
         Self { cfg, secrets, external }
     }
 
     fn reload_in_place(&mut self) {
         self.cfg = load_extensions_config(&extensions_config_path());
         self.secrets = load_secrets(&secrets_path());
-        self.external = discover_extensions(&extensions_dir(), &self.cfg);
+        self.external = external_extensions(&self.cfg);
     }
 
     fn builtin_public(&self) -> Vec<PublicExtension> {

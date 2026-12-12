@@ -190,18 +190,19 @@ pub(super) fn collect_direct_open_files(
     let pi_sessions = pi_home.join("sessions");
     let mut direct = HashMap::new();
     for (pid, agent, _, _) in agents {
-        let files: HashSet<_> = if *agent == Agent::Agy || skip_pids.contains(pid) {
-            HashSet::new()
-        } else {
-            procs::open_files_matching(*pid, |p| match agent {
-                Agent::Codex => is_rollout(p),
-                Agent::Claude => p.starts_with(&claude_projects) && p.extension().is_some_and(|e| e == "jsonl"),
-                Agent::Pi => p.starts_with(&pi_sessions) && p.extension().is_some_and(|e| e == "jsonl"),
-                Agent::Agy => false,
-            })
-            .into_iter()
-            .collect()
-        };
+        let files: HashSet<_> =
+            if matches!(agent, Agent::Agy | Agent::Muse | Agent::OpenCode) || skip_pids.contains(pid) {
+                HashSet::new()
+            } else {
+                procs::open_files_matching(*pid, |p| match agent {
+                    Agent::Codex => is_rollout(p),
+                    Agent::Claude => p.starts_with(&claude_projects) && p.extension().is_some_and(|e| e == "jsonl"),
+                    Agent::Pi => p.starts_with(&pi_sessions) && p.extension().is_some_and(|e| e == "jsonl"),
+                    Agent::Agy | Agent::Muse | Agent::OpenCode => false,
+                })
+                .into_iter()
+                .collect()
+            };
         paths.extend(files.iter().cloned());
         direct.insert(*pid, files);
     }
