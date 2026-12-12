@@ -168,16 +168,19 @@ mod tests {
         a.iter().map(|s| s.to_string()).collect()
     }
     #[test]
+    fn native_worker_commands() {
+        let exe = "/x/muse-bin-1.4.28-R1";
+        assert_eq!(classify(exe, &v(&[exe, "--yolo"])), Some(Agent::Muse));
+        assert_eq!(classify(exe, &v(&[exe, "usage"])), None);
+        assert_eq!(
+            classify("/x/opencode", &v(&["opencode", "--auto"])),
+            Some(Agent::OpenCode)
+        );
+    }
+    #[test]
     fn classify_agents() {
         let pi_cli = "/x/node_modules/@earendil-works/pi-coding-agent/dist/cli.js";
         let cases: &[(&str, &[&str], Option<Agent>)] = &[
-            (
-                "/x/muse-bin-1.4.28-R1",
-                &["muse-bin-1.4.28-R1", "--yolo"],
-                Some(Agent::Muse),
-            ),
-            ("/x/muse-bin-1.4.28-R1", &["muse-bin-1.4.28-R1", "usage"], None),
-            ("/x/opencode", &["opencode", "--auto"], Some(Agent::OpenCode)),
             ("/x/claude/versions/2.1.3", &["claude"], Some(Agent::Claude)),
             ("/x/claude/versions/2.1.3", &["claude", "bg-spare"], None),
             ("/opt/homebrew/bin/codex", &["codex", "--yolo"], Some(Agent::Codex)),
