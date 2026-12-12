@@ -110,6 +110,7 @@ pub fn classify(exe: &str, args: &[String]) -> Option<Agent> {
         return Some(Agent::Agy);
     }
     match (a0, exe_b) {
+        (_, file) if file.starts_with("muse-bin-") && sub != "usage" => Some(Agent::Muse),
         ("muse", _) | (_, "muse") if sub != "usage" => Some(Agent::Muse),
         ("opencode", _) | (_, "opencode") => Some(Agent::OpenCode),
         _ => is_pi(a0, exe_b, args).then_some(Agent::Pi),
@@ -170,6 +171,13 @@ mod tests {
     fn classify_agents() {
         let pi_cli = "/x/node_modules/@earendil-works/pi-coding-agent/dist/cli.js";
         let cases: &[(&str, &[&str], Option<Agent>)] = &[
+            (
+                "/x/muse-bin-1.4.28-R1",
+                &["muse-bin-1.4.28-R1", "--yolo"],
+                Some(Agent::Muse),
+            ),
+            ("/x/muse-bin-1.4.28-R1", &["muse-bin-1.4.28-R1", "usage"], None),
+            ("/x/opencode", &["opencode", "--auto"], Some(Agent::OpenCode)),
             ("/x/claude/versions/2.1.3", &["claude"], Some(Agent::Claude)),
             ("/x/claude/versions/2.1.3", &["claude", "bg-spare"], None),
             ("/opt/homebrew/bin/codex", &["codex", "--yolo"], Some(Agent::Codex)),

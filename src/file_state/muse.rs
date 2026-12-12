@@ -34,7 +34,7 @@ fn session(pid: i32, held: &[PathBuf]) -> Option<(String, PathBuf)> {
         .filter(|p| p.ends_with(".session.lock"))
         .filter_map(|p| p.parent());
     let dir = dirs.next()?;
-    if dirs.next().is_some() || dir.file_name()?.to_str()? != id {
+    if dirs.any(|other| other != dir) || dir.file_name()?.to_str()? != id {
         return None;
     }
     Some((id.into(), dir.join("session.jsonl")))
@@ -160,7 +160,7 @@ fn both_open_files_and_the_registered_pid_must_agree() {
     std::fs::create_dir_all(dir.join("muse/sessions")).unwrap();
     std::fs::write(&entry, r#"{"session_id":"one","process_generation_hint":"pid=42"}"#).unwrap();
     assert!(session(42, std::slice::from_ref(&entry)).is_none());
-    let held = [entry, lock];
+    let held = [entry, lock.clone(), lock];
     assert!(session(41, &held).is_none());
     assert_eq!(session(42, &held).unwrap().0, "one");
     std::fs::remove_dir_all(dir).unwrap();
