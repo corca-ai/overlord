@@ -61,15 +61,6 @@ fn fingerprint(f: &mut File, offset: u64) -> std::io::Result<(u64, u64)> {
     Ok((read(0, head)?, read(offset - seam, seam)?))
 }
 
-fn agent_to_str(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Codex => "codex",
-        Agent::Pi => "pi",
-        Agent::Claude => "claude",
-        Agent::Agy => "agy",
-    }
-}
-
 fn parse_checkpoint_agent(raw: Option<&str>) -> Option<Option<Agent>> {
     match raw {
         None => Some(None),
@@ -128,7 +119,7 @@ impl Log {
             cwd: self.cwd.clone(),
             session_id: self.session_id.clone(),
             user: self.user,
-            agent: self.agent.map(|a| agent_to_str(a).into()),
+            agent: self.agent.map(|a| a.as_str().into()),
             latest_request: self.latest_request.clone(),
             latest_response: self.latest_response.clone(),
             activity: self.activity.clone(),

@@ -19,6 +19,8 @@ pub enum Agent {
     Codex,
     Agy,
     Pi,
+    Muse,
+    OpenCode,
 }
 
 impl Agent {
@@ -28,6 +30,8 @@ impl Agent {
             Agent::Codex => "codex",
             Agent::Agy => "agy",
             Agent::Pi => "pi",
+            Agent::Muse => "muse",
+            Agent::OpenCode => "opencode",
         }
     }
 }
@@ -105,7 +109,11 @@ pub fn classify(exe: &str, args: &[String]) -> Option<Agent> {
     if a0 == "agy" || exe_b == "agy" {
         return Some(Agent::Agy);
     }
-    is_pi(a0, exe_b, args).then_some(Agent::Pi)
+    match (a0, exe_b) {
+        ("muse", _) | (_, "muse") if sub != "usage" => Some(Agent::Muse),
+        ("opencode", _) | (_, "opencode") => Some(Agent::OpenCode),
+        _ => is_pi(a0, exe_b, args).then_some(Agent::Pi),
+    }
 }
 
 /// Breadth-first search below `root` (inclusive) for the first agent process.

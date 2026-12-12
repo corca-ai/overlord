@@ -1,9 +1,10 @@
-//! Read-only in-process subscription quota adapters (Codex, Claude, Google, OpenCode Go).
+//! Read-only subscription quota adapters (Codex, Claude, Google, OpenCode Go, Muse).
 //! Credentials stay in this process and are never emitted in output or command argv.
 mod claude;
 mod codex;
 mod go;
 mod google;
+mod muse;
 mod transport;
 
 #[cfg(test)]
@@ -179,19 +180,23 @@ pub(super) fn new_account(provider: &str, key: &str, now_ms: u64) -> Value {
 /// Collects subscription quotas from all configured providers in parallel in-process.
 pub fn collect() -> Value {
     let env = Env::current();
-    let (r_codex, r_claude, r_google, r_go) = std::thread::scope(|s| {
+    let (r_codex, r_claude, r_google, r_go, r_muse) = std::thread::scope(|s| {
         let t1 = s.spawn(|| codex::codex(&env));
         let t2 = s.spawn(|| claude::claude(&env));
         let t3 = s.spawn(|| google::google(&env));
         let t4 = s.spawn(|| go::go(&env));
+        let t5 = s.spawn(|| muse::collect(&env));
         (
             t1.join().ok().flatten(),
             t2.join().ok().flatten(),
             t3.join().ok().flatten(),
             t4.join().ok().flatten(),
+            t5.join().ok().flatten(),
         )
     });
     let mut accounts: Vec<Value> = [r_codex, r_claude, r_google, r_go].into_iter().flatten().collect();
+    accounts.extend(r_muse);
     accounts.extend(crate::ext::collect_external_quotas());
+    accounts.truncate(32);
     json!({ "accounts": accounts, "updated_at": env.now_ms })
 }

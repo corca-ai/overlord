@@ -409,6 +409,8 @@ impl Tracker {
             .iter()
             .map(|pane| match pane.1 {
                 a if !crate::ext::is_enabled(a.as_str()) => Observation::default(),
+                Agent::Muse => super::muse::observe(pane.0, &pane.3).unwrap_or_default(),
+                Agent::OpenCode => super::opencode::observe(pane.0, &pane.2, agents).unwrap_or_default(),
                 Agent::Agy => self.agy.observe(pane.0),
                 Agent::Claude => self.observe_claude(pane.0, direct.get(&pane.0), &native, &claude_logs),
                 Agent::Codex => self.observe_codex(pane, agents, direct.get(&pane.0)),

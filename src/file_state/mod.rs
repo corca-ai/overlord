@@ -6,6 +6,8 @@ mod checkpoint;
 mod codex;
 pub(crate) mod links;
 mod log;
+mod muse;
+mod opencode;
 mod parse;
 mod sessions;
 mod tracker;
