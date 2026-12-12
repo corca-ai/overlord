@@ -197,6 +197,34 @@ pub fn collect() -> Value {
     let mut accounts: Vec<Value> = [r_codex, r_claude, r_google, r_go].into_iter().flatten().collect();
     accounts.extend(r_muse);
     accounts.extend(crate::ext::collect_external_quotas());
-    accounts.truncate(32);
+    limit_accounts(&mut accounts);
     json!({ "accounts": accounts, "updated_at": env.now_ms })
+}
+
+// Keep built-ins first when the feed overflows. Never hide a conflicting
+// observation by cutting off the second copy of an account.
+fn limit_accounts(accounts: &mut Vec<Value>) {
+    if accounts.len() <= 32 {
+        return;
+    }
+    let mut ids = std::collections::HashMap::new();
+    for id in accounts.iter().filter_map(|a| a["id"].as_str()) {
+        *ids.entry(id.to_owned()).or_insert(0_usize) += 1;
+    }
+    accounts.retain(|a| a["id"].as_str().is_some_and(|id| ids.get(id) == Some(&1)));
+    accounts.truncate(32);
+}
+
+#[test]
+fn muse_duplicate_beyond_cache_limit_cannot_appear_unique() {
+    let mut accounts = vec![json!({"id":"muse:local"})];
+    accounts.extend((0..32).map(|i| json!({"id":i.to_string()})));
+    let mut unique = accounts.clone();
+    limit_accounts(&mut unique);
+    assert_eq!(unique.len(), 32);
+    assert_eq!(unique[0]["id"], "muse:local");
+    accounts.push(json!({"id":"muse:local"}));
+    limit_accounts(&mut accounts);
+    assert_eq!(accounts.len(), 32);
+    assert!(accounts.iter().all(|a| a["id"] != "muse:local"));
 }
