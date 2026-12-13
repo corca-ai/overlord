@@ -6,8 +6,8 @@
   import { httpFileError } from './detail-logic';
   import { baseName, fileQuery, fileSize, opensInTab, parseFileInfo, shownType, viewOf, type Shown } from './files';
   import type { FileRoute } from './route';
-  interface Props { url: string; file: FileRoute; onclose: () => void }
-  let { url, file, onclose }: Props = $props();
+  interface Props { url: string; file: FileRoute; onopen: (file: FileRoute) => void; onpreview: (previewing: boolean) => void; onclose: () => void }
+  let { url, file, onopen, onpreview, onclose }: Props = $props();
   const loading = (path: string, line: number): Shown => ({ title: baseName(path), detail: '', path, view: 'text', status: 'loading', note: '', src: '', blob: null, text: '', line, tab: false, bottom: false });
   let shown = $state.raw<Shown>(loading('', 0));
   async function load(path: string, line: number, signal: AbortSignal): Promise<void> {
@@ -33,7 +33,7 @@
   });
 </script>
 
-<div class="file-page"><Preview {shown} hostUrl={url} initialPreview={file.preview || undefined} {onclose} /></div>
+<div class="file-page"><Preview {shown} hostUrl={url} initialPreview={file.preview || undefined} onopenfile={(path, preview, line) => { onopen({ path, line: line ?? 0, preview: preview === true }); }} onpreviewchange={onpreview} {onclose} /></div>
 
 <style>
   .file-page { position:fixed; inset:0; z-index:60; background:var(--termbg); }

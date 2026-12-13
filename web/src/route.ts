@@ -25,17 +25,24 @@ function encodeDrawerQuery(params: URLSearchParams, drawer: DrawerRoute): void {
   }
 }
 
+/** `file=...[&line=N][&preview=1]`: the query naming an open file, as `parseFileQuery` reads it back. */
+export function fileSearch(file: { path: string; line?: number; preview?: boolean }): string {
+  const params = new URLSearchParams({ file: file.path });
+  if (file.line && file.line > 0) params.set('line', String(file.line));
+  if (file.preview) params.set('preview', '1');
+  return params.toString();
+}
+
+/** Encodes a file that belongs to no terminal into `/f/<host>?file=...`. */
+export const filePagePath = (host: string, file: FileRoute): string =>
+  `/f/${encodeURIComponent(host)}?${fileSearch(file)}`;
+
 function encodeOverlayQuery(
   file?: { path: string; line?: number; preview?: boolean } | null,
   drawer?: DrawerRoute | null,
 ): string {
+  if (file?.path) return fileSearch(file);
   const params = new URLSearchParams();
-  if (file?.path) {
-    params.set('file', file.path);
-    if (file.line && file.line > 0) params.set('line', String(file.line));
-    if (file.preview) params.set('preview', '1');
-    return params.toString();
-  }
   if (drawer) encodeDrawerQuery(params, drawer);
   return params.toString();
 }

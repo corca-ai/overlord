@@ -342,21 +342,21 @@
     }).catch((e: unknown) => { if (filePreview === opened) filePreview = { ...opened, status: 'failed', note: errorMessage(e) }; });
   }
   let openFileSeq = 0;
-  function openProjectFile(absPath: string, startPreview?: boolean): void {
+  /** Resolves `false` when the host has no such file to show. */
+  function openProjectFile(absPath: string, startPreview?: boolean, line = 0): Promise<boolean> {
     const seq = ++openFileSeq;
-    void askFile(absPath).then((info) => {
-      if (seq === openFileSeq && mounted && !parked && !preview && info) showFile(info, absPath, 0, startPreview);
-    }).catch((e: unknown) => {
-      if (seq === openFileSeq && mounted) setMessage(errorMessage(e));
-    });
+    return askFile(absPath).then((info) => {
+      if (seq === openFileSeq && mounted && !parked && !preview && info) showFile(info, absPath, line, startPreview);
+      return info !== null;
+    }).catch((e: unknown) => { if (seq === openFileSeq && mounted) setMessage(errorMessage(e)); return true; });
   }
   function openRecentFile(path: string): void {
-    if (!session?.branch) { openProjectFile(path); return; }
+    if (!session?.branch) { void openProjectFile(path); return; }
     const seq = ++openFileSeq;
     void findGitDiffPath(url, pane, path, session.task?.started_at).then((found) => {
       if (seq !== openFileSeq || !mounted || parked || preview) return;
       if (found) { closeFilePreview(false); ondrawerchange?.({ tab: 'changes', dir: '', diff: found.path, ...(found.since ? { since: found.since } : {}) }); }
-      else openProjectFile(path);
+      else void openProjectFile(path);
     });
   }
   $effect(() => {
