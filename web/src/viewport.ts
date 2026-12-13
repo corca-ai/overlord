@@ -21,10 +21,17 @@ export function viewportLayout(v: Viewport): { height: string; top: string; keyb
   };
 }
 
+/** A field with `inputmode="none"` is typed into by Overlord's own keyboard and never
+ * raises the system one, so a short visual viewport under it is stale, not occlusion. */
+export function summonsSystemKeyboard(field: { inputMode: string }): boolean {
+  return field.inputMode !== 'none';
+}
+
 function applyVisualViewport(vv: VisualViewport): void {
   const standalone = matchMedia('(display-mode: standalone)').matches || record(navigator)['standalone'] === true;
+  const active = document.activeElement;
   const editing =
-    document.activeElement instanceof HTMLTextAreaElement || document.activeElement instanceof HTMLInputElement;
+    (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) && summonsSystemKeyboard(active);
   const fullHeight = standalone
     ? matchMedia('(orientation: landscape)').matches
       ? Math.min(screen.width, screen.height)
