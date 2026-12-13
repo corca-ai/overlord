@@ -165,6 +165,12 @@ function readCodeSpan(source: string, i: number, budget: Budget, push: (node: In
   return end + ticks.length;
 }
 
+/** Normalizes an Obsidian wikilink target (`ABC`, `sub/ABC`, `photo.png`) to a relative file path (`./ABC.md`). */
+export function wikilinkPath(target: string): string {
+  const withExt = /\.[a-z0-9]{1,8}$/i.test(target) ? target : `${target}.md`;
+  return /^(?:\/|\.\.?\/)/.test(withExt) ? withExt : `./${withExt}`;
+}
+
 /** A link target that names a file of the host rather than an address: no scheme, and
  *  more than an anchor of this page. `#L12` names a line; any other fragment is dropped. */
 export function fileTarget(target: string): { path: string; line: number } | null {

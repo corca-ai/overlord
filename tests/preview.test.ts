@@ -11,7 +11,7 @@ import {
   type FileInfo,
 } from '../web/src/files';
 import { parseInline, parseMarkdown, type Block, type Inline } from '../web/src/markdown';
-import { fileTarget } from '../web/src/markdown-inline';
+import { fileTarget, wikilinkPath } from '../web/src/markdown-inline';
 import { renderMathSvg } from '../web/src/md-render';
 import { formatPickedElement, injectInspectShim, parseInspectPick, relativePath } from '../web/src/html-inspect';
 
@@ -271,6 +271,11 @@ test('Obsidian wikilinks parse plain, aliased, and heading-anchored forms', () =
     'Jump to <wiki Note>Sec</wiki> or <wiki Note>Note#Top</wiki>',
   );
   assert.equal(text('Malformed [[a\nb]] and [[]] stay text'), 'Malformed [[a b]] and [[]] stay text');
+  assert.equal(wikilinkPath('ABC'), './ABC.md');
+  assert.equal(wikilinkPath('sub/ABC'), './sub/ABC.md');
+  assert.equal(wikilinkPath('../ABC'), '../ABC.md');
+  assert.equal(wikilinkPath('/repo/ABC'), '/repo/ABC.md');
+  assert.equal(wikilinkPath('photo.png'), './photo.png');
 });
 
 test('Markdown links to files of the host keep their path and line; other targets keep their text', () => {

@@ -3,6 +3,7 @@
   // own text for selecting. Everything is built from data: Markdown from a tree,
   // never from HTML.
   import { parseMarkdown } from './markdown';
+  import { wikilinkPath } from './markdown-inline';
   import type { Block, Inline, Item } from './markdown';
   import { mountMermaidDiagram, mountSvgElement, renderMathSvg } from './md-render';
   import { attachImageZoom, FIT, type Zoom } from './zoom';
@@ -95,21 +96,24 @@
     const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
     if (safe) onopenfile?.(safe, previewing);
   }
-  function openWikilink(target: string): void {
+  const resolveLinkPath = (path: string, fallbackCwd = false): string | null =>
+    resolveSafeOpenPath(path, shown.path, cwd) ??
+    (fallbackCwd && cwd ? resolveSafeOpenPath(path, `${cwd.replace(/\/+$/, '')}/_`, cwd) : null);
+  async function openResolvedFile(path: string, line = 0, fallbackCwd = false): Promise<void> {
     if (dirty) { confirmDiscard = true; return; }
-    const withExt = /\.[a-z0-9]{1,8}$/i.test(target) ? target : `${target}.md`;
-    const safe = resolveSafeOpenPath(withExt, shown.path, cwd) ?? (cwd ? resolveSafeOpenPath(withExt, `${cwd.replace(/\/+$/, '')}/_`, cwd) : null);
-    if (safe) onopenfile?.(safe, previewing);
+    const safe = resolveLinkPath(path, fallbackCwd);
+    if (!safe) { flashSaveState('Outside this project', 2000); return; }
+    const found = await onopenfile?.(safe, line === 0 && PREVIEW_DOC_EXT.test(safe) ? previewing : undefined, line);
+    if (found === false) flashSaveState(`Not found: ${baseName(safe)}`, 2000);
+  }
+  function openWikilink(target: string): void {
+    void openResolvedFile(wikilinkPath(target), 0, true);
   }
   /** A Markdown link to a file of the host: opened in this panel, rendered when it is a document. */
-  async function openFileLink(e: MouseEvent, path: string, line: number): Promise<void> {
+  async function openFileLink(e: MouseEvent, path: string, line: number, fallbackCwd = false): Promise<void> {
     if (e.metaKey || e.ctrlKey || e.shiftKey || !onopenfile) return;
     e.preventDefault();
-    if (dirty) { confirmDiscard = true; return; }
-    const safe = resolveSafeOpenPath(path, shown.path, cwd);
-    if (!safe) { flashSaveState('Outside this project', 2000); return; }
-    const found = await onopenfile(safe, line === 0 && PREVIEW_DOC_EXT.test(safe) ? previewing : undefined, line);
-    if (found === false) flashSaveState(`Not found: ${baseName(safe)}`, 2000);
+    await openResolvedFile(path, line, fallbackCwd);
   }
   function setInspect(next: boolean, fromTerminal = false): void {
     if (!htmlRendered) { inspecting = false; return; }
@@ -148,9 +152,9 @@
     };
   });
   /** The address of a linked file beside the one shown: the same page with another `?file=`, so the link also opens in a tab of its own. */
-  const fileHref = (path: string, line: number): string => {
-    const safe = resolveSafeOpenPath(path, shown.path, cwd);
-    return safe ? `?${fileSearch({ path: safe, line, preview: line === 0 && PREVIEW_DOC_EXT.test(safe) })}` : '';
+  const fileHref = (path: string, line: number, fallbackCwd = false): string | undefined => {
+    const safe = resolveLinkPath(path, fallbackCwd);
+    return safe ? `?${fileSearch({ path: safe, line, preview: line === 0 && PREVIEW_DOC_EXT.test(safe) })}` : undefined;
   };
   const scrollKey = (): string => (shown.path ? `${shown.path}|${previewing ? 'p' : 'e'}` : '');
   function clearSavedScroll(): void {
@@ -366,7 +370,7 @@
   }
 </script>
 
-{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { void openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'wikilink'}<button type="button" class="md-wikilink" title={n.target} onclick={() => { openWikilink(n.target); }}>{n.label}</button>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
+{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { void openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'wikilink'}<a class="md-wikilink" href={fileHref(wikilinkPath(n.target), 0, true)} title={wikilinkPath(n.target)} onclick={(e) => { void openFileLink(e, wikilinkPath(n.target), 0, true); }}>{n.label}</a>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
 {#snippet items(list: Item[])}{#each list as item}<li class:task={item.checked !== null}>{#if item.checked !== null}<input type="checkbox" checked={item.checked} disabled />{/if}{@render blocks(item.c)}</li>{/each}{/snippet}
 {#snippet blocks(list: Block[])}{#each list as b}
   {#if b.t === 'heading'}<svelte:element this={'h' + b.level}>{@render inlines(b.c)}</svelte:element>
