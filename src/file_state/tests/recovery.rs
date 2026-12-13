@@ -73,6 +73,7 @@ fn a_large_claude_transcript_uses_the_latest_request_not_its_first_line() {
     restarted.refresh(&path).unwrap();
     let rt = restarted.task.as_ref().unwrap();
     assert_eq!((rt.started_at, rt.finished_at), (start, Some(start + 600_000)));
+    assert_eq!(restarted.turn_ended, Some(start + 600_000));
     std::fs::remove_file(path).unwrap();
 }
 

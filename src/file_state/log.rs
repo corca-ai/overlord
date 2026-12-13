@@ -30,6 +30,9 @@ pub(super) struct Log {
     pub(super) state: Option<State>,
     pub(super) task: Option<Task>,
     pub(super) last_stop_error: bool,
+    /// When the latest record of Claude Code's main chain ended a turn: its final answer
+    /// or an interrupt. Any later record of that chain clears it.
+    pub(super) turn_ended: Option<u64>,
     pub(super) turn_id: Option<String>,
     pub(super) questions: crate::questions::Questions,
     pub(super) recent_links: Vec<RecentLink>,
@@ -92,6 +95,15 @@ impl Log {
                 task.finish(at);
             }
         }
+    }
+
+    fn handle_claude_turn(&mut self, v: &Value, at: Option<u64>) {
+        let on_main_chain = matches!(v["type"].as_str(), Some("user" | "assistant")) && v["isSidechain"] != true;
+        // A command typed at the prompt and its output are no turn of the agent's.
+        if !on_main_chain || (is_local_input(v) && !is_interrupt(v)) {
+            return;
+        }
+        self.turn_ended = at.filter(|_| is_interrupt(v) || is_final_answer(v));
     }
 
     fn handle_session_header(&mut self, v: &Value, p: &Value) {
@@ -178,6 +190,7 @@ impl Log {
             .or_else(|| v["timestamp"].as_u64());
         self.handle_user_request(&v, at);
         self.handle_turn_end(&v, at);
+        self.handle_claude_turn(&v, at);
         let p = &v["payload"];
         self.handle_session_header(&v, p);
         if v["type"] == "event_msg" {
@@ -217,6 +230,7 @@ impl Log {
         self.state = None;
         self.task = None;
         self.last_stop_error = false;
+        self.turn_ended = None;
         self.turn_id = None;
         self.latest_request = None;
         self.latest_response = None;
@@ -280,6 +294,7 @@ impl Log {
         self.state = recovered.state;
         self.latest_response = recovered.latest_response;
         self.task = recovered.task;
+        self.turn_ended = recovered.turn_ended;
         self.turn_id = recovered.turn_id;
         Ok(())
     }
@@ -345,6 +360,13 @@ impl ContextNeeds {
     fn done(&self) -> bool {
         self.have_request && self.have_start && self.have_response
     }
+}
+
+/// The record that closes a Claude turn. A thinking block is written as a record of its
+/// own, with the stop reason of the answer that follows it.
+fn is_final_answer(v: &Value) -> bool {
+    let answered = |blocks: &Vec<Value>| blocks.iter().any(|b| b["type"] != "thinking");
+    is_assistant_turn_stop(v) && v["message"]["content"].as_array().is_none_or(answered)
 }
 
 fn is_codex_lifecycle(v: &Value) -> bool {

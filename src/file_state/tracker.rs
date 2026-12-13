@@ -2,8 +2,8 @@ use super::checkpoint::Checkpoint;
 use super::codex::{CodexTitleTrack, codex_log, is_current_thread, reconcile_codex_title_state};
 use super::log::Log;
 use super::sessions::{
-    PiBridge, active_activity, claude, claude_task, collect_codex_daemon_files, collect_direct_open_files,
-    find_claude_project_log, home, is_valid_claude_session_id, pi_request, pi_transcript,
+    PiBridge, active_activity, claude, claude_between_turns, claude_task, collect_codex_daemon_files,
+    collect_direct_open_files, find_claude_project_log, home, is_valid_claude_session_id, pi_request, pi_transcript,
 };
 use super::{CHECKPOINT_VERSION, KEEP_UNUSED, Observation, SAVE_EVERY, State};
 use crate::fs_util::write_atomic_private;
@@ -244,11 +244,12 @@ impl Tracker {
             .get(&pid)
             .or_else(|| exact.filter(|s| s.len() == 1).and_then(|s| s.iter().next()));
         let log = path.and_then(|p| self.logs.get(p));
-        let state = native
+        let mut state = native
             .get(&pid)
             .cloned()
             .flatten()
             .or_else(|| log.and_then(|l| transcript_state(l, "claude_transcript", true)));
+        claude_between_turns(&mut state, log);
         let task = claude_task(log, state.as_ref());
         let pending_questions = log.map_or(0, |l| l.questions.count());
         let activity = active_activity(log, state.as_ref(), pending_questions);
