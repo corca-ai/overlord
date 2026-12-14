@@ -61,3 +61,22 @@ export function bucket(
   });
   return out;
 }
+function fillLinear(out: (number | null)[], left: number, right: number): void {
+  const start = out[left];
+  const end = out[right];
+  if (start == null || end == null) return;
+  const span = right - left;
+  for (let j = left + 1; j < right; j++) out[j] = start + ((end - start) * (j - left)) / span;
+}
+/** Linearly interpolates short interior missing runs (up to `maxGap` buckets), keeping longer gaps unshaded. */
+export function interpolate(values: readonly (number | null)[], maxGap = 2): (number | null)[] {
+  const out = [...values];
+  let prev = -1;
+  for (let i = 0; i < out.length; i++) {
+    if (out[i] == null) continue;
+    const gap = i - prev - 1;
+    if (prev >= 0 && gap > 0 && gap <= maxGap) fillLinear(out, prev, i);
+    prev = i;
+  }
+  return out;
+}

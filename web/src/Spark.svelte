@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { bucket } from './metrics';
+  import { bucket, interpolate } from './metrics';
   import type { Metrics } from './metrics';
   interface Props { showLabel: boolean; label: string; key: 'cpu' | 'gpu' | 'mem'; metrics: Metrics | null; stale: boolean; now: number }
   let { label, key, metrics, stale, now, showLabel }: Props = $props();
   const POINTS = 120; // 30 s per point across the retained hour
+  const MAX_GAP = 2; // cover 60 s idle sampling (+ jitter) without bridging sleep gaps
   const anchor = $derived(!stale ? (metrics?.samples.at(-1)?.at ?? now) : now);
-  const values = $derived(metrics ? bucket(metrics.samples, key, POINTS, metrics.capacity, anchor) : []);
+  const values = $derived(metrics ? interpolate(bucket(metrics.samples, key, POINTS, metrics.capacity, anchor), MAX_GAP) : []);
   const latest = $derived(metrics?.samples.at(-1)?.[key] ?? null);
-  // Separate subpaths at missing samples instead of drawing a false silhouette across a gap.
   const area = $derived(values.reduce((d, v, i) => {
     if (v === null) return d;
     const y = ((100 - v) / 100) * 16;
