@@ -122,6 +122,25 @@ fn build_http(cfg: Config, states: States) -> Arc<Http> {
     })
 }
 
+fn raise_nofile_limit() {
+    const TARGET: libc::rlim_t = 8192;
+    let mut rl = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `rl` is a valid, initialized `libc::rlimit` pointer.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut rl) } != 0 {
+        return;
+    }
+    let next = TARGET.min(rl.rlim_max);
+    if next <= rl.rlim_cur {
+        return;
+    }
+    rl.rlim_cur = next;
+    // SAFETY: `rl` is a valid `libc::rlimit` pointer with `rlim_cur <= rlim_max`.
+    let _ = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &rl) };
+}
+
 fn spawn_workers(server: Arc<Server>, http: Arc<Http>) {
     let workers: Vec<_> = (0..WORKERS)
         .filter_map(|n| {
@@ -132,18 +151,21 @@ fn spawn_workers(server: Arc<Server>, http: Arc<Http>) {
                     while let Ok(req) = server.recv() {
                         http.handle(req);
                     }
+                    // Exit immediately so long-lived SSE workers never block launchd/systemd restart.
+                    eprintln!("overlord: listener closed; exiting for service restart");
+                    std::process::exit(1);
                 })
                 .map_err(|e| eprintln!("overlord: http worker: {e}"))
                 .ok()
         })
         .collect();
-    // Like the former single loop, return (and let launchd or systemd restart us) once accepting fails.
     for worker in workers {
         let _ = worker.join();
     }
 }
 
 pub fn run(cfg: Config) {
+    raise_nofile_limit();
     let states: States = Arc::new(Mutex::new(crate::file_state::Tracker::persistent(crate::state_file(
         "transcripts.json",
     ))));
