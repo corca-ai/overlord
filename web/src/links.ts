@@ -47,7 +47,8 @@ export function webUrl(value: string): string | null {
   }
 }
 
-const URL_TEXT = /https?:\/\/[\p{L}\p{N}\p{M}\-._~:/?#[\]@!$&'()*+,;=%]+/gu;
+const URL_TEXT =
+  /https?:\/\/(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][\p{L}\p{N}\p{M}\-._~:/?#[\]@!$&'()*+,;=%]*)?/gu;
 function trimUnbalancedClosers(text: string): string {
   let parens = 0,
     brackets = 0;

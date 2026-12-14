@@ -72,6 +72,11 @@ test('URLs are read without the punctuation and brackets of the sentence around 
     'https://ko.wikipedia.org/wiki/러스트_(프로그래밍_언어)?q=한글#개요',
   ]);
   assert.deepEqual(
+    urls(80, '우선 http://m5m:8787에서 재생하고 https://example.com을 확인'),
+    ['http://m5m:8787', 'https://example.com'],
+    'Korean particles after a host or port terminate the authority without breaking URL parsing',
+  );
+  assert.deepEqual(
     urls(80, 'https:// http://. ftp://example.com file:///etc/passwd javascript:alert(1) example.com'),
     [],
   );

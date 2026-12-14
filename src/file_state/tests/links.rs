@@ -102,6 +102,34 @@ fn extracts_korean_particle_suffixed_files_claude_pr_link_and_codex_apply_patch(
 }
 
 #[test]
+fn extracts_urls_before_korean_particles_and_from_codex_commentary() {
+    let text = "우선 http://m5m:8787에서 재생하고 (http://m4:5187/app)에서 확인, https://example.com을 봅니다.";
+    let links = extract_from_text(text);
+    assert_eq!(
+        links,
+        vec![
+            link("url", "http://m5m:8787"),
+            link("url", "http://m4:5187/app"),
+            link("url", "https://example.com"),
+        ]
+    );
+
+    let mut log = crate::file_state::log::Log::default();
+    let commentary = json!({
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "assistant",
+            "phase": "commentary",
+            "content": [{"type": "output_text", "text": "우선 http://m5m:8787에서 재생할 수 있게 하겠습니다."}]
+        }
+    });
+    log.event(commentary.to_string().as_bytes());
+    assert_eq!(log.recent_links, vec![link("url", "http://m5m:8787")]);
+    assert_eq!(log.latest_response, None);
+}
+
+#[test]
 fn sanitize_links_validates_files_urls_dedups_and_caps_at_ten() {
     let dir = std::env::temp_dir().join(format!("overlord-links-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

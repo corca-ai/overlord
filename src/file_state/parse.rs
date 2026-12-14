@@ -190,7 +190,7 @@ pub(super) fn user_request(v: &Value) -> Option<String> {
     }
 }
 
-fn assistant_content_value(v: &Value) -> Option<&Value> {
+fn assistant_content_value(v: &Value, include_commentary: bool) -> Option<&Value> {
     let p = &v["payload"];
     match v["type"].as_str()? {
         "event_msg" if p["type"] == "agent_message" => Some(&p["message"]),
@@ -199,7 +199,7 @@ fn assistant_content_value(v: &Value) -> Option<&Value> {
             if p["type"] == "message"
                 && p["role"] == "assistant"
                 && p["channel"] != "analysis"
-                && p["phase"] != "commentary" =>
+                && (include_commentary || p["phase"] != "commentary") =>
         {
             Some(&p["content"])
         }
@@ -208,11 +208,11 @@ fn assistant_content_value(v: &Value) -> Option<&Value> {
     }
 }
 
-pub(super) fn assistant_raw_text(v: &Value) -> Option<String> {
+pub(super) fn assistant_raw_text(v: &Value, include_commentary: bool) -> Option<String> {
     if v["isSidechain"] == true || v["isMeta"] == true {
         return None;
     }
-    let content = assistant_content_value(v)?;
+    let content = assistant_content_value(v, include_commentary)?;
     if let Some(s) = content.as_str() {
         return Some(s.to_owned());
     }
@@ -228,7 +228,7 @@ pub(super) fn assistant_raw_text(v: &Value) -> Option<String> {
 }
 
 pub(super) fn assistant_response(v: &Value) -> Option<String> {
-    let text = assistant_raw_text(v)?;
+    let text = assistant_raw_text(v, false)?;
     request_prefix(&text)
 }
 

@@ -174,7 +174,7 @@ impl Log {
             return;
         };
         self.questions.observe(&v);
-        if let Some(raw) = assistant_raw_text(&v) {
+        if let Some(raw) = assistant_raw_text(&v, true) {
             push_recent(&mut self.recent_links, extract_from_text(&raw), MAX_TRACKED_LINKS);
         }
         if v["isSidechain"] != true && v["isMeta"] != true {

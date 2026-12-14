@@ -68,18 +68,25 @@ fn strip_line_and_fragment(raw: &str) -> &str {
     s
 }
 
-fn trim_url(raw: &str) -> &str {
-    let mut s = raw.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '>', ']', '}', '*', '~', '|']);
-    while s.ends_with(')') {
-        let opens = s.bytes().filter(|&b| b == b'(').count();
-        let closes = s.bytes().filter(|&b| b == b')').count();
-        if closes > opens {
-            s = &s[..s.len() - 1];
-        } else {
-            break;
+fn trim_unbalanced_closers(raw: &str) -> &str {
+    let (mut parens, mut brackets) = (0i32, 0i32);
+    for (idx, ch) in raw.char_indices() {
+        match ch {
+            '(' => parens += 1,
+            '[' => brackets += 1,
+            ')' if parens == 0 => return &raw[..idx],
+            ')' => parens -= 1,
+            ']' if brackets == 0 => return &raw[..idx],
+            ']' => brackets -= 1,
+            _ => {}
         }
     }
-    s
+    raw
+}
+
+fn trim_url(raw: &str) -> &str {
+    trim_unbalanced_closers(raw)
+        .trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '>', ']', '}', '*', '~', '|'])
 }
 
 fn is_valid_url(url: &str) -> bool {
@@ -188,6 +195,46 @@ fn extract_backticks(text: &str, out: &mut Vec<(usize, RecentLink)>) {
     }
 }
 
+fn authority_end(rest: &str) -> usize {
+    let bytes = rest.as_bytes();
+    let host_end = if bytes.first() == Some(&b'[') {
+        bytes.iter().position(|&b| b == b']').map_or(0, |i| i + 1)
+    } else {
+        bytes
+            .iter()
+            .position(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')))
+            .unwrap_or(bytes.len())
+    };
+    if host_end == 0 {
+        return 0;
+    }
+    if bytes.get(host_end) == Some(&b':') {
+        let digits = bytes[host_end + 1..].iter().take_while(|b| b.is_ascii_digit()).count();
+        if digits > 0 {
+            return host_end + 1 + digits;
+        }
+    }
+    host_end
+}
+
+fn bare_url_end(slice: &str) -> usize {
+    let scheme_len = if slice.starts_with("https://") { 8 } else { 7 };
+    let auth = authority_end(&slice[scheme_len..]);
+    if auth == 0 {
+        return scheme_len;
+    }
+    let after_auth = scheme_len + auth;
+    if !matches!(slice.as_bytes().get(after_auth), Some(b'/' | b'?' | b'#')) {
+        return after_auth;
+    }
+    after_auth
+        + slice[after_auth..]
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | ']' | '}' | '*' | '~' | '|')
+            })
+            .unwrap_or(slice.len() - after_auth)
+}
+
 fn extract_bare_urls(text: &str, out: &mut Vec<(usize, RecentLink)>) {
     let mut i = 0;
     while i < text.len() {
@@ -199,11 +246,7 @@ fn extract_bare_urls(text: &str, out: &mut Vec<(usize, RecentLink)>) {
         let Some(pos) = next else { break };
         let start = i + pos;
         let slice = &text[start..];
-        let end = slice
-            .find(|c: char| {
-                c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | ']' | '}' | '*' | '~' | '|')
-            })
-            .unwrap_or(slice.len());
+        let end = bare_url_end(slice);
         if let Some(link) = url_link(&slice[..end]) {
             out.push((start, link));
         }
