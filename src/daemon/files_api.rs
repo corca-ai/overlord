@@ -156,21 +156,58 @@ const SANDBOX_STORAGE_SHIM: &str = concat!(
     "})();</script>"
 );
 
+fn tag_end(tag: &str) -> Option<usize> {
+    let mut quote = None;
+    for (i, byte) in tag.bytes().enumerate() {
+        match (quote, byte) {
+            (None, b'>') => return Some(i + 1),
+            (None, b'\'' | b'"') => quote = Some(byte),
+            (Some(q), b) if q == b => quote = None,
+            _ => {}
+        }
+    }
+    None
+}
+
+// Only inspect the document prologue. A literal "<head>" inside a script or
+// comment is not an insertion point. Preserve the doctype when head is implicit.
+fn shim_position(html: &str) -> usize {
+    let mut rest = html.trim_start_matches('\u{feff}');
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let pos = html.len() - rest.len();
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            let Some((_, after)) = comment.split_once("-->") else {
+                return pos;
+            };
+            rest = after;
+            continue;
+        }
+        let name = rest
+            .split(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'))
+            .next()
+            .unwrap_or_default();
+        let head = name.eq_ignore_ascii_case("<head");
+        if !head && !name.eq_ignore_ascii_case("<html") && !name.eq_ignore_ascii_case("<!doctype") {
+            return pos;
+        }
+        let Some(end) = tag_end(rest) else { return pos };
+        if head {
+            return pos + end;
+        }
+        rest = &rest[end..];
+    }
+}
+
 fn inject_storage_shim(bytes: Vec<u8>) -> Vec<u8> {
-    let html = match String::from_utf8(bytes) {
+    let mut html = match String::from_utf8(bytes) {
         Ok(s) => s,
         Err(e) => return e.into_bytes(),
     };
-    let lower = html.to_ascii_lowercase();
-    let pos = lower
-        .find("<head")
-        .and_then(|i| lower[i..].find('>').map(|j| i + j + 1))
-        .unwrap_or(0);
-    let mut out = String::with_capacity(html.len() + SANDBOX_STORAGE_SHIM.len());
-    out.push_str(&html[..pos]);
-    out.push_str(SANDBOX_STORAGE_SHIM);
-    out.push_str(&html[pos..]);
-    out.into_bytes()
+    let pos = shim_position(&html);
+    html.reserve_exact(SANDBOX_STORAGE_SHIM.len());
+    html.insert_str(pos, SANDBOX_STORAGE_SHIM);
+    html.into_bytes()
 }
 
 fn view_csp(mime: &str, frame_ancestors: &str) -> Option<String> {
@@ -332,5 +369,29 @@ impl Http {
         let dir = q.get("dir").map_or("", String::as_str);
         let search = q.get("q").map_or("", String::as_str);
         crate::project::list_files(&cwd, dir, search).map_or_else(|e| err(400, &e), |v| json_resp(200, &v))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_shim_uses_the_head_tag_and_keeps_attributes_intact() {
+        for (html, prefix) in [
+            ("<header>title</header>", ""),
+            ("<!doctype html><html><header>title", "<!doctype html><html>"),
+            ("<!-- <head> --><head>body", "<!-- <head> --><head>"),
+            ("<script>let tag = '<head>'</script>", ""),
+            ("<HEAD data-title='a>b'>body", "<HEAD data-title='a>b'>"),
+            ("<html><Head>body", "<html><Head>"),
+        ] {
+            let actual = inject_storage_shim(html.as_bytes().to_vec());
+            assert_eq!(
+                String::from_utf8(actual).unwrap(),
+                format!("{prefix}{SANDBOX_STORAGE_SHIM}{}", &html[prefix.len()..])
+            );
+        }
+        assert_eq!(inject_storage_shim(vec![255]), vec![255]);
     }
 }

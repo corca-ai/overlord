@@ -110,10 +110,10 @@ export async function fetchHostSessions(
   }, 6000);
   try {
     const res = await fetch(url + path, { signal: ctl.signal });
-    const nextTag = res.headers.get('ETag') ?? etag;
-    if (res.status === 304) return { data: null, etag: nextTag };
+    const nextTag = res.headers.get('ETag');
+    if (res.status === 304) return { data: null, etag: nextTag ?? etag };
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return { data: parseSessions(await res.json()), etag: nextTag };
+    return { data: parseSessions(await res.json()), etag: nextTag ?? '' };
   } finally {
     clearTimeout(timer);
   }

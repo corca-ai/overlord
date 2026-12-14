@@ -167,22 +167,21 @@ fn admit(path: PathBuf, asked: Kind, project: Option<&Path>, roots: &[PathBuf]) 
 
 /// The file's bytes, or `None` when it is (or has grown) too large to preview.
 pub fn read(found: &Found) -> std::io::Result<Option<Vec<u8>>> {
-    let mut bytes = Vec::new();
-    File::open(&found.path)?
-        .take(found.kind.limit + 1)
-        .read_to_end(&mut bytes)?;
+    // Leave room for the EOF probe so exact powers of two don't double the allocation.
+    let file = File::open(&found.path)?;
+    let mut bytes = Vec::with_capacity((found.size.min(found.kind.limit) + 1) as usize);
+    file.take(found.kind.limit + 1).read_to_end(&mut bytes)?;
     Ok((bytes.len() as u64 <= found.kind.limit).then_some(bytes))
 }
 
 pub fn etag(bytes: &[u8]) -> String {
     let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
     let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
-    for &b in bytes {
-        h1 ^= u64::from(b);
+    // Interleave the independent forward and reverse hash chains.
+    for (&front, &back) in bytes.iter().zip(bytes.iter().rev()) {
+        h1 ^= u64::from(front);
         h1 = h1.wrapping_mul(0x0100_0000_01b3);
-    }
-    for &b in bytes.iter().rev() {
-        h2 ^= u64::from(b);
+        h2 ^= u64::from(back);
         h2 = h2.wrapping_mul(0x0100_0000_01b3);
     }
     format!("\"{h1:016x}{h2:016x}-{}\"", bytes.len())
@@ -460,6 +459,16 @@ mod tests {
         );
         assert!(f.find("folder.pdf").is_none());
         assert_eq!(f.find("alias.txt").unwrap().path, f.cwd.join("docs/plan.md"));
+    }
+
+    #[test]
+    fn etags_stay_compatible_with_open_editors() {
+        assert_eq!(etag(b""), r#""cbf29ce48422232584222325cbf29ce4-0""#);
+        assert_eq!(etag(b"abc"), r#""e71fa2190541574b8d0bd4f74b1d724c-3""#);
+        assert_eq!(
+            etag(&(0..=255).collect::<Vec<u8>>()),
+            r#""4242dc5249c33625ab8c2da1da9ac4e4-256""#
+        );
     }
 
     #[test]

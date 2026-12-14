@@ -93,10 +93,17 @@ impl Sse {
         self.writer.flush()
     }
 
-    fn event(&mut self, name: &str, data: &str) -> io::Result<()> {
-        let len = "event: ".len() + name.len() + "\ndata: ".len() + data.len() + "\n\n".len();
+    fn event(&mut self, name: &str, data: &impl serde::Serialize) -> io::Result<()> {
+        // Reserve the chunk length so JSON can stream directly into the reusable buffer.
         self.buf.clear();
-        write!(self.buf, "{len:x}\r\nevent: {name}\ndata: {data}\n\n\r\n")?;
+        self.buf.extend_from_slice(b"00000000\r\n");
+        let start = self.buf.len();
+        write!(self.buf, "event: {name}\ndata: ")?;
+        serde_json::to_writer(&mut self.buf, data)?;
+        self.buf.extend_from_slice(b"\n\n");
+        let len = u32::try_from(self.buf.len() - start).map_err(io::Error::other)?;
+        write!(&mut self.buf[..8], "{len:08x}")?;
+        self.buf.extend_from_slice(b"\r\n");
         self.writer.write_all(&self.buf)?;
         self.writer.flush()
     }
@@ -117,23 +124,31 @@ pub fn serve(req: Request, origin: Option<String>, target: Target, _slot: Slot) 
     let control = match Control::open(&target, &viewer.0) {
         Ok(c) => c,
         Err(e) => {
-            let _ = out.event("fault", &json!({"error": e.to_string()}).to_string());
+            let _ = out.event("fault", &json!({"error": e.to_string()}));
             out.finish();
             return;
         }
     };
-    if out.event("viewer", &json!({"viewer": viewer.0}).to_string()).is_err() {
+    if out.event("viewer", &json!({"viewer": viewer.0})).is_err() {
         return;
     }
     if let Err(e) = watch(control, &target, &mut out) {
         // Named fault (not EventSource's transport error), so the browser can
         // fall back instead of reconnecting in a hot loop to a missing pane.
-        let _ = out.event("fault", &json!({"error": e.to_string()}).to_string());
+        let _ = out.event("fault", &json!({"error": e.to_string()}));
     }
     out.finish();
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(serde::Serialize)]
+struct ScreenEvent<'a> {
+    pane: &'a str,
+    #[serde(flatten)]
+    snapshot: &'a FrameSnapshot,
+    ansi: bool,
+}
+
+#[derive(PartialEq, Eq, serde::Serialize)]
 struct FrameSnapshot {
     text: String,
     width: u32,
@@ -193,12 +208,14 @@ impl FrameState {
         if self.previous.as_ref() == Some(&snap) {
             return Ok(());
         }
-        let data = json!({
-            "pane": target.pane, "text": snap.text, "width": snap.width, "height": snap.height,
-            "mouse": snap.mouse, "mode": snap.mode, "cursor": snap.cursor, "ansi": true
-        })
-        .to_string();
-        out.event("screen", &data)?;
+        out.event(
+            "screen",
+            &ScreenEvent {
+                pane: &target.pane,
+                snapshot: &snap,
+                ansi: true,
+            },
+        )?;
         self.previous = Some(snap);
         Ok(())
     }
@@ -261,7 +278,7 @@ impl WatchSchedule {
             if !target.alive() {
                 return Err(io::Error::other("pane ended"));
             }
-            out.event("ping", "{}")?;
+            out.event("ping", &json!({}))?;
             self.ping = now + HEARTBEAT;
         }
         let capture_at = self.capture_at();
@@ -309,6 +326,48 @@ pub fn valid_id(id: &str, prefix: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn screen_data(bytes: &[u8]) -> serde_json::Value {
+        let wire = std::str::from_utf8(bytes).unwrap();
+        let (size, rest) = wire.split_once("\r\n").unwrap();
+        let chunk = rest.strip_suffix("\r\n").unwrap();
+        assert_eq!(usize::from_str_radix(size, 16).unwrap(), chunk.len());
+        let data = chunk
+            .strip_prefix("event: screen\ndata: ")
+            .unwrap()
+            .strip_suffix("\n\n")
+            .unwrap();
+        serde_json::from_str(data).unwrap()
+    }
+
+    #[test]
+    fn screen_chunk_preserves_wire_format_and_suppresses_duplicates() {
+        let mut state = FrameState::new();
+        state.info.width = 80;
+        state.info.height = 24;
+        let target = Target {
+            pane: "%1".into(),
+            session: "$1".into(),
+            pid: 1,
+            started: 1,
+        };
+        let mut out = Sse {
+            writer: Box::new(io::sink()),
+            buf: Vec::new(),
+        };
+        let text = "한글\n\x1b[0m\"";
+        state.emit_screen(&target, &mut out, text.into()).unwrap();
+        assert_eq!(
+            screen_data(&out.buf),
+            json!({
+                "pane": "%1", "text": text, "width": 80, "height": 24, "mouse": false,
+                "mode": "", "cursor": {"x":0,"y":0,"visible":false}, "ansi": true
+            })
+        );
+        out.buf.clear();
+        state.emit_screen(&target, &mut out, text.into()).unwrap();
+        assert!(out.buf.is_empty());
+    }
 
     #[test]
     fn literal_capture_blocks() {

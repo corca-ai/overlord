@@ -60,3 +60,9 @@ test('IME text waits at the caret exactly until the cells it occupies have been 
   assert.equal(awaitingEcho('한글', at(2), undefined), '');
   assert.equal(awaitingEcho('', at(2), at(9)), '');
 });
+
+test('transport and newer emoji consume two cells before the next pending character', () => {
+  for (const emoji of ['🚀', '🫠']) {
+    assert.equal(awaitingEcho(emoji + '한', { x: 0, y: 0 }, { x: 2, y: 0 }), '한');
+  }
+});

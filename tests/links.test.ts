@@ -510,3 +510,8 @@ test('file paths followed directly by Korean or CJK particles are still recogniz
     [['src/main.rs', 42]],
   );
 });
+
+test('URL schemes are case insensitive, including hosts without a dot', () => {
+  assert.deepEqual(urls(80, 'HTTPS://localhost:8000/docs'), ['HTTPS://localhost:8000/docs']);
+  assert.deepEqual(paths(80, 'HTTP://example.org/main.rs'), []);
+});

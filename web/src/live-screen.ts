@@ -22,6 +22,8 @@ export function releaseStickyViewports(url: string): void {
     body: JSON.stringify({ cols: null, release_all: true }),
   }).catch(() => {});
 }
+// The daemon pings every 20 seconds. Allow for scheduling and network jitter.
+const LIVE_TIMEOUT = 30_000;
 type Timer = ReturnType<typeof setTimeout> | undefined;
 // A fast pane switch must release its old window before acquiring a new lease.
 const releasing = new Map<string, Promise<unknown>>();
@@ -42,6 +44,7 @@ class ScreenWatcher {
   private watchdog: Timer;
   private request: AbortController | null = null;
   private live = false;
+  private frameRevision = 0;
   private failures = 0;
   private reconnects = 0;
   private lastStatus: StreamStatus = '';
@@ -129,6 +132,7 @@ class ScreenWatcher {
   }
 
   private async applyViewportResponse(id: string, size: Size | null, response: Response | null): Promise<void> {
+    if (size && !this.isActiveSize(id, size)) return;
     if (!response && size && ++this.sizeFailures < 3) {
       this.scheduleSizeRetry(id);
       return;
@@ -297,13 +301,14 @@ class ScreenWatcher {
       const screen = parseSnapshot(JSON.parse(event.data));
       if (screen.pane !== this.pane) throw new Error('invalid snapshot');
       this.live = true;
+      this.frameRevision++;
       this.failures = 0;
       this.reconnects = 0;
       clearTimeout(this.poll);
       this.request?.abort();
       this.status('live');
       this.onScreen(screen);
-      this.arm(20000, current);
+      this.arm(LIVE_TIMEOUT, current);
       this.recheckExternalResize(screen);
     } catch {
       this.failed();
@@ -318,7 +323,7 @@ class ScreenWatcher {
       this.handleScreenEvent(current, event);
     });
     current.addEventListener('ping', () => {
-      if (this.source === current) this.arm(20000, current);
+      if (this.source === current) this.arm(LIVE_TIMEOUT, current);
     });
     current.addEventListener('fault', () => {
       if (this.source === current) this.failed();
@@ -356,8 +361,10 @@ class ScreenWatcher {
     // Never replay a click at guessed coordinates. Release held input and refresh.
     await this.resetPointer(id);
     if (this.stopped || this.viewer !== id) return true;
+    const revision = ++this.frameRevision;
     const fresh = parseSnapshot(await responseJSON(await fetch(this.screenUrl, { signal: AbortSignal.timeout(2500) })));
-    if (!this.stopped && this.viewer === id) this.onScreen(fresh);
+    if (!this.stopped && this.viewer === id && revision === this.frameRevision && fresh.pane === this.pane)
+      this.onScreen(fresh);
     return true;
   }
 
@@ -379,6 +386,10 @@ class ScreenWatcher {
   };
 
   readonly setViewport = (size: Size | null): void => {
+    if (this.desiredSize?.cols !== size?.cols || this.desiredSize?.rows !== size?.rows) {
+      clearTimeout(this.sizeRetry);
+      this.sizeFailures = 0;
+    }
     this.desiredSize = size ? { cols: size.cols, rows: size.rows } : null;
     void this.syncSize();
   };

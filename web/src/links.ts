@@ -2,7 +2,7 @@
 // text, and OSC 8 hyperlinks whose visible text can be anything, "PR #12"), and
 // the paths of image, document and source files. Pure, so it can be unit tested;
 // terminal.ts supplies the cells.
-import { cellWidth, graphemes } from './ansi';
+import { textWidth, widthAt } from './ansi';
 import type { Cell } from './protocol';
 
 /** Columns `from` (inclusive) to `to` (exclusive) of one screen row. */
@@ -25,7 +25,7 @@ export interface Link {
   line?: number;
 }
 /** One screen row as text: `text[i]` is the character whose first cell is column
- *  `cols[i]`. Blank cells are spaces; a wide character is one entry. */
+ *  `cols[i]`. Blank cells are spaces; both UTF-16 units of a supplementary character share a column. */
 export interface ScreenRow {
   text: string;
   cols: readonly number[];
@@ -48,7 +48,7 @@ export function webUrl(value: string): string | null {
 }
 
 const URL_TEXT =
-  /https?:\/\/(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][\p{L}\p{N}\p{M}\-._~:/?#[\]@!$&'()*+,;=%]*)?/gu;
+  /https?:\/\/(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][\p{L}\p{N}\p{M}\-._~:/?#[\]@!$&'()*+,;=%]*)?/giu;
 function trimUnbalancedClosers(text: string): string {
   let parens = 0,
     brackets = 0;
@@ -183,8 +183,8 @@ const fileLink = (url: string, spans: LinkSpan[], line?: number): Link => ({
 
 interface WrappedLine {
   text: string;
-  rowOf: number[];
-  colOf: number[];
+  rowOf: number[] | null;
+  colOf: readonly number[];
   next: number;
 }
 interface RowSlice {
@@ -197,10 +197,9 @@ interface RowSlice {
 }
 const BOX_BORDERS = '│┃║';
 const BULLET_PREFIX = /^[•\-*>]\s/;
-function isRowFilled(row: ScreenRow | undefined, width: number): boolean {
-  const last = row?.text.at(-1),
-    col = row?.cols.at(-1);
-  return last !== undefined && last !== ' ' && col !== undefined && col + cellWidth(last) >= width;
+function isRowFilled(row: ScreenRow, width: number): boolean {
+  const col = row.cols.at(-1);
+  return col !== undefined && !row.text.endsWith(' ') && col + widthAt(row.text, row.text.length - 1) >= width;
 }
 function rowBeginsWithText(row: ScreenRow | undefined): boolean {
   return row !== undefined && row.text.length > 0 && row.text[0] !== ' ';
@@ -211,7 +210,7 @@ function isRawWrap(row: ScreenRow, next: ScreenRow | undefined, width: number): 
   const trimmed = row.text.trimEnd();
   if (!trimmed || BOX_BORDERS.includes(trimmed.at(-1)!)) return false;
   const last = trimmed.length - 1;
-  return row.cols[last]! + cellWidth(trimmed[last]!) === width - 1 && cellWidth(next.text[0]!) === 2;
+  return row.cols[last]! + widthAt(trimmed, last) === width - 1 && widthAt(next.text, 0) === 2;
 }
 function trimBounds(text: string): { first: number; last: number } {
   let first = 0,
@@ -246,7 +245,7 @@ function sliceRow(row: ScreenRow, width: number): RowSlice {
   if (end <= start) return { start, end, border, contentCol: 0, endCol: 0, rightEdge };
   const hasBullet = BULLET_PREFIX.test(row.text.slice(start, end)) && start + 2 < end;
   const contentCol = row.cols[hasBullet ? start + 2 : start]!;
-  const endCol = row.cols[end - 1]! + cellWidth(row.text[end - 1]!);
+  const endCol = row.cols[end - 1]! + widthAt(row.text, end - 1);
   return { start, end, border, contentCol, endCol, rightEdge };
 }
 function looksLikeLinkTail(text: string): boolean {
@@ -297,6 +296,7 @@ function readWrappedLine(rows: readonly ScreenRow[], first: number, width: numbe
   for (; ; last++) {
     const row = rows[last]!;
     const step = stepWrappedRow(row, rows[last + 1], { isFirst: last === first, width, base, accText: text });
+    if (last === first && !step.more) return { text: row.text, rowOf: null, colOf: row.cols, next: first + 1 };
     text += row.text.slice(step.from, step.to);
     for (let i = step.from; i < step.to; i++) {
       rowOf.push(last);
@@ -309,17 +309,18 @@ function readWrappedLine(rows: readonly ScreenRow[], first: number, width: numbe
 function buildLinkSpans(line: WrappedLine, from: number, to: number): LinkSpan[] {
   const spans: LinkSpan[] = [];
   for (let i = from; i < to; i++) {
-    const row = line.rowOf[i]!,
+    const row = line.rowOf?.[i] ?? line.next - 1,
       col = line.colOf[i]!,
       span = spans.at(-1);
     // A wide character (in a file name) covers two columns.
-    const end = col + cellWidth(line.text[i]!);
+    const end = col + widthAt(line.text, i);
     if (span?.row === row) span.to = end;
     else spans.push({ row, from: col, to: end });
   }
   return spans;
 }
 function collectLineLinks(line: WrappedLine, links: Link[]): void {
+  if (!line.text.includes('.') && !line.text.includes('://')) return;
   const found: { from: number; to: number }[] = [];
   const add = (
     kind: Link['kind'],
@@ -421,8 +422,7 @@ export function hyperlinkSpans(
     let from = run.from;
     return group
       .map((segment, j) => {
-        const width = graphemes(segment.text).reduce((n, g) => n + cellWidth(g), 0);
-        const to = j === group.length - 1 ? run.to : Math.min(run.to, from + width),
+        const to = j === group.length - 1 ? run.to : Math.min(run.to, from + textWidth(segment.text)),
           span = { row: run.row, from, to, url: segment.url };
         from = to;
         return span;

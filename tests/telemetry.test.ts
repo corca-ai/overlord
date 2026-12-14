@@ -18,6 +18,9 @@ const sample = (seq: number, cpu: number | null): Sample => ({ seq, at: seq * 50
 
 test('incremental history, restart, capacity, spike-preserving buckets', () => {
   const first = parseMetrics({ capacity: 4, mem_total: 8, samples: [sample(1, 10), sample(2, 20)] });
+  const updated = merge(first, { capacity: 4, memTotal: 16, samples: [] });
+  assert.equal(updated.memTotal, 16, 'metadata can change between samples');
+  assert.deepEqual(updated.samples, first.samples);
   const next = merge(
     first,
     parseMetrics({ capacity: 4, mem_total: 8, samples: [sample(3, 30), sample(4, 40), sample(5, 50)] }),

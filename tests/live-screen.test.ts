@@ -89,7 +89,7 @@ test('push, fallback, recovery, watchdog and late viewport/pointer cleanup', asy
       first = latest();
     first.emit('screen', screen('fresh'));
     for (let i = 0; i < 5; i++) {
-      await tick(5000);
+      await tick(20_250);
       first.emit('ping');
     }
     assert.equal(fetches, 0);
@@ -111,6 +111,8 @@ test('push, fallback, recovery, watchdog and late viewport/pointer cleanup', asy
     await tick(5000);
     second.emit('ping');
     assert.equal(fetches, n);
+    await tick(30_001);
+    assert(second.closed, 'a missing heartbeat still triggers recovery');
     watcher.close();
     const count = frames.length;
     second.emit('screen', screen('after close'));
@@ -216,6 +218,10 @@ test('stale geometry releases held input and refreshes screen without replaying 
     }
     if (path.includes('/api/screen')) {
       refreshed++;
+      if (refreshed === 2)
+        current?.emit('screen', { pane: '%1', width: 95, height: 30, text: 'newer', mouse: true, mode: '' });
+      if (refreshed === 3)
+        return Response.json({ pane: '%2', width: 95, height: 35, text: 'other', mouse: true, mode: '' });
       return Response.json({ pane: '%1', width: 95, height: 25, text: 'fresh', mouse: true, mode: '' });
     }
     return Response.json({ ok: true });
@@ -235,6 +241,10 @@ test('stale geometry releases held input and refreshes screen without replaying 
     assert.deepEqual(actions, ['tap', 'reset']);
     assert.equal(refreshed, 1);
     assert.deepEqual(screens, [40, 25]);
+    for (const height of [25, 30]) {
+      await watch.pointer({ action: 'tap', x: 1, y: 1, width: 95, height, delta: 0 });
+    }
+    assert.deepEqual(screens, [40, 25, 30], 'late refreshes and other panes cannot replace the live frame');
   } finally {
     watch.close();
     await Promise.resolve();
@@ -387,6 +397,16 @@ test('a dropped viewport request is retried; only repeated failure or a refusal 
     return watch;
   };
   try {
+    outcomes = ['drop', 'ok'];
+    const rotated = open('https://rotated-host');
+    rotated.setViewport({ cols: 95, rows: 50 });
+    await settle();
+    rotated.setViewport({ cols: 80, rows: 40 });
+    await settle();
+    assert.equal(await retry(), null, 'a new size cancels retries for the old one');
+    rotated.close();
+    await settle();
+    attempts = 0;
     outcomes = ['drop', 'drop', 'ok'];
     const flaky = open('https://flaky-host');
     flaky.setViewport({ cols: 95, rows: 50 });

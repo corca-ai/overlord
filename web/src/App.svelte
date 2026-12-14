@@ -289,7 +289,8 @@
     const target = hostData[host.name]?.sessions.find((s) => s.pane === pane);
     if (target && target.unseen) {
       host.mutation++;
-      host.lastRaw = '';
+      // An optimistic read changes the local list even if /api/seen fails.
+      host.lastRaw = ''; host.etag = '';
       setHostData(host.name, { sessions: hostData[host.name]!.sessions.map((s) => (s.pane === pane ? { ...s, unseen: false } : s)) });
     }
     if (!isHostOnline(host)) return;

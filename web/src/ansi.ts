@@ -39,6 +39,8 @@ const WIDE: readonly (readonly [number, number])[] = [
 /** Terminal cells one grapheme occupies: wide characters (Hangul, CJK, emoji) take two. */
 export function cellWidth(grapheme: string): 1 | 2 {
   const point = grapheme.codePointAt(0) ?? 0;
+  if (point < 0x1100) return 1;
+  if (/^\p{Emoji_Presentation}/u.test(grapheme)) return 2;
   return WIDE.some(([first, last]) => point >= first && point <= last) ? 2 : 1;
 }
 /** IME text already sent to the terminal stays drawn at the caret until its echo
@@ -53,3 +55,11 @@ export function awaitingEcho(pending: string, before: Cell | undefined, after: C
   while (echoed < parts.length && cells > 0) cells -= cellWidth(parts[echoed++]!);
   return parts.slice(echoed).join('');
 }
+
+/** Cell width at either UTF-16 index of a code point. */
+export function widthAt(text: string, i: number): number {
+  const code = text.charCodeAt(i);
+  if (code < 0xd800 || code > 0xdfff) return cellWidth(text[i]!);
+  return cellWidth(code < 0xdc00 ? text.slice(i, i + 2) : text.slice(i - 1, i + 1));
+}
+export const textWidth = (text: string): number => graphemes(text).reduce((n, g) => n + cellWidth(g), 0);

@@ -120,7 +120,7 @@ export function snapshotCells(
 function cellChar(cell: GhosttyCell | undefined): string {
   const point = cell?.codepoint ?? 0;
   if (point <= 32) return ' ';
-  return point < 0xd800 || (point >= 0xe000 && point <= 0xffff) ? String.fromCharCode(point) : '\ufffd';
+  return point < 0xd800 || (point >= 0xe000 && point <= 0x10ffff) ? String.fromCodePoint(point) : '\ufffd';
 }
 function extendLinkRun(runs: LinkSpan[], run: LinkSpan | null, row: number, col: number): LinkSpan {
   if (run) {
@@ -150,7 +150,9 @@ export function scanLinkRow(
     }
     // The terminal marks linked cells but does not say where they lead.
     run = cell?.hyperlink_id ? extendLinkRun(runs, run, row, col) : null;
-    text += cellChar(cell);
+    const char = cellChar(cell);
+    text += char;
+    if (char.length === 2) at.push(col);
     at.push(col);
   }
   return { screenRow: { text, cols: at }, runs };
@@ -164,7 +166,7 @@ function layoutPreeditCells(sent: string, composing: string, room: number): { ce
   ] as const) {
     for (const grapheme of graphemes(text)) {
       const width = cellWidth(grapheme);
-      if (used + width > room) break; // the rest would wrap; the echo will show it
+      if (used + width > room) return { cells, used }; // the rest would wrap; the echo will show it
       cells.push({ text: grapheme, at: used, width, underlined });
       used += width;
     }

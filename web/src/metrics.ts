@@ -35,7 +35,9 @@ export function parseMetrics(v: unknown): Metrics {
 }
 /** Appends an incremental response. A daemon restart resets seq, so its history replaces ours. */
 export function merge(old: Metrics | null, next: Metrics): Metrics {
-  if (old && next.samples.length === 0 && old.capacity === next.capacity) return old;
+  if (old && next.samples.length === 0 && old.capacity === next.capacity) {
+    return old.memTotal === next.memTotal ? old : { ...next, samples: old.samples };
+  }
   const first = next.samples[0];
   const restarted = !old || (first !== undefined && first.seq <= (old.samples.at(-1)?.seq ?? 0));
   const samples = restarted ? next.samples : [...old.samples, ...next.samples];
