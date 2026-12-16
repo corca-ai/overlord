@@ -166,7 +166,7 @@
     touch-action: pan-x;
   }
   .recent-links-rail.above-vkb {
-    padding-bottom: 0;
+    padding-bottom: 8px;
   }
   .recent-links-rail::-webkit-scrollbar {
     display: none;
