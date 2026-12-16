@@ -45,12 +45,8 @@ function hasUnspaced(text: string): boolean {
 }
 
 /** "user@host" and "token:secret@host": the host is not where the text starts. */
-function startsWithUserinfo(rest: string): boolean {
-  for (const ch of rest) {
-    if (ch === '@') return true;
-    if (/[\s/?#"'<>]/u.test(ch)) return false;
-  }
-  return false;
+function userinfoEnd(rest: string): number {
+  return /^[^\p{White_Space}/?#"<>@]*@/u.exec(rest)?.[0].length ?? 0;
 }
 /** The host characters at the start of `rest`, each with its UTF-16 offset. */
 function hostRun(rest: string): { chars: { at: number; cp: number }[]; end: number } {
@@ -69,7 +65,7 @@ function stopsInsideHost(rest: string, end: number): boolean {
   if (rest[end] === '%') return true;
   if (stop === undefined || !HOST_JOINERS.includes(stop)) return false;
   const after = rest.codePointAt(end + String.fromCodePoint(stop).length);
-  return after !== undefined && (isHostChar(after) || HOST_JOINERS.includes(after));
+  return after !== undefined && (after === 0x25 || isHostChar(after) || HOST_JOINERS.includes(after));
 }
 /** An unspaced script straight after another script's letter or digit, in the
  *  last label, is the sentence going on: the host ends there (`cut`). In an
@@ -111,7 +107,7 @@ function authorityEnd(rest: string): number | null {
     const ipv6 = /^\[[0-9a-fA-F:]+\]/.exec(rest);
     return ipv6 ? portEnd(rest, ipv6[0].length) : null;
   }
-  if (startsWithUserinfo(rest)) return null;
+  if (userinfoEnd(rest)) return null;
   const run = hostRun(rest),
     host = particleStart(rest, run);
   if (!host?.end || (!host.cut && stopsInsideHost(rest, run.end))) return null;
@@ -128,9 +124,14 @@ const URL_START = /https?:\/\//giu;
  *  space, a quote, bracket or comma, or punctuation beyond ASCII ("，", "。"), so
  *  that no address or path inside it is offered and a later one still is. */
 function rejectedLength(rest: string): number {
-  let end = 0;
-  for (const ch of rest) {
+  // Do not restart inside userinfo or an encoded host and expose a nested URL.
+  let end = userinfoEnd(rest);
+  for (const ch of rest.slice(end)) {
     const cp = ch.codePointAt(0)!;
+    if (HOST_JOINERS.includes(cp) && rest[end + ch.length] === '%') {
+      end += ch.length;
+      continue;
+    }
     if (/[\s"'`<>(),]/u.test(ch) || (cp >= 0x80 && !isHostChar(cp))) break;
     end += ch.length;
   }

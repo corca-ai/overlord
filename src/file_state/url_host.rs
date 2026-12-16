@@ -121,22 +121,25 @@ fn port_end(rest: &str, end: usize) -> usize {
 }
 
 /// "user@host" and "token:secret@host": the host is not where the text starts.
-fn starts_with_userinfo(rest: &str) -> bool {
-    for c in rest.chars() {
+fn userinfo_end(rest: &str) -> Option<usize> {
+    for (at, c) in rest.char_indices() {
         if c == '@' {
-            return true;
+            return Some(at + 1);
         }
-        if c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | '<' | '>') {
-            return false;
+        if c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '<' | '>') {
+            return None;
         }
     }
-    false
+    None
 }
 
 fn stops_inside_host(rest: &str, end: usize) -> bool {
     let mut after = rest[end..].chars();
     rest[end..].starts_with('%')
-        || (after.next().is_some_and(is_joiner) && after.next().is_some_and(|c| is_host_char(c) || is_joiner(c)))
+        || (after.next().is_some_and(is_joiner)
+            && after
+                .next()
+                .is_some_and(|c| c == '%' || is_host_char(c) || is_joiner(c)))
 }
 
 fn has_later_label(s: &str) -> bool {
@@ -204,7 +207,7 @@ pub(super) fn authority_end(rest: &str) -> Option<usize> {
     if rest.starts_with('[') {
         return Some(port_end(rest, ipv6_end(rest)?));
     }
-    if starts_with_userinfo(rest) {
+    if userinfo_end(rest).is_some() {
         return None;
     }
     let run_end = rest.find(|c: char| !is_host_char(c)).unwrap_or(rest.len());
@@ -227,10 +230,19 @@ pub(super) fn authority_end(rest: &str) -> Option<usize> {
 /// space, a quote, bracket or comma, or punctuation beyond ASCII ("，", "。"), so
 /// that no address inside it is offered and a later one still is.
 pub(super) fn rejected_len(rest: &str) -> usize {
-    rest.find(|c: char| {
-        c.is_whitespace()
+    // Do not restart inside userinfo or an encoded host and expose a nested URL.
+    let start = userinfo_end(rest).unwrap_or(0);
+    for (offset, c) in rest[start..].char_indices() {
+        let at = start + offset;
+        if is_joiner(c) && rest[at + c.len_utf8()..].starts_with('%') {
+            continue;
+        }
+        if c.is_whitespace()
             || matches!(c, '"' | '\'' | '`' | '<' | '>' | '(' | ')' | ',')
             || (!c.is_ascii() && in_sorted(c, not_host()))
-    })
-    .unwrap_or(rest.len())
+        {
+            return at;
+        }
+    }
+    rest.len()
 }
