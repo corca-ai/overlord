@@ -54,12 +54,42 @@ fn history() -> &'static Mutex<History> {
     H.get_or_init(|| Mutex::new(History::default()))
 }
 
+#[derive(Serialize)]
+struct Disk {
+    available: u64,
+    total: u64,
+}
+
+// Report the filesystem backing the user's home, excluding blocks reserved for root.
+fn disk_space(path: &Path) -> Option<Disk> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: path is NUL-terminated and statvfs initializes the output on success.
+    let stat = unsafe {
+        if libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) != 0 {
+            return None;
+        }
+        stat.assume_init()
+    };
+    disk_bytes(stat.f_frsize, stat.f_blocks, stat.f_bavail)
+}
+
+// libc block counts and block sizes differ in width across macOS and Linux.
+fn disk_bytes(unit: impl Into<u64>, blocks: impl Into<u64>, free: impl Into<u64>) -> Option<Disk> {
+    let unit = unit.into();
+    let total = unit.checked_mul(blocks.into())?;
+    let available = unit.checked_mul(free.into())?;
+    (total > 0 && available <= total).then_some(Disk { available, total })
+}
+
 /// Samples newer than `since` (all retained samples when 0), plus capacity info.
 pub fn since(since: u64) -> serde_json::Value {
+    let disk = std::env::home_dir().and_then(|home| disk_space(&home));
     let h = lock(history());
     let samples: Vec<_> = h.samples.iter().filter(|s| s.seq > since).collect();
     serde_json::json!({ "interval_ms": INTERVAL.as_millis() as u64, "capacity": CAPACITY,
-        "mem_total": h.mem_total, "samples": samples })
+        "mem_total": h.mem_total, "disk": disk, "samples": samples })
 }
 
 fn retain_recent(samples: &mut VecDeque<Sample>, now: u64) {
@@ -235,6 +265,17 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disk_space_is_current_metadata_only() {
+        let disk = disk_space(Path::new("/")).unwrap();
+        assert!(disk.total > 0 && disk.available <= disk.total);
+        assert!(disk_space(Path::new("/dev/null/missing")).is_none());
+        let response = since(u64::MAX);
+        assert!(response["samples"].as_array().unwrap().is_empty());
+        assert!(response["disk"]["total"].as_u64().is_some_and(|size| size > 0));
+        assert!(response["disk"]["available"].is_u64());
+    }
+
     fn make_sample(seq: u64, at: u64) -> Sample {
         Sample {
             seq,

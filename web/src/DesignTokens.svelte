@@ -2,7 +2,7 @@
   import AgentIcon from './AgentIcon.svelte';
   import FlipLine from './FlipLine.svelte';
   import QuotaBar from './QuotaBar.svelte';
-  import Spark from './Spark.svelte';
+  import MachineStats from './MachineStats.svelte';
   import { ATLAS_FLIP_SAMPLES, ATLAS_METRICS, ATLAS_NOW, ATLAS_QUOTAS, ATLAS_TOKEN_GROUPS } from './design-fixtures';
 
   interface Props {
@@ -90,15 +90,11 @@
       <h3>Telemetry Sparklines &amp; Quota Bar</h3>
       <div class="spark-row">
         <span class="prim-tag">Live</span>
-        {#each [['CPU', 'cpu'], ['GPU', 'gpu'], ['MEM', 'mem']] as const as [label, key] (key)}
-          <Spark {label} {key} now={ATLAS_NOW} showLabel={true} metrics={ATLAS_METRICS['mac-studio'] ?? null} stale={false} />
-        {/each}
+        <MachineStats now={ATLAS_NOW} metrics={ATLAS_METRICS['mac-studio'] ?? null} stale={false} />
       </div>
       <div class="spark-row">
         <span class="prim-tag">Stale</span>
-        {#each [['CPU', 'cpu'], ['GPU', 'gpu'], ['MEM', 'mem']] as const as [label, key] (key)}
-          <Spark {label} {key} now={ATLAS_NOW} showLabel={true} metrics={ATLAS_METRICS['mac-mini'] ?? null} stale={true} />
-        {/each}
+        <MachineStats now={ATLAS_NOW} metrics={ATLAS_METRICS['mac-mini'] ?? null} stale={true} />
       </div>
       <div class="quota-box">
         <QuotaBar snapshots={ATLAS_QUOTAS} now={ATLAS_NOW} columns="110px repeat(4, minmax(0, 1fr))" />

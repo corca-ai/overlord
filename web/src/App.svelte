@@ -16,7 +16,7 @@
   import { cubeEase } from './swipe-motion';
   import { attachQuotaAlignment, attachViewportFit } from './viewport';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
-  import Spark from './Spark.svelte';
+  import MachineStats from './MachineStats.svelte';
   import QuotaBar from './QuotaBar.svelte';
   import { parseQuotas, codexAccountNumbers, nextQuotaPollAt, quotaRows, type Quotas } from './quotas';
   import { merge, parseMetrics, type Metrics } from './metrics';
@@ -494,7 +494,7 @@
         {#snippet machineStats(peer)}
           {@const host = hosts.find((h) => h.name === peer.name)}
           {#if host && sideMode !== 'rail'}
-            {#each [['CPU', 'cpu'], ['GPU', 'gpu'], ['MEM', 'mem']] as const as [label, key] (key)}<Spark {label} {key} now={metricsNow} showLabel={true} metrics={hostMetrics[host.name] ?? null} stale={!isHostOnline(host)} />{/each}
+            <MachineStats now={metricsNow} metrics={hostMetrics[host.name] ?? null} stale={!isHostOnline(host)} />
           {/if}
         {/snippet}
         {#snippet machineStatus(peer)}

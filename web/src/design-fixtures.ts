@@ -118,7 +118,7 @@ export const ATLAS_ROWS: readonly AtlasRow[] = [
   },
 ];
 
-function makeMetrics(baseCpu: number, baseGpu: number, baseMem: number): Metrics {
+function makeMetrics(baseCpu: number, baseGpu: number, baseMem: number, freeGB: number): Metrics {
   const samples = Array.from({ length: 120 }, (_, i) => {
     const wave = Math.sin(i * 0.17) * 14 + Math.cos(i * 0.07) * 9;
     return {
@@ -129,13 +129,13 @@ function makeMetrics(baseCpu: number, baseGpu: number, baseMem: number): Metrics
       mem: Math.max(20, Math.min(90, Math.round(baseMem + Math.sin(i * 0.05) * 4))),
     };
   });
-  return { capacity: 720, memTotal: 64 * 1024 * 1024 * 1024, samples };
+  return { disk: { available: freeGB * 1e9, total: 1e12 }, capacity: 720, memTotal: 64 * 1024 * 1024 * 1024, samples };
 }
 
 export const ATLAS_METRICS: Readonly<Record<string, Metrics>> = {
-  'mac-studio': makeMetrics(42, 28, 61),
-  'macbook-pro': makeMetrics(24, 15, 48),
-  'mac-mini': makeMetrics(12, 8, 35),
+  'mac-studio': makeMetrics(42, 28, 61, 642),
+  'macbook-pro': makeMetrics(24, 15, 48, 86),
+  'mac-mini': makeMetrics(12, 8, 35, 238),
 };
 
 export const ATLAS_QUOTAS: readonly Quotas[] = [

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bucket, interpolate, merge, parseMetrics, type Sample } from '../web/src/metrics';
+import { bucket, diskLabel, interpolate, merge, parseMetrics, type Sample } from '../web/src/metrics';
 import {
   bankedText,
   codexAccountNumbers,
@@ -18,7 +18,7 @@ const sample = (seq: number, cpu: number | null): Sample => ({ seq, at: seq * 50
 
 test('incremental history, restart, capacity, spike-preserving buckets', () => {
   const first = parseMetrics({ capacity: 4, mem_total: 8, samples: [sample(1, 10), sample(2, 20)] });
-  const updated = merge(first, { capacity: 4, memTotal: 16, samples: [] });
+  const updated = merge(first, { disk: null, capacity: 4, memTotal: 16, samples: [] });
   assert.equal(updated.memTotal, 16, 'metadata can change between samples');
   assert.deepEqual(updated.samples, first.samples);
   const next = merge(
@@ -212,4 +212,24 @@ test('pace colors classify into three discrete steps: fast, on-pace, and slow', 
   const end = Date.UTC(2026, 2, 31) / 1000;
   const start = Date.UTC(2026, 1, 28);
   assert.equal(quotaHeadroom({ label: 'month', remaining: 100, resetsAt: end }, start), 1);
+});
+
+test('disk free space updates without new samples and clears on older peers', () => {
+  const read = (disk?: unknown) => parseMetrics({ capacity: 4, mem_total: 8, samples: [], disk });
+  const first = { ...read({ available: 40, total: 100 }), samples: [sample(1, 50)] };
+  const next = merge(first, read({ available: 0, total: 100 }));
+  assert.deepEqual(next.disk, { available: 0, total: 100 });
+  assert.equal(next.samples, first.samples);
+  assert.equal(merge(next, read()).disk, null);
+  assert.equal(read([]).disk, null);
+  assert.equal(read({ available: 2, total: 1 }).disk, null);
+  assert.equal(read({ available: 0, total: 0 }).disk, null);
+  assert.deepEqual([0, 42, 500e6, 7.25e9, 642e9, 1.54e12].map(diskLabel), [
+    '0 B',
+    '<1 MB',
+    '500 MB',
+    '7.2 GB',
+    '642 GB',
+    '1.5 TB',
+  ]);
 });
