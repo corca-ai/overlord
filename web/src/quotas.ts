@@ -1,3 +1,4 @@
+import { HEADROOM_COLORS } from './headroom-colors';
 import { record, text, number } from './protocol';
 type Provider = 'codex' | 'claude' | 'google' | 'go';
 export interface QuotaWindow {
@@ -204,8 +205,8 @@ export function quotaColors(_windows: readonly QuotaWindow[], now: number): (win
   return (window) => {
     const score = quotaHeadroom(window, now);
     if (score === null) return 'var(--dim)';
-    if (score < 0.8) return 'oklch(0.60 0.085 28)';
-    if (score > 1.25) return 'oklch(0.60 0.085 225)';
-    return 'oklch(0.56 0.008 250)';
+    if (score < 0.8) return HEADROOM_COLORS.low;
+    if (score > 1.25) return HEADROOM_COLORS.high;
+    return HEADROOM_COLORS.normal;
   };
 }

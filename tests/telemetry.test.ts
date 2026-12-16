@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bucket, diskLabel, interpolate, merge, parseMetrics, type Sample } from '../web/src/metrics';
+import { bucket, diskGauge, diskLabel, interpolate, merge, parseMetrics, type Sample } from '../web/src/metrics';
 import {
   bankedText,
   codexAccountNumbers,
@@ -232,4 +232,14 @@ test('disk free space updates without new samples and clears on older peers', ()
     '642 GB',
     '1.5 TB',
   ]);
+});
+
+test('SSD fills with usage and shares quota colors according to remaining space', () => {
+  const gauge = (available: number) => diskGauge({ available, total: 100 });
+  assert.deepEqual(diskGauge(null), { used: 0, color: 'transparent' });
+  assert.deepEqual(gauge(0), { used: 100, color: 'oklch(0.60 0.085 28)' });
+  assert.deepEqual(gauge(10), { used: 90, color: gauge(0).color });
+  assert.deepEqual(gauge(20), { used: 80, color: 'oklch(0.56 0.008 250)' });
+  assert.deepEqual(gauge(25), { used: 75, color: 'oklch(0.60 0.085 225)' });
+  assert.deepEqual(gauge(100), { used: 0, color: gauge(25).color });
 });

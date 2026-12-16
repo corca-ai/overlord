@@ -1,3 +1,4 @@
+import { HEADROOM_COLORS } from './headroom-colors';
 import { number, record } from './protocol';
 export interface Sample {
   seq: number;
@@ -22,6 +23,12 @@ function parseDisk(value: unknown): Disk | null {
   if (typeof available !== 'number' || typeof total !== 'number') return null;
   if (!Number.isFinite(total) || total <= 0 || !(available >= 0 && available <= total)) return null;
   return { available, total };
+}
+export function diskGauge(disk: Disk | null): { used: number; color: string } {
+  if (!disk) return { used: 0, color: 'transparent' };
+  const free = disk.available / disk.total;
+  const color = free <= 0.1 ? HEADROOM_COLORS.low : free >= 0.25 ? HEADROOM_COLORS.high : HEADROOM_COLORS.normal;
+  return { used: ((disk.total - disk.available) / disk.total) * 100, color };
 }
 export function diskLabel(bytes: number): string {
   if (bytes === 0) return '0 B';
