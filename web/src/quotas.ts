@@ -1,6 +1,5 @@
 import { HEADROOM_COLORS } from './headroom-colors';
 import { record, text, number } from './protocol';
-type Provider = 'codex' | 'claude' | 'google' | 'go';
 export interface QuotaWindow {
   label: string;
   remaining: number;
@@ -8,7 +7,7 @@ export interface QuotaWindow {
 }
 export interface QuotaAccount {
   id: string;
-  provider: Provider;
+  provider: string;
   windows: QuotaWindow[];
   banked: number | null;
   bankedExpiresAt: number | null;
@@ -21,7 +20,6 @@ export interface Quotas {
   sharedAccounts: QuotaAccount[];
   updatedAt: number;
 }
-const providers: readonly string[] = ['codex', 'claude', 'google', 'go'];
 function nullableTime(v: unknown): number | null {
   if (v == null) return null;
   const n = number(v);
@@ -31,9 +29,7 @@ function nullableTime(v: unknown): number | null {
 function parseQuotaAccounts(value: unknown): QuotaAccount[] {
   if (!Array.isArray(value) || value.length > 32) throw Error('invalid quota accounts');
   return value.map((value): QuotaAccount => {
-    const a = record(value),
-      provider = text(a['provider']);
-    if (!providers.includes(provider)) throw Error('invalid quota provider');
+    const a = record(value);
     if (!Array.isArray(a['windows']) || a['windows'].length > 32) throw Error('invalid quota windows');
     const banked = nullableTime(a['banked']);
     if (banked !== null && !Number.isSafeInteger(banked)) throw Error('invalid banked resets');
@@ -42,7 +38,7 @@ function parseQuotaAccounts(value: unknown): QuotaAccount[] {
     if (!Array.isArray(expiries) || expiries.length > 1000) throw Error('invalid banked expiries');
     return {
       id: text(a['id']),
-      provider: provider as Provider,
+      provider: text(a['provider']),
       banked,
       bankedExpiresAt,
       bankedExpiries: expiries.map(nullableTime),
@@ -100,6 +96,7 @@ function collectLatestAccounts(
   const accounts = new Map<string, QuotaAccount>();
   for (const snapshot of snapshots)
     for (const a of [...snapshot.accounts, ...snapshot.sharedAccounts]) {
+      if (!QUOTA_PROVIDERS.some(([provider]) => provider === a.provider)) continue;
       const old = accounts.get(a.id);
       if (!old || compare(a, old) < 0) accounts.set(a.id, a);
     }

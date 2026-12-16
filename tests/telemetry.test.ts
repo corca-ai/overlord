@@ -243,3 +243,15 @@ test('SSD fills with usage and shares quota colors according to remaining space'
   assert.deepEqual(gauge(25), { used: 75, color: 'oklch(0.60 0.085 225)' });
   assert.deepEqual(gauge(100), { used: 0, color: gauge(25).color });
 });
+
+test('a newer peer provider cannot hide a known quota with the same account id', () => {
+  const parsed = parseQuotas({
+    updated_at: now,
+    accounts: [account('one')],
+    shared_accounts: [account('one', 'future', now + 1)],
+  });
+  const restored = parseQuotas(JSON.parse(JSON.stringify(parsed)));
+  assert.deepEqual(restored, parsed);
+  assert.equal(quotaRows([restored], now).find((row) => row.account)?.account?.provider, 'codex');
+  assert.throws(() => snapshot([{ ...account('bad'), provider: 42 }]));
+});
