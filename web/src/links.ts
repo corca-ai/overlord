@@ -4,6 +4,7 @@
 // terminal.ts supplies the cells.
 import { textWidth, widthAt } from './ansi';
 import type { Cell } from './protocol';
+import { bareUrls } from './url-host';
 
 /** Columns `from` (inclusive) to `to` (exclusive) of one screen row. */
 export interface LinkSpan {
@@ -47,8 +48,6 @@ export function webUrl(value: string): string | null {
   }
 }
 
-const URL_TEXT =
-  /https?:\/\/(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+)(?::\d+)?(?:[/?#][\p{L}\p{N}\p{M}\-._~:/?#[\]@!$&'()*+,;=%]*)?/giu;
 function trimUnbalancedClosers(text: string): string {
   let parens = 0,
     brackets = 0;
@@ -334,9 +333,11 @@ function collectLineLinks(line: WrappedLine, links: Link[]): void {
     found.push({ from, to });
     links.push(kind === 'file' ? fileLink(url, spans, opts?.lineNum) : { kind, url, spans });
   };
-  for (const match of line.text.matchAll(URL_TEXT)) {
-    const url = trimUrl(match[0]);
-    if (webUrl(url)) add('web', url, match.index);
+  // Text that starts like a URL but is not one stays unlinked: no path inside it either.
+  for (const match of bareUrls(line.text)) {
+    const url = match.url === null ? null : trimUrl(match.url);
+    if (url !== null && webUrl(url)) add('web', url, match.index);
+    else found.push({ from: match.index, to: match.end });
   }
   for (const match of pathMatches(line.text, found))
     add('file', match.url, match.from, { length: match.length, lineNum: match.line });
