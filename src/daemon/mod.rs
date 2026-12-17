@@ -6,6 +6,7 @@ mod files_api;
 mod http_util;
 mod input;
 mod peer;
+mod push_external;
 mod routes;
 mod scan;
 mod seen;
