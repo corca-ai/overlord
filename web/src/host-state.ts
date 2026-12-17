@@ -15,7 +15,7 @@ export interface Host extends Peer {
   polling: boolean;
   mutation: number;
   metricsTimer: ReturnType<typeof setTimeout> | undefined;
-  metricsBusy: boolean;
+  metricsRequest: 'active' | 'history' | null;
 }
 
 export const STATE_ORDER: Readonly<Record<string, number>> = {
@@ -158,7 +158,7 @@ export function createHost(peer: Peer): { host: Host; data: Sessions | null } {
     polling: false,
     mutation: 0,
     metricsTimer: undefined,
-    metricsBusy: false,
+    metricsRequest: null,
   };
   let data: Sessions | null = null;
   try {
