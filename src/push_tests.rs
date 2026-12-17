@@ -183,9 +183,24 @@ fn dedup_allows_needs_you_after_bell_and_fast_turns_after_cooldown() {
 }
 
 #[test]
-fn idle_poll_delay_backs_off_12_24_48() {
-    assert_eq!(idle_poll_delay(0), Duration::from_secs(12));
-    assert_eq!(idle_poll_delay(1), Duration::from_secs(24));
-    assert_eq!(idle_poll_delay(2), Duration::from_secs(48));
-    assert_eq!(idle_poll_delay(5), Duration::from_secs(48));
+fn silent_task_completion_is_seen_after_long_idle() {
+    let mut previous = snap("idle", 0, 0, "");
+    let mut seconds = 0;
+    let mut notifications = Vec::new();
+    while seconds < 168 {
+        seconds += poll_delay(is_active_state(&previous.state)).as_secs();
+        let state = if (121..151).contains(&seconds) {
+            "working"
+        } else {
+            "idle"
+        };
+        let current = snap(state, 0, 0, "");
+        if let Some(event) = transition_notification("mac", &previous, &current) {
+            notifications.push((seconds, event.0));
+        }
+        previous = current;
+    }
+    assert_eq!(notifications, vec![(152, "idle")]);
+    assert_eq!(poll_delay(false), Duration::from_secs(12));
+    assert_eq!(poll_delay(true), Duration::from_secs(4));
 }

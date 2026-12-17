@@ -14,12 +14,11 @@ use std::time::{Duration, Instant};
 
 const CLIENT_ACTIVE_MS: u64 = 12_000;
 const POLL_ACTIVE: Duration = Duration::from_secs(4);
-const POLL_IDLE_STEPS: [u64; 3] = [12, 24, 48];
+const POLL_IDLE: Duration = Duration::from_secs(12);
 const PUSH_DEDUP_WINDOW: Duration = Duration::from_secs(30);
 
-fn idle_poll_delay(idle_streak: usize) -> Duration {
-    let idx = idle_streak.min(POLL_IDLE_STEPS.len() - 1);
-    Duration::from_secs(POLL_IDLE_STEPS[idx])
+fn poll_delay(any_active: bool) -> Duration {
+    if any_active { POLL_ACTIVE } else { POLL_IDLE }
 }
 static LAST_CLIENT_ACTIVE_MS: AtomicU64 = AtomicU64::new(0);
 static SUB_WAKE: Condvar = Condvar::new();
@@ -489,23 +488,14 @@ pub fn spawn_watcher(
         .stack_size(256 * 1024)
         .spawn(move || {
             let mut state = WatcherState::default();
-            let mut idle_streak: usize = 0;
             loop {
                 if !should_watch() {
                     state.reset();
-                    idle_streak = 0;
                     wait_for_subscriptions();
                 }
                 state.poll_once(&self_name, &peers, &*local_sessions);
                 let any_active = state.seen.values().any(|s| is_active_state(&s.state));
-                let delay = if any_active {
-                    idle_streak = 0;
-                    POLL_ACTIVE
-                } else {
-                    let d = idle_poll_delay(idle_streak);
-                    idle_streak = idle_streak.saturating_add(1);
-                    d
-                };
+                let delay = poll_delay(any_active);
                 std::thread::sleep(delay);
             }
         });
