@@ -153,3 +153,18 @@ fn sanitize_links_validates_files_urls_dedups_and_caps_at_ten() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn bare_urls_keep_international_hosts_whole_and_end_before_the_sentence() {
+    // The same cases drive the terminal's links (tests/links.test.ts).
+    let cases: Vec<(String, Vec<String>)> =
+        serde_json::from_str(include_str!("../../../tests/bare-urls.json")).expect("bare-urls.json");
+    for (text, expected) in cases {
+        let found: Vec<String> = extract_from_text(&text)
+            .into_iter()
+            .filter(|l| l.kind == "url")
+            .map(|l| l.target)
+            .collect();
+        assert_eq!(found, expected, "{text}");
+    }
+}

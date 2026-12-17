@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { cellWidth, graphemes } from '../web/src/ansi';
 import {
@@ -514,4 +515,45 @@ test('file paths followed directly by Korean or CJK particles are still recogniz
 test('URL schemes are case insensitive, including hosts without a dot', () => {
   assert.deepEqual(urls(80, 'HTTPS://localhost:8000/docs'), ['HTTPS://localhost:8000/docs']);
   assert.deepEqual(paths(80, 'HTTP://example.org/main.rs'), []);
+});
+
+// The same cases drive the recent links extractor (src/file_state/tests/links.rs).
+const bareUrlCases = JSON.parse(readFileSync(new URL('./bare-urls.json', import.meta.url), 'utf8')) as [
+  string,
+  string[],
+][];
+
+test('a URL keeps an international host whole and ends before the sentence, or is not a link', () => {
+  for (const [text, expected] of bareUrlCases) {
+    // Every kind: what is not a URL must not turn into a path either.
+    const found = textLinks(screen(120, text), 120).map((l) => l.url);
+    assert.deepEqual(found, expected, text);
+  }
+  // An address the terminal will not open (port out of range) offers no path inside it either.
+  assert.deepEqual(
+    textLinks(screen(120, 'https://a.b:99999/x.md'), 120).map((l) => l.url),
+    [],
+  );
+});
+
+test('recent links use the same Unicode host boundaries as the browser', () => {
+  const source = readFileSync(new URL('../src/file_state/url_host.rs', import.meta.url), 'utf8');
+  const table = source.slice(
+    source.indexOf('const NOT_HOST_TEXT'),
+    source.indexOf(');', source.indexOf('const NOT_HOST_TEXT')),
+  );
+  const excluded = new Uint8Array(0x110000);
+  for (const token of [...table.matchAll(/"([^"]*)"/g)]
+    .map((m) => m[1])
+    .join('')
+    .trim()
+    .split(/\s+/)) {
+    const [start, end = start] = token.split('-').map((s) => Number.parseInt(s, 16));
+    excluded.fill(1, start, end! + 1);
+  }
+  for (let cp = 0x80; cp < excluded.length; cp++) {
+    const ch = String.fromCodePoint(cp);
+    if (/\p{Cn}/u.test(ch)) continue;
+    if (Boolean(excluded[cp]) === /[\p{L}\p{Nd}\p{M}]/u.test(ch)) assert.fail(cp.toString(16));
+  }
 });

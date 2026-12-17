@@ -9,6 +9,7 @@ mod log;
 mod parse;
 mod sessions;
 mod tracker;
+mod url_host;
 
 #[cfg(test)]
 mod tests;
