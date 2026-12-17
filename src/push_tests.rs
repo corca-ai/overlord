@@ -187,15 +187,20 @@ fn silent_task_completion_is_seen_after_long_idle() {
     let mut previous = snap("idle", 0, 0, "");
     let mut seconds = 0;
     let mut notifications = Vec::new();
-    while seconds < 48 {
+    while seconds < 168 {
         seconds += poll_delay(is_active_state(&previous.state)).as_secs();
-        let current = snap(if (1..31).contains(&seconds) { "working" } else { "idle" }, 0, 0, "");
+        let state = if (121..151).contains(&seconds) {
+            "working"
+        } else {
+            "idle"
+        };
+        let current = snap(state, 0, 0, "");
         if let Some(event) = transition_notification("mac", &previous, &current) {
             notifications.push((seconds, event.0));
         }
         previous = current;
     }
-    assert_eq!(notifications, vec![(32, "idle")]);
+    assert_eq!(notifications, vec![(152, "idle")]);
     assert_eq!(poll_delay(false), Duration::from_secs(12));
     assert_eq!(poll_delay(true), Duration::from_secs(4));
 }
