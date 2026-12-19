@@ -344,24 +344,40 @@ export function playSpeakerSample(
   return { stop };
 }
 
-export async function recordPcmSample(seconds: number, onTick?: (remainingSec: number) => void): Promise<Int16Array> {
+function waitCountdown(seconds: number, onTick?: (remainingSec: number) => void, signal?: AbortSignal): Promise<void> {
+  let remaining = Math.max(1, Math.round(seconds));
+  onTick?.(remaining);
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearInterval(interval);
+      reject(new DOMException('Recording cancelled', 'AbortError'));
+    };
+    const interval = setInterval(() => {
+      remaining -= 1;
+      onTick?.(Math.max(0, remaining));
+      if (remaining <= 0) {
+        clearInterval(interval);
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }
+    }, 1000);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function recordPcmSample(
+  seconds: number,
+  onTick?: (remainingSec: number) => void,
+  signal?: AbortSignal,
+): Promise<Int16Array> {
+  if (signal?.aborted) throw new DOMException('Recording cancelled', 'AbortError');
   const chunks: Int16Array[] = [];
   const capture = await startPcmCapture((pcm) => {
     chunks.push(pcm);
   });
-  let remaining = Math.max(1, Math.round(seconds));
-  onTick?.(remaining);
   try {
-    await new Promise<void>((resolve) => {
-      const interval = setInterval(() => {
-        remaining -= 1;
-        onTick?.(Math.max(0, remaining));
-        if (remaining <= 0) {
-          clearInterval(interval);
-          resolve();
-        }
-      }, 1000);
-    });
+    if (signal?.aborted) throw new DOMException('Recording cancelled', 'AbortError');
+    await waitCountdown(seconds, onTick, signal);
   } finally {
     capture.stop();
   }

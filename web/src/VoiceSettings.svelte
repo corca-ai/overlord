@@ -63,20 +63,31 @@
     playingId = null;
   }
 
+  let destroyed = false;
+  let enrollAbort: AbortController | null = null;
+
   $effect(() => {
     const hostList = hosts;
     const configured = settings.voiceHosts;
+    let cancelled = false;
     void discoverVoiceHosts(hostList).then((list) => {
+      if (cancelled) return;
       readyVoiceHosts = list.filter((h) => h.voice).map((h) => h.name);
       const targets = pickVoiceTargets(list, configured, 0);
       voiceTargets = targets;
       void fetchSpeakerStatus(targets).then((st) => {
-        speakerStatus = st;
+        if (!cancelled) speakerStatus = st;
       });
     });
+    return () => {
+      cancelled = true;
+    };
   });
 
   onDestroy(() => {
+    destroyed = true;
+    enrollAbort?.abort();
+    enrollAbort = null;
     stopPlayback();
     disarm();
   });
@@ -125,24 +136,39 @@
     );
   }
 
+  function formatEnrollNote(samples: number, simAfter: number | null): string {
+    const sim = simAfter === null ? '' : ` · sim ${simAfter >= 0 ? '+' : ''}${simAfter.toFixed(2)}`;
+    return `Saved (${samples} samples${sim})`;
+  }
+
   async function addVoiceSample(): Promise<void> {
     if (enrollBusy || voiceTargets.length === 0) return;
     stopPlayback();
+    const ctl = new AbortController();
+    const alive = (): boolean => !destroyed && !ctl.signal.aborted;
+    enrollAbort = ctl;
     enrollBusy = true;
     enrollNote = 'Allow microphone…';
     try {
-      const pcm = await recordPcmSample(5, (rem) => {
-        enrollNote = rem > 0 ? `Speak now… ${rem}s` : 'Saving voiceprint…';
-      });
+      const pcm = await recordPcmSample(
+        5,
+        (rem) => {
+          if (alive()) enrollNote = rem > 0 ? `Speak now… ${rem}s` : 'Saving voiceprint…';
+        },
+        ctl.signal,
+      );
+      if (!alive()) return;
       const res = await enrollSpeakerSample(voiceTargets, pcm, newSampleLabel);
+      if (destroyed) return;
       newSampleLabel = '';
-      const sim = res.simAfter !== null ? ` · sim ${res.simAfter >= 0 ? '+' : ''}${res.simAfter.toFixed(2)}` : '';
-      enrollNote = `Saved (${res.samples} samples${sim})`;
-      speakerStatus = await fetchSpeakerStatus(voiceTargets);
+      enrollNote = formatEnrollNote(res.samples, res.simAfter);
+      const st = await fetchSpeakerStatus(voiceTargets);
+      if (!destroyed) speakerStatus = st;
     } catch (e: unknown) {
-      enrollNote = errorMessage(e);
+      if (alive()) enrollNote = errorMessage(e);
     } finally {
-      enrollBusy = false;
+      if (enrollAbort === ctl) enrollAbort = null;
+      if (!destroyed) enrollBusy = false;
     }
   }
 
