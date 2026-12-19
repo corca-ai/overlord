@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createHost } from '../web/src/host-state';
+import { MetricsPoller } from '../web/src/metrics-poll';
 import { bucket, diskGauge, diskLabel, interpolate, merge, parseMetrics, type Sample } from '../web/src/metrics';
 import {
   bankedText,
@@ -234,7 +236,7 @@ test('disk free space updates without new samples and clears on older peers', ()
   ]);
 });
 
-test('SSD fills with usage and shares quota colors according to remaining space', () => {
+test('home gauge fills unavailable space and shares quota colors according to remaining space', () => {
   const gauge = (available: number) => diskGauge({ available, total: 100 });
   assert.deepEqual(diskGauge(null), { used: 0, color: 'transparent' });
   assert.deepEqual(gauge(0), { used: 100, color: 'oklch(0.60 0.085 28)' });
@@ -254,4 +256,46 @@ test('a newer peer provider cannot hide a known quota with the same account id',
   assert.deepEqual(restored, parsed);
   assert.equal(quotaRows([restored], now).find((row) => row.account)?.account?.provider, 'codex');
   assert.throws(() => snapshot([{ ...account('bad'), provider: 42 }]));
+});
+
+test('a gap invalidates home space but keeps samples and their cursor', async (t) => {
+  const { host } = createHost({ name: 'local', url: '' });
+  const metrics = new MetricsPoller(
+    () => true,
+    () => true,
+  );
+  t.after(() => metrics.pause(host));
+  const current = () => metrics.readings.get(host.name);
+  const disk = { available: 8, total: 100 };
+  const read = (...samples: Sample[]) => Response.json({ capacity: 4, mem_total: 8, samples, disk });
+  let response = read(sample(3, 40));
+  const requests = t.mock.method(globalThis, 'fetch', async () => response);
+  await metrics.poll(host);
+  assert.deepEqual(current()?.disk, disk);
+  response = read(sample(4, 70));
+  const pending = metrics.poll(host);
+  metrics.pause(host);
+  assert.equal(current()?.disk, null);
+  await metrics.poll(host);
+  await pending;
+  assert.equal(current()?.disk, null);
+  Object.assign(host, { fails: 3, error: 'offline' });
+  response = read(sample(5, 80));
+  await metrics.poll(host);
+  assert.equal(current()?.disk, null);
+  Object.assign(host, { fails: 0, error: null });
+  response = read();
+  await metrics.poll(host);
+  assert.deepEqual(current()?.disk, disk);
+  response = new Response(null, { status: 503 });
+  await metrics.poll(host);
+  assert.equal(current()?.disk, null);
+  assert.deepEqual(
+    current()?.samples.map((s) => s.cpu),
+    [40, 70, 80],
+  );
+  assert.deepEqual(
+    requests.mock.calls.map((call) => call.arguments[0]),
+    [0, 3, 4, 5, 5].map((seq) => `/api/metrics?since=${seq}`),
+  );
 });
