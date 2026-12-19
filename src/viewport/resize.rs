@@ -150,7 +150,7 @@ fn resize_with_dimensions(
     cols: u32,
     rows: u32,
 ) -> Result<Option<(u32, u32)>, String> {
-    if !(40..=1024).contains(&cols) || !(10..=512).contains(&rows) {
+    if !(20..=1024).contains(&cols) || !(10..=512).contains(&rows) {
         return Err("viewport size out of range".into());
     }
     if !target.alive() {

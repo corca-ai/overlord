@@ -38,8 +38,18 @@ const fontReady = Promise.all(
   ),
 );
 const [engine] = await Promise.all([Ghostty.load(), fontReady]);
-export function createView(box: HTMLElement, root: HTMLElement, canvas: HTMLCanvasElement): SnapshotView {
-  return new SnapshotView(engine, box, root, canvas);
+interface ViewInit {
+  fontSize?: number;
+  lineHeight?: number;
+  focused?: boolean;
+}
+export function createView(
+  box: HTMLElement,
+  root: HTMLElement,
+  canvas: HTMLCanvasElement,
+  init?: ViewInit,
+): SnapshotView {
+  return new SnapshotView(engine, { box, root, canvas }, init);
 }
 export class SnapshotView {
   private readonly ghostty: Ghostty;
@@ -104,23 +114,32 @@ export class SnapshotView {
     }
     return pad;
   }
-  constructor(ghostty: Ghostty, box: HTMLElement, root: HTMLElement, canvas: HTMLCanvasElement) {
+  constructor(
+    ghostty: Ghostty,
+    dom: { box: HTMLElement; root: HTMLElement; canvas: HTMLCanvasElement },
+    init?: ViewInit,
+  ) {
     this.ghostty = ghostty;
-    this.box = box;
-    this.root = root;
-    this.canvas = canvas;
-    this.renderer = new CanvasRenderer(canvas, {
-      fontSize: 12,
+    this.box = dom.box;
+    this.root = dom.root;
+    this.canvas = dom.canvas;
+    if (init?.fontSize !== undefined) this.fontSize = Math.round(Math.max(9, Math.min(22, init.fontSize)));
+    if (init?.lineHeight !== undefined)
+      this.lineHeight = Math.round(Math.max(1, Math.min(1.8, init.lineHeight)) * 10) / 10;
+    if (init?.focused !== undefined) this.focused = init.focused;
+    this.renderer = new CanvasRenderer(dom.canvas, {
+      fontSize: this.fontSize,
       fontFamily: FONT_STACK,
       theme: THEME,
       cursorBlink: false,
       cursorStyle: 'bar',
     });
-    box.addEventListener('scroll', this.scroll, { passive: true });
+    this.applyLineHeight();
+    dom.box.addEventListener('scroll', this.scroll, { passive: true });
     document.addEventListener('visibilitychange', this.invalidate);
     window.addEventListener('pageshow', this.invalidate);
-    canvas.addEventListener('contextlost', this.invalidate);
-    canvas.addEventListener('contextrestored', this.restored);
+    dom.canvas.addEventListener('contextlost', this.invalidate);
+    dom.canvas.addEventListener('contextrestored', this.restored);
   }
   private applyLineHeight(): void {
     if (this.lineHeight <= 1) return;

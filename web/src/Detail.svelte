@@ -116,7 +116,7 @@
     void import('./terminal').then((module) => {
       if (!active() || !box || !root || !canvas) return;
       terminal = module;
-      if (!view) { view = module.createView(box, root, canvas); viewRatio = devicePixelRatio; }
+      if (!view) { view = module.createView(box, root, canvas, { fontSize: termFontSize, lineHeight: termLineHeight, focused: terminalFocused }); viewRatio = devicePixelRatio; }
       lastPaint = null; paint(); applyViewport();
     }).catch((e: unknown) => { if (active()) { plain = true; setMessage(`Ghostty: ${errorMessage(e)}`); } });
   }
@@ -125,7 +125,7 @@
     // for the old one would stay blurry (or keep reallocating) until reopened.
     if (!terminal || !root || !canvas || !box || !view || viewRatio === devicePixelRatio) return;
     view.dispose();
-    view = terminal.createView(box, root, canvas);
+    view = terminal.createView(box, root, canvas, { fontSize: termFontSize, lineHeight: termLineHeight, focused: terminalFocused });
     viewRatio = devicePixelRatio;
     lastPaint = null;
   }
