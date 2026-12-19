@@ -75,6 +75,19 @@ fn restore_slot_positions(old: &Geometry, current: &mut Geometry) -> Result<(), 
     Ok(())
 }
 
+fn restore_layout(lease: &Lease) -> Result<(), String> {
+    let old = &lease.original;
+    let (w, h) = (old.width.to_string(), old.height.to_string());
+    tmux::run(&["resize-window", "-t", &old.window, "-x", &w, "-y", &h])?;
+    tmux::run(&["select-layout", "-t", &old.window, &old.layout])?;
+    let mut current = geometry(&lease.pane)?;
+    restore_slot_positions(old, &mut current)?;
+    if current.zoomed != old.zoomed {
+        tmux::run(&["resize-pane", "-Z", "-t", &old.active])?;
+    }
+    Ok(())
+}
+
 pub(super) fn restore(lease: &Lease) -> Result<(), String> {
     let now = match geometry(&lease.pane) {
         Ok(now) if now.window == lease.applied.window => now,
@@ -89,16 +102,11 @@ pub(super) fn restore(lease: &Lease) -> Result<(), String> {
         }
         return Ok(());
     }
-    let old = &lease.original;
-    let (w, h) = (old.width.to_string(), old.height.to_string());
-    tmux::run(&["resize-window", "-t", &old.window, "-x", &w, "-y", &h])?;
-    tmux::run(&["select-layout", "-t", &old.window, &old.layout])?;
-    let mut current = geometry(&lease.pane)?;
-    restore_slot_positions(old, &mut current)?;
-    if current.zoomed != old.zoomed {
-        tmux::run(&["resize-pane", "-Z", "-t", &old.active])?;
-    }
-    restore_policy(old)
+    // Always restore window-size policy even if layout/slot/zoom restoration partially fails,
+    // so the desktop window is never left permanently pinned to `window-size manual`.
+    let layout_res = restore_layout(lease);
+    let policy_res = restore_policy(&lease.original);
+    layout_res.and(policy_res)
 }
 
 /// On daemon restart, restore only layouts still matching our last recorded change.
