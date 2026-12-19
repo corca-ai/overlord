@@ -3,15 +3,19 @@
   import { cubicOut } from 'svelte/easing';
   import { untrack } from 'svelte';
   import type { RecentLink } from './protocol';
+  import ChipContextMenu from './ChipContextMenu.svelte';
   import RecentLinksMenu from './RecentLinksMenu.svelte';
+  import { createChipGesture, portalToBody, type DragVisual } from './chip-drag';
   import {
     countDuplicateBases,
     formatChipLabel,
+    formatInsertedTarget,
     itemKey,
     loadPinnedLinks,
     mergeRailLinks,
     savePinnedLinks,
     togglePinnedLink,
+    type RailLink,
   } from './recent-links';
 
   interface Props {
@@ -19,14 +23,17 @@
     scopeKey?: string;
     aboveVkb?: boolean;
     onopenfile: (path: string) => void;
+    oninserttext?: (text: string) => void;
   }
 
-  let { links, scopeKey = '', aboveVkb = false, onopenfile }: Props = $props();
+  let { links, scopeKey = '', aboveVkb = false, onopenfile, oninserttext }: Props = $props();
 
   let railEl = $state<HTMLDivElement | null>(null);
   let freshKeys = $state<Set<string>>(new Set());
   let pinnedLinks = $state<RecentLink[]>([]);
   let menuOpen = $state(false);
+  let dragVisual = $state<DragVisual | null>(null);
+  let ctxMenu = $state<{ item: RailLink; x: number; y: number } | null>(null);
   let initialized = false;
   let prevKeys = new Set<string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -34,10 +41,28 @@
   const mergedLinks = $derived(mergeRailLinks(pinnedLinks, links));
   const dupBases = $derived(countDuplicateBases(mergedLinks));
 
+  function insertItem(item: RecentLink): void {
+    oninserttext?.(formatInsertedTarget(item.target));
+  }
+
+  const gesture = createChipGesture({
+    onDragChange: (next) => {
+      dragVisual = next;
+    },
+    onDrop: (item) => {
+      insertItem(item);
+    },
+    onLongPress: (item, x, y) => {
+      menuOpen = false;
+      ctxMenu = { item, x, y };
+    },
+  });
+
   $effect(() => {
     const scope = scopeKey;
     pinnedLinks = loadPinnedLinks(scope);
     menuOpen = false;
+    ctxMenu = null;
   });
 
   function markFresh(keys: readonly string[]): void {
@@ -77,6 +102,7 @@
   });
 
   $effect(() => () => {
+    gesture.destroy();
     for (const t of timers.values()) clearTimeout(t);
     timers.clear();
   });
@@ -135,6 +161,7 @@
       </button>
       <div bind:this={railEl} class="recent-links-scroll">
         {#each mergedLinks as item (itemKey(item))}
+          {@const label = formatChipLabel(item, dupBases)}
           <button
             type="button"
             class="recent-link-chip"
@@ -144,7 +171,17 @@
             class:is-fresh={freshKeys.has(itemKey(item))}
             animate:flip={{ duration: 240, easing: cubicOut }}
             title={item.target}
+            onpointerdown={(e) => {
+              if (e.pointerType === 'mouse') e.preventDefault();
+              gesture.start(e, item, label);
+            }}
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              menuOpen = false;
+              ctxMenu = { item, x: e.clientX, y: e.clientY };
+            }}
             onclick={() => {
+              if (gesture.consumeClick()) return;
               activate(item);
             }}
           >
@@ -161,12 +198,35 @@
                 <path d="M6.5 9.5 12 4m-3.5 0H12v3.5M10.5 9.5v2.5a1 1 0 0 1-1 1h-5.5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1H6.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             {/if}
-            <span>{formatChipLabel(item, dupBases)}</span>
+            <span>{label}</span>
           </button>
         {/each}
       </div>
     </div>
   </div>
+  {#if dragVisual}
+    <div
+      class="chip-drag-ghost"
+      class:over-drop={dragVisual.overDrop}
+      use:portalToBody
+      style:left="{dragVisual.x}px"
+      style:top="{dragVisual.y}px"
+      aria-hidden="true"
+    >
+      <span>{dragVisual.label}</span>
+      {#if dragVisual.overDrop}<span class="drop-badge">Insert</span>{/if}
+    </div>
+  {/if}
+  {#if ctxMenu}
+    <ChipContextMenu
+      item={ctxMenu.item}
+      x={ctxMenu.x}
+      y={ctxMenu.y}
+      oninsert={insertItem}
+      ontogglepin={togglePin}
+      onclose={() => { ctxMenu = null; }}
+    />
+  {/if}
 {/if}
 
 <style>
@@ -332,5 +392,43 @@
   .recent-link-chip span {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .chip-drag-ghost {
+    position: fixed;
+    z-index: 70;
+    transform: translate(-50%, -130%);
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 240px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid oklch(1 0 0 / 0.22);
+    background: oklch(0.22 0.02 250 / 0.94);
+    color: oklch(0.95 0.01 250);
+    font:
+      500 12px / 1.1 -apple-system,
+      system-ui,
+      sans-serif;
+    white-space: nowrap;
+    box-shadow: 0 8px 22px oklch(0 0 0 / 0.5);
+  }
+  .chip-drag-ghost > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chip-drag-ghost.over-drop {
+    border-color: oklch(0.72 0.18 256);
+    background: oklch(0.28 0.06 256 / 0.96);
+  }
+  .drop-badge {
+    flex: none;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: oklch(0.58 0.18 256);
+    color: oklch(0.98 0.005 256);
+    font-size: 10px;
+    font-weight: 600;
   }
 </style>

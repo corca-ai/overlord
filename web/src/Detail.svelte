@@ -582,7 +582,7 @@
   {/if}
   </div>
   {#if session && !preview}
-    <RecentLinksRail links={session.recentLinks} scopeKey={`${host}|${session.cwd || pane}`} aboveVkb={vkbOpen} onopenfile={openRecentFile} />
+    <RecentLinksRail links={session.recentLinks} scopeKey={`${host}|${session.cwd || pane}`} aboveVkb={vkbOpen} onopenfile={openRecentFile} oninserttext={(text) => { onvkbflush?.(); keyboard?.text(text); textarea?.focus({ preventScroll: true }); }} />
   {/if}
   {#if !virtualKeyboard}
     <DetailToolbar {enabled} {preview} copyMode={snapshot?.mode === 'copy-mode'} live={status === 'live'} {control} {textarea} shifted={() => keyboard?.shifted() ?? false} {onback} onfollow={() => { controller?.follow(); }} ontext={showScreenText} onpaste={() => { void pasteClipboard(); }} ontogglecontrol={() => { control = !control; }} onkey={(k) => keyboard?.key(k) ?? Promise.resolve(false)} {onvkbflush} />

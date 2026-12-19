@@ -155,3 +155,26 @@ export function partitionLinks(
     recent: merged.filter((item) => !item.pinned),
   };
 }
+
+export function formatInsertedTarget(target: string): string {
+  if (!/\s/.test(target)) return `${target} `;
+  return `'${target.replaceAll("'", "'\\''")}' `;
+}
+
+export function isPointInDropTarget(
+  x: number,
+  y: number,
+  rect: { left: number; right: number; top: number; bottom: number },
+  padTop = 8,
+): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top - padTop && y <= rect.bottom;
+}
+
+export function clampMenuPosition(x: number, y: number, vw: number, vh: number): { left: number; top: number } {
+  const menuW = 204;
+  const menuH = 148;
+  const left = Math.max(8, Math.min(x - menuW / 2, vw - menuW - 8));
+  const preferTop = y - menuH - 10;
+  const top = preferTop >= 8 ? preferTop : Math.max(8, Math.min(y + 10, vh - menuH - 8));
+  return { left, top };
+}

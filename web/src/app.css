@@ -1460,3 +1460,8 @@ body.kb #keys {
   background: var(--surface);
   color: var(--dim);
 }
+.vkb-dock[data-chip-drop='true'],
+.terminal-surface[data-chip-drop='true'],
+#toolbar[data-chip-drop='true'] {
+  box-shadow: inset 0 0 0 2px oklch(0.68 0.2 256 / 0.85);
+}

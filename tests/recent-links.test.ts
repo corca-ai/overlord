@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { RecentLink } from '../web/src/protocol';
 import {
+  clampMenuPosition,
   countDuplicateBases,
   formatChipLabel,
+  formatInsertedTarget,
   formatSubPath,
+  isPointInDropTarget,
   matchesLinkQuery,
   mergeRailLinks,
   partitionLinks,
@@ -58,4 +61,21 @@ test('formatChipLabel and formatSubPath disambiguate duplicate basenames and sho
   assert.equal(formatChipLabel(urlA, dup), 'example.com/…/guide/getting-started');
   assert.equal(formatSubPath(fileA), '/Users/alice/app/src');
   assert.equal(formatSubPath(urlA), 'example.com/docs/guide/getting-started');
+});
+
+test('formatInsertedTarget quotes paths with whitespace and appends a space', () => {
+  assert.equal(formatInsertedTarget('web/src/Detail.svelte'), 'web/src/Detail.svelte ');
+  assert.equal(formatInsertedTarget('docs/Coding standard.md'), "'docs/Coding standard.md' ");
+  assert.equal(formatInsertedTarget("a'b c.txt"), "'a'\\''b c.txt' ");
+});
+
+test('isPointInDropTarget and clampMenuPosition bound drop zones and context menu', () => {
+  const rect = { left: 0, right: 390, top: 600, bottom: 844 };
+  assert.equal(isPointInDropTarget(100, 620, rect), true);
+  assert.equal(isPointInDropTarget(100, 594, rect, 8), true);
+  assert.equal(isPointInDropTarget(100, 580, rect, 8), false);
+
+  const clamped = clampMenuPosition(10, 50, 390, 844);
+  assert.equal(clamped.left, 8);
+  assert.equal(clamped.top, 60);
 });
