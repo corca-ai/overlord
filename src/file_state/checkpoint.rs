@@ -36,6 +36,8 @@ pub(super) struct Checkpoint {
     pub(super) state: Option<(String, u64)>,
     pub(super) task: Option<Task>,
     #[serde(default)]
+    pub(super) last_stop_error: bool,
+    #[serde(default)]
     pub(super) turn_ended: Option<u64>,
     pub(super) turn_id: Option<String>,
     pub(super) questions: Value,
@@ -110,13 +112,16 @@ fn verify_checkpoint_file(c: &Checkpoint) -> Option<()> {
 }
 
 impl Log {
-    pub(super) fn checkpoint(&self, path: &Path, now: u64) -> Option<Checkpoint> {
+    fn current_fingerprint(&self, path: &Path) -> Option<(u64, u64)> {
         let mut f = File::open(path).ok()?;
         let m = f.metadata().ok()?;
-        if m.ino() != self.inode || m.len() < self.offset {
-            return None;
-        }
-        let (head, seam) = fingerprint(&mut f, self.offset).ok()?;
+        (m.ino() == self.inode && m.len() >= self.offset)
+            .then(|| fingerprint(&mut f, self.offset).ok())
+            .flatten()
+    }
+
+    pub(super) fn checkpoint(&self, path: &Path, now: u64) -> Option<Checkpoint> {
+        let (head, seam) = self.current_fingerprint(path)?;
         Some(Checkpoint {
             path: path.into(),
             used_at: now,
@@ -136,6 +141,7 @@ impl Log {
             activity: self.activity.clone(),
             state: self.state.as_ref().map(|s| (s.kind.into(), s.since)),
             task: self.task.clone(),
+            last_stop_error: self.last_stop_error,
             turn_ended: self.turn_ended,
             turn_id: self.turn_id.clone(),
             questions: serde_json::to_value(&self.questions).ok()?,
@@ -166,7 +172,7 @@ impl Log {
             activity: c.activity,
             state,
             task: c.task,
-            last_stop_error: false,
+            last_stop_error: c.last_stop_error,
             turn_ended: c.turn_ended,
             turn_id: c.turn_id,
             questions: serde_json::from_value(c.questions).ok()?,

@@ -335,3 +335,30 @@ fn requests_before_state_tail_survive_restart_partial_append_and_truncation() {
     assert!(log.latest_request.is_none());
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn pi_error_stop_reason_survives_checkpoint_restore() {
+    let path = std::env::temp_dir().join(format!("overlord-pi-err-cp-{}.jsonl", std::process::id()));
+    let mut f = File::create(&path).unwrap();
+    writeln!(f, "{}", json!({"type":"session","id":"pi-1","cwd":"/tmp/p"})).unwrap();
+    writeln!(
+        f,
+        "{}",
+        json!({"type":"message","timestamp":"2026-12-02T01:00:00Z","message":{"role":"user","content":"run"}})
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "{}",
+        json!({"type":"message","timestamp":"2026-12-02T01:00:05Z","message":{"role":"assistant","stopReason":"error","errorMessage":"API 500","content":[]}})
+    )
+    .unwrap();
+    drop(f);
+    let mut log = Log::default();
+    log.refresh(&path).unwrap();
+    assert!(log.last_stop_error);
+    let cp = log.checkpoint(&path, 1_000).unwrap();
+    let restored = Log::restore(cp).unwrap();
+    assert!(restored.last_stop_error);
+    std::fs::remove_file(path).unwrap();
+}

@@ -294,6 +294,7 @@ impl Log {
         self.state = recovered.state;
         self.latest_response = recovered.latest_response;
         self.task = recovered.task;
+        self.last_stop_error = recovered.last_stop_error;
         self.turn_ended = recovered.turn_ended;
         self.turn_id = recovered.turn_id;
         Ok(())
@@ -310,7 +311,7 @@ impl Log {
         len: u64,
         tail: (u64, &[u8]),
     ) -> std::io::Result<()> {
-        if (self.latest_request.is_none() || self.latest_response.is_none() || self.task.is_none()) && len > TAIL {
+        if (self.latest_request.is_none() || self.task.is_none()) && len > TAIL {
             self.recover_earlier_context(f, len, tail.0, tail.1)?;
         }
         // Only Codex rollouts carry questions; the 32 MiB scan is wasted on other transcripts.
@@ -445,6 +446,9 @@ fn previous_context(
         have_start,
         have_response,
     };
+    if needs.done() {
+        return Ok(found);
+    }
     loop {
         let start = end.saturating_sub(TAIL).max(floor);
         f.seek(SeekFrom::Start(start))?;
