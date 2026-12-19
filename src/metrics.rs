@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
@@ -24,10 +24,33 @@ const IDLE_CUTOFF_MS: u64 = 5 * 60_000;
 const FLUSH_BATCH: usize = 6;
 const CAPACITY: usize = 720;
 static LAST_DEMAND: AtomicU64 = AtomicU64::new(0);
+static WAKE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+
+fn wake() -> &'static (Mutex<bool>, Condvar) {
+    WAKE.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
 
 /// Records dashboard demand so metrics stay at 5s + GPU when active and back off when idle.
 pub fn touch() {
+    let was_idle = is_idle();
     LAST_DEMAND.store(crate::now_ms(), Ordering::Relaxed);
+    if was_idle {
+        let (mutex, cvar) = wake();
+        *lock(mutex) = true;
+        cvar.notify_all();
+    }
+}
+
+fn sleep_interval(wait: Duration) {
+    let (mutex, cvar) = wake();
+    let mut guard = lock(mutex);
+    if !*guard {
+        let (g, _) = cvar
+            .wait_timeout_while(guard, wait, |woken| !*woken)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard = g;
+    }
+    *guard = false;
 }
 
 fn is_idle() -> bool {
@@ -223,7 +246,7 @@ fn collector_loop(path: std::path::PathBuf) {
     let mut pending: Vec<Sample> = Vec::with_capacity(FLUSH_BATCH);
     let mut save_failed = false;
     loop {
-        std::thread::sleep(if is_idle() { IDLE_INTERVAL } else { INTERVAL });
+        sleep_interval(if is_idle() { IDLE_INTERVAL } else { INTERVAL });
         let idle = is_idle();
         let now = sys::cpu_ticks();
         let cpu = cpu_percent(previous, now);
@@ -231,8 +254,8 @@ fn collector_loop(path: std::path::PathBuf) {
         let mem = sys::memory_used()
             .filter(|_| mem_total > 0)
             .map(|u| ((u as f64 * 100.0 / mem_total as f64) as f32).clamp(0.0, 100.0));
-        // The GPU query can be slow (IOKit): run it before taking the lock /api/metrics waits on.
-        let gpu = sys::gpu_utilization();
+        // The GPU query can be slow (IOKit): run it only while active and before taking the lock.
+        let gpu = (!idle).then(sys::gpu_utilization).flatten();
         let (sample, snapshot) = record_sample(cpu, gpu, mem, &mut written);
         pending.push(sample);
         flush_journal(
@@ -327,5 +350,17 @@ mod tests {
         assert_eq!(read_history(&path, now).unwrap().samples.len(), CAPACITY);
         assert!(read_history(&path, now + 3_600_001).unwrap().samples.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn touch_wakes_idle_collector_sleep_immediately() {
+        LAST_DEMAND.store(0, Ordering::Relaxed);
+        *lock(&wake().0) = false;
+        let started = std::time::Instant::now();
+        let handle = std::thread::spawn(|| sleep_interval(IDLE_INTERVAL));
+        std::thread::sleep(Duration::from_millis(20));
+        touch();
+        handle.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }
