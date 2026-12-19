@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-pub(crate) const MAX_RECENT_LINKS: usize = 10;
+pub(crate) const MAX_RECENT_LINKS: usize = 32;
 pub(crate) const MAX_TRACKED_LINKS: usize = 32;
 
 const MAX_URL_LEN: usize = 2048;
@@ -306,6 +306,22 @@ fn extract_patch_files(patch: &str, out: &mut Vec<RecentLink>) {
     }
 }
 
+fn extract_codex_view_image(raw: &str, out: &mut Vec<RecentLink>) {
+    let Some((_, rest)) = raw.split_once("tools.view_image(") else {
+        return;
+    };
+    let tail = rest
+        .split_once("path:\"")
+        .map(|(_, r)| (r, '"'))
+        .or_else(|| rest.split_once("path:'").map(|(_, r)| (r, '\'')));
+    if let Some((after, quote)) = tail
+        && let Some(path) = after.split(quote).next()
+        && let Some(link) = file_link(path)
+    {
+        out.push(link);
+    }
+}
+
 fn extract_codex_tool_call(p: &Value, out: &mut Vec<RecentLink>) {
     if !matches!(p["type"].as_str(), Some("function_call" | "custom_tool_call")) {
         return;
@@ -315,8 +331,18 @@ fn extract_codex_tool_call(p: &Value, out: &mut Vec<RecentLink>) {
     };
     if let Ok(args) = serde_json::from_str::<Value>(raw) {
         out.extend(extract_from_tool_args(&args));
-    } else if p["name"] == "apply_patch" || raw.contains("*** Update File: ") || raw.contains("*** Add File: ") {
+        return;
+    }
+    if p["name"] == "apply_patch" || raw.contains("*** Update File: ") || raw.contains("*** Add File: ") {
         extract_patch_files(raw, out);
+    }
+    if raw.contains("tools.view_image(") {
+        extract_codex_view_image(raw, out);
+    }
+    if raw.contains("tools.web__run(") {
+        let mut urls = Vec::new();
+        extract_bare_urls(raw, &mut urls);
+        out.extend(urls.into_iter().map(|(_, link)| link));
     }
 }
 

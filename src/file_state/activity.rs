@@ -55,7 +55,10 @@ fn path_basename(s: &str) -> Option<String> {
 }
 
 fn extract_quoted_field(src: &str, key: &str) -> Option<String> {
-    let rest = src.split_once(&format!("{key}:\""))?.1;
+    let (rest, quote) = src
+        .split_once(&format!("{key}:\""))
+        .map(|(_, r)| (r, '"'))
+        .or_else(|| src.split_once(&format!("{key}:'")).map(|(_, r)| (r, '\'')))?;
     let mut out = String::new();
     let mut chars = rest.chars();
     while let Some(c) = chars.next() {
@@ -64,13 +67,21 @@ fn extract_quoted_field(src: &str, key: &str) -> Option<String> {
                 Some('n') | None => break,
                 Some(esc) => out.push(esc),
             }
-        } else if c == '"' {
+        } else if c == quote {
             break;
         } else {
             out.push(c);
         }
     }
     (!out.is_empty()).then_some(out)
+}
+
+fn extract_eval_load_cmd(rest: &str) -> Option<String> {
+    let after_call = rest.split_once(")(")?.1.trim_start();
+    let quote = after_call.chars().next().filter(|&c| matches!(c, '`' | '"' | '\''))?;
+    let body = &after_call[quote.len_utf8()..];
+    let cmd = body.split(quote).next()?;
+    clean_command(cmd)
 }
 
 fn parse_apply_patch(rest: &str) -> ActivityUpdate {
@@ -90,8 +101,18 @@ fn parse_apply_patch(rest: &str) -> ActivityUpdate {
     ActivityUpdate::Strong("Patching files".into())
 }
 
+fn parse_codex_web(rest: &str) -> ActivityUpdate {
+    if let Some(q) = extract_quoted_field(rest, "q").and_then(|s| clip_activity(&s, 80)) {
+        return ActivityUpdate::Strong(format!("WebSearch: {q}"));
+    }
+    if let Some(url) = extract_quoted_field(rest, "ref_id").and_then(|s| clip_activity(&s, 80)) {
+        return ActivityUpdate::Strong(format!("WebFetch: {url}"));
+    }
+    ActivityUpdate::Strong("WebSearch".into())
+}
+
 /// Parse Codex's `exec` JS wrapper (`tools.apply_patch(...)`, `tools.exec_command({cmd:...})`,
-/// `tools.write_stdin(...)`) into clean human-readable activity.
+/// `eval(load(...))(...)`, `tools.web__run(...)`, `tools.view_image(...)`) into clean activity.
 fn parse_codex_exec(input: &str) -> Option<ActivityUpdate> {
     if let Some((_, rest)) = input.split_once("apply_patch(") {
         return Some(parse_apply_patch(rest));
@@ -102,8 +123,23 @@ fn parse_codex_exec(input: &str) -> Option<ActivityUpdate> {
             .map_or_else(|| "Running command".into(), |cmd| format!("Run: {cmd}"));
         return Some(ActivityUpdate::Strong(label));
     }
-    if input.contains("write_stdin(") || input.contains("tools.") {
-        // Polling an interactive command or calling internal JS helpers — keep prior activity.
+    if let Some((_, rest)) = input.split_once("tools.web__run(") {
+        return Some(parse_codex_web(rest));
+    }
+    if let Some((_, rest)) = input.split_once("tools.view_image(") {
+        let file = extract_quoted_field(rest, "path").and_then(|p| path_basename(&p));
+        return Some(ActivityUpdate::Strong(
+            file.map_or_else(|| "View image".into(), |f| format!("View {f}")),
+        ));
+    }
+    if let Some((_, rest)) = input.split_once("eval(load(") {
+        return extract_eval_load_cmd(rest).map(|cmd| ActivityUpdate::Strong(format!("Run: {cmd}")));
+    }
+    if input.contains("write_stdin(")
+        || input.contains("ALL_TOOLS")
+        || input.trim_start().starts_with("store(")
+        || input.contains("tools.")
+    {
         return None;
     }
     clean_command(input).map(|cmd| ActivityUpdate::Strong(format!("Run: {cmd}")))

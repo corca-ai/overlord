@@ -256,15 +256,22 @@ pub(super) fn assistant_raw_text(v: &Value, include_commentary: bool) -> Option<
     if let Some(s) = content.as_str() {
         return Some(s.to_owned());
     }
-    Some(
-        content
-            .as_array()?
-            .iter()
-            .filter(|b| matches!(b["type"].as_str(), Some("text" | "output_text")))
-            .filter_map(|b| b["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+    let text = content
+        .as_array()?
+        .iter()
+        .filter(|b| matches!(b["type"].as_str(), Some("text" | "output_text")))
+        .filter_map(|b| b["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.trim().is_empty()
+        && v["type"] == "message"
+        && v["message"]["role"] == "assistant"
+        && v["message"]["stopReason"] == "error"
+        && let Some(err) = v["message"]["errorMessage"].as_str().filter(|s| !s.trim().is_empty())
+    {
+        return Some(err.to_owned());
+    }
+    Some(text)
 }
 
 pub(super) fn assistant_response(v: &Value) -> Option<String> {

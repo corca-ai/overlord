@@ -169,6 +169,32 @@ impl Log {
         }
     }
 
+    fn handle_system_event(&mut self, v: &Value, at: Option<u64>) {
+        if v["type"] != "system" || v["isSidechain"] == true {
+            return;
+        }
+        match v["subtype"].as_str() {
+            Some("scheduled_task_fire") => {
+                self.latest_response = None;
+                for link in &mut self.recent_links {
+                    link.current_turn = false;
+                }
+                self.activity = Some("Thinking…".into());
+                self.last_stop_error = false;
+                if let Some(at) = at {
+                    self.task = Some(Task {
+                        started_at: at,
+                        finished_at: None,
+                    });
+                }
+            }
+            Some("away_summary") if self.latest_response.is_none() => {
+                self.latest_response = v["content"].as_str().and_then(super::parse::request_prefix);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn event(&mut self, line: &[u8]) {
         if is_bloat_record(line) {
             return;
@@ -192,6 +218,7 @@ impl Log {
             .and_then(timestamp)
             .or_else(|| v["timestamp"].as_u64());
         self.handle_user_request(&v, at);
+        self.handle_system_event(&v, at);
         self.handle_turn_end(&v, at);
         self.handle_claude_turn(&v, at);
         let p = &v["payload"];

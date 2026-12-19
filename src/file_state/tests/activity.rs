@@ -173,3 +173,53 @@ fn handles_claude_pasted_content_bloat_skip_and_mcp_tools() {
     );
     assert_eq!(claude.activity.as_deref(), Some("Message → reviewer"));
 }
+
+#[test]
+fn parses_codex_eval_load_web_run_view_image_and_skips_js_helpers() {
+    let mut codex = Log::default();
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"await eval(load(''))(`git grep -il 'lean' -- '*.md'`)"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Run: git grep -il 'lean' -- '*.md'"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(ALL_TOOLS.filter(t=>t.name.includes('foo')))"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Run: git grep -il 'lean' -- '*.md'"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(await tools.web__run({open:[{ref_id:\"https://example.com/doc\"}]}))"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("WebFetch: https://example.com/doc"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"image(await tools.view_image({path:'/tmp/ns.png'}))"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("View ns.png"));
+}
+
+#[test]
+fn handles_pi_error_message_and_claude_scheduled_task_fire() {
+    let mut pi = Log::default();
+    feed_json(
+        &mut pi,
+        json!({"type":"message","timestamp":"2026-12-04T01:00:05Z","message":{"role":"assistant","stopReason":"error","errorMessage":"429 GoUsageLimitError","content":[]}}),
+    );
+    assert!(pi.last_stop_error);
+    assert_eq!(pi.latest_response.as_deref(), Some("429 GoUsageLimitError"));
+
+    let mut claude = Log::default();
+    feed_json(
+        &mut claude,
+        json!({"type":"system","subtype":"away_summary","content":"Working on CorTeX studio","timestamp":"2026-12-04T01:00:00Z"}),
+    );
+    assert_eq!(claude.latest_response.as_deref(), Some("Working on CorTeX studio"));
+    feed_json(
+        &mut claude,
+        json!({"type":"system","subtype":"scheduled_task_fire","content":"Claude resuming /loop wakeup","timestamp":"2026-12-04T01:05:00Z"}),
+    );
+    assert_eq!(claude.activity.as_deref(), Some("Thinking…"));
+    assert_eq!(claude.latest_response, None);
+    assert!(claude.task.as_ref().is_some_and(|t| t.finished_at.is_none()));
+}
