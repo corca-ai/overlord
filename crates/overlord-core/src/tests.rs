@@ -112,6 +112,20 @@ fn stateless_cli_runner_enforces_json_timeout_and_size_limit() {
     assert_eq!(out["ok"], true);
     assert!(run_cli(&root, "sleep 2", &json!({}), 80, DEFAULT_MAX_STDOUT).is_err());
     assert!(run_cli(&root, "printf '0123456789'", &json!({}), 2_000, 4).is_err());
+    // Large stdin payload (> OS pipe buffer) must not deadlock when child ignores stdin.
+    let big = json!({"pad": "x".repeat(128 * 1024)});
+    let fast = run_cli(&root, "printf '{\"ok\":true}'", &big, 2_000, DEFAULT_MAX_STDOUT).unwrap();
+    assert_eq!(fast["ok"], true);
+    // Backgrounded grandchild holding stdout open must not hang run_cli.
+    let bg = run_cli(
+        &root,
+        "sleep 30 & printf '{\"ok\":true}'",
+        &json!({}),
+        2_000,
+        DEFAULT_MAX_STDOUT,
+    )
+    .unwrap();
+    assert_eq!(bg["ok"], true);
     let _ = std::fs::remove_dir_all(&root);
 }
 

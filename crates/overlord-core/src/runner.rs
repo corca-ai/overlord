@@ -3,12 +3,28 @@
 use crate::traits::Observation;
 use serde_json::Value;
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_MAX_STDOUT: usize = 256 * 1024;
 const POLL_STEP: Duration = Duration::from_millis(15);
+const DRAIN_GRACE: Duration = Duration::from_millis(500);
+
+fn kill_process_group(child: &mut Child) {
+    if let Ok(pgid) = i32::try_from(child.id())
+        && pgid > 0
+    {
+        // SAFETY: `child` was spawned with `process_group(0)` so `-pgid` targets only its group.
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
 
 fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<std::process::ExitStatus, String> {
     let deadline = Instant::now() + timeout;
@@ -16,8 +32,7 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<std::proces
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_process_group(child);
                 return Err(format!("timed out after {}ms", timeout.as_millis()));
             }
             Ok(None) => std::thread::sleep(POLL_STEP),
@@ -26,16 +41,67 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<std::proces
     }
 }
 
-fn read_bounded(reader: impl Read, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let mut buf = Vec::new();
-    reader
-        .take((max_bytes + 1) as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("read stdout: {e}"))?;
-    if buf.len() > max_bytes {
-        return Err(format!("stdout exceeded {max_bytes} bytes"));
+struct BoundedDrain {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    done: mpsc::Receiver<Result<(), String>>,
+}
+
+fn drain_pipe(mut reader: impl Read, sink: &Mutex<Vec<u8>>, max_bytes: usize) -> Result<(), String> {
+    let mut chunk = [0u8; 8192];
+    let mut total = 0usize;
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => return Ok(()),
+            Ok(n) => {
+                total += n;
+                if total > max_bytes {
+                    return Err(format!("stdout exceeded {max_bytes} bytes"));
+                }
+                sink.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(format!("read stdout: {e}")),
+        }
     }
-    Ok(buf)
+}
+
+impl BoundedDrain {
+    fn start(reader: impl Read + Send + 'static, max_bytes: usize) -> Self {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (tx, done) = mpsc::channel();
+        let sink = Arc::clone(&bytes);
+        let _ = std::thread::Builder::new()
+            .name("ext-drain".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let _ = tx.send(drain_pipe(reader, &sink, max_bytes));
+            });
+        Self { bytes, done }
+    }
+
+    fn collect(self, child: &mut Child) -> Result<Vec<u8>, String> {
+        match self.done.recv_timeout(DRAIN_GRACE) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(_) => kill_process_group(child),
+        }
+        Ok(std::mem::take(
+            &mut *self.bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        ))
+    }
+}
+
+fn spawn_stdin_writer(stdin: Option<std::process::ChildStdin>, input: Vec<u8>) {
+    if let Some(mut stdin) = stdin {
+        let _ = std::thread::Builder::new()
+            .name("ext-stdin".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let _ = stdin.write_all(&input);
+            });
+    }
 }
 
 /// Runs a stateless extension command with one JSON object on stdin and parses
@@ -51,23 +117,20 @@ pub fn run_cli(
     let mut child = Command::new("/bin/sh")
         .args(["-c", command])
         .current_dir(ext_dir)
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("spawn failed: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(&input);
-    }
     let stdout = child.stdout.take().ok_or_else(|| "missing stdout".to_string())?;
     let stderr = child.stderr.take().ok_or_else(|| "missing stderr".to_string())?;
-    let out_handle = std::thread::spawn(move || read_bounded(stdout, max_bytes));
-    let err_handle = std::thread::spawn(move || read_bounded(stderr, 4096));
+    let out_drain = BoundedDrain::start(stdout, max_bytes);
+    let err_drain = BoundedDrain::start(stderr, 4096);
+    spawn_stdin_writer(child.stdin.take(), input);
     let status = wait_with_timeout(&mut child, Duration::from_millis(timeout_ms))?;
-    let out_bytes = out_handle
-        .join()
-        .map_err(|_| "stdout reader thread panicked".to_string())??;
-    let err_bytes = err_handle.join().ok().and_then(Result::ok).unwrap_or_default();
+    let out_bytes = out_drain.collect(&mut child)?;
+    let err_bytes = err_drain.collect(&mut child).unwrap_or_default();
     if !status.success() {
         let err = String::from_utf8_lossy(&err_bytes);
         return Err(format!("exit {}: {}", status.code().unwrap_or(-1), err.trim()));
@@ -76,6 +139,18 @@ pub fn run_cli(
         return Ok(Value::Null);
     }
     serde_json::from_slice(&out_bytes).map_err(|e| format!("invalid stdout JSON: {e}"))
+}
+
+fn read_bounded(reader: impl Read, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    reader
+        .take((max_bytes + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("read stdout: {e}"))?;
+    if buf.len() > max_bytes {
+        return Err(format!("stdout exceeded {max_bytes} bytes"));
+    }
+    Ok(buf)
 }
 
 const FILE_DROP_MAX_AGE: Duration = Duration::from_secs(300);

@@ -6,6 +6,7 @@ license = "MIT"
 description = "Core extension traits, manifest schema, and stateless runtime runner for Overlord"
 
 [dependencies]
+libc = "0.2.191"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 
