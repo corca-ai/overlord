@@ -43,6 +43,21 @@ export async function getPushState(): Promise<PushState> {
   }
 }
 
+async function ensureSubscription(reg: ServiceWorkerRegistration, publicKey: string): Promise<PushSubscription> {
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && bytesToBase64Url(sub.options.applicationServerKey) !== publicKey) {
+    await sub.unsubscribe().catch(() => undefined);
+    sub = null;
+  }
+  return (
+    sub ??
+    reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: base64UrlToBytes(publicKey),
+    })
+  );
+}
+
 export async function enablePush(): Promise<PushState> {
   if (!pushSupported()) return 'unsupported';
   const perm = await Notification.requestPermission();
@@ -52,13 +67,7 @@ export async function enablePush(): Promise<PushState> {
   const vapid = record(await api('', '/api/push/vapid'));
   const publicKey = typeof vapid['publicKey'] === 'string' ? vapid['publicKey'] : '';
   if (!publicKey) throw new Error('VAPID public key unavailable');
-  let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: base64UrlToBytes(publicKey),
-    });
-  }
+  const sub = await ensureSubscription(reg, publicKey);
   const p256dh = bytesToBase64Url(sub.getKey('p256dh'));
   const auth = bytesToBase64Url(sub.getKey('auth'));
   await api('', '/api/push/subscribe', {
