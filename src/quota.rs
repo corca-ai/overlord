@@ -71,6 +71,7 @@ fn earliest_reset_ms(value: &Value) -> Option<u64> {
     value["accounts"]
         .as_array()?
         .iter()
+        .filter(|a| a["error"].as_str().is_none_or(str::is_empty))
         .filter_map(|a| a["windows"].as_array())
         .flatten()
         .filter_map(|w| w["resets_at"].as_u64().filter(|&s| s > 0))
@@ -308,5 +309,7 @@ mod tests {
         assert_eq!(next_refresh_at(&soon, last + 1_000, last), 1_120_000 + RESET_GRACE_MS);
         let expired = json!({"accounts":[{"windows":[{"resets_at": 1_050}]}]});
         assert_eq!(next_refresh_at(&expired, 1_060_000, last), last + EXPIRED_RETRY_MS);
+        let errored_expired = json!({"accounts":[{"error":"usage unavailable","windows":[{"resets_at": 1_050}]}]});
+        assert_eq!(next_refresh_at(&errored_expired, 1_060_000, last), last + REFRESH_MS);
     }
 }
