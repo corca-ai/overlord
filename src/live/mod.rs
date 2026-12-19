@@ -5,7 +5,9 @@
 mod control;
 
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -22,6 +24,7 @@ const MAX_SETTLE: Duration = Duration::from_millis(32);
 const HEARTBEAT: Duration = Duration::from_secs(20);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_VIEWERS: usize = 8;
+const WRITE_QUEUE: usize = 4;
 static VIEWERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone)]
@@ -61,18 +64,50 @@ impl Drop for Slot {
 
 // tiny_http's normal Response reader may buffer small chunks. Write and flush
 // chunked HTTP/1.1 explicitly on loopback; Serve forwards SSE immediately over h2.
-// This is not an Upgrade and does not depend on WebSocket/QUIC proxy support.
+// Writes are decoupled onto a bounded writer thread so a stalled mobile client
+// cannot block the live watcher, hold MAX_VIEWERS slots, or leak tmux -C children.
 struct Sse {
-    writer: Box<dyn Write + Send>,
+    tx: SyncSender<Vec<u8>>,
+    closed: Arc<AtomicBool>,
     buf: Vec<u8>,
 }
 
 impl Sse {
-    fn open(req: Request, origin: Option<String>) -> io::Result<Self> {
-        let mut out = Self {
-            writer: req.into_writer(),
+    fn from_writer(mut writer: Box<dyn Write + Send>) -> io::Result<Self> {
+        let (tx, rx) = sync_channel::<Vec<u8>>(WRITE_QUEUE);
+        let closed = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&closed);
+        std::thread::Builder::new()
+            .name("sse-writer".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                while let Ok(frame) = rx.recv() {
+                    if writer.write_all(&frame).is_err() || writer.flush().is_err() {
+                        flag.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            tx,
+            closed,
             buf: Vec::with_capacity(4096),
-        };
+        })
+    }
+
+    fn send_buf(&self) -> io::Result<()> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "sse writer closed"));
+        }
+        match self.tx.try_send(self.buf.clone()) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err(io::Error::new(io::ErrorKind::TimedOut, "sse client stalled")),
+            Err(TrySendError::Disconnected(_)) => Err(io::Error::new(io::ErrorKind::BrokenPipe, "sse writer closed")),
+        }
+    }
+
+    fn open(req: Request, origin: Option<String>) -> io::Result<Self> {
+        let mut out = Self::from_writer(req.into_writer())?;
         write!(
             out.buf,
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nVary: Origin\r\n"
@@ -81,7 +116,7 @@ impl Sse {
             write!(out.buf, "Access-Control-Allow-Origin: {origin}\r\n")?;
         }
         write!(out.buf, "\r\n")?;
-        out.writer.write_all(&out.buf)?;
+        out.send_buf()?;
         out.chunk(": connected\n\n")?;
         Ok(out)
     }
@@ -89,8 +124,7 @@ impl Sse {
     fn chunk(&mut self, data: &str) -> io::Result<()> {
         self.buf.clear();
         write!(self.buf, "{:x}\r\n{}\r\n", data.len(), data)?;
-        self.writer.write_all(&self.buf)?;
-        self.writer.flush()
+        self.send_buf()
     }
 
     fn event(&mut self, name: &str, data: &impl serde::Serialize) -> io::Result<()> {
@@ -104,13 +138,11 @@ impl Sse {
         let len = u32::try_from(self.buf.len() - start).map_err(io::Error::other)?;
         write!(&mut self.buf[..8], "{len:08x}")?;
         self.buf.extend_from_slice(b"\r\n");
-        self.writer.write_all(&self.buf)?;
-        self.writer.flush()
+        self.send_buf()
     }
 
     fn finish(&mut self) {
-        let _ = self.writer.write_all(b"0\r\n\r\n");
-        let _ = self.writer.flush();
+        let _ = self.tx.try_send(b"0\r\n\r\n".to_vec());
     }
 }
 
@@ -351,10 +383,7 @@ mod tests {
             pid: 1,
             started: 1,
         };
-        let mut out = Sse {
-            writer: Box::new(io::sink()),
-            buf: Vec::new(),
-        };
+        let mut out = Sse::from_writer(Box::new(io::sink())).unwrap();
         let text = "한글\n\x1b[0m\"";
         state.emit_screen(&target, &mut out, text.into()).unwrap();
         assert_eq!(
@@ -388,5 +417,48 @@ mod tests {
         assert!(valid_id("%123", '%'));
         assert!(!valid_id("%1; kill-server", '%'));
         assert!(!valid_id("$", '$'));
+    }
+
+    struct Stalled {
+        entered: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+        release: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    }
+
+    impl Write for Stalled {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            *self.entered.0.lock().unwrap() = true;
+            self.entered.1.notify_all();
+            let mut released = self.release.0.lock().unwrap();
+            while !*released {
+                released = self.release.1.wait(released).unwrap();
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stalled_writer_returns_timed_out_instead_of_blocking() {
+        let entered = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let writer = Stalled {
+            entered: Arc::clone(&entered),
+            release: Arc::clone(&release),
+        };
+        let mut out = Sse::from_writer(Box::new(writer)).unwrap();
+        out.chunk("first").unwrap();
+        let mut guard = entered.0.lock().unwrap();
+        while !*guard {
+            guard = entered.1.wait(guard).unwrap();
+        }
+        drop(guard);
+        for _ in 0..WRITE_QUEUE {
+            out.chunk("queued").unwrap();
+        }
+        assert_eq!(out.chunk("overflow").unwrap_err().kind(), io::ErrorKind::TimedOut);
+        *release.0.lock().unwrap() = true;
+        release.1.notify_all();
     }
 }
