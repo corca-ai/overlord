@@ -8,6 +8,7 @@ import {
   parseFileInfo,
   shownType,
   viewOf,
+  viewUrl,
   type FileInfo,
 } from '../web/src/files';
 import { parseInline, parseMarkdown, type Block, type Inline } from '../web/src/markdown';
@@ -41,6 +42,23 @@ test("the host's answer about a file is read strictly", () => {
   );
   assert.equal(fileQuery('%1', 'docs/a b+c&d.md'), '/api/file?pane=%251&path=docs%2Fa%20b%2Bc%26d.md');
   assert.equal(fileQuery('%1', '~/x.png', true), '/api/file?pane=%251&path=~%2Fx.png&meta=1');
+  assert.equal(
+    parseFileInfo({
+      exists: true,
+      path: '/w/index.html',
+      size: 10,
+      kind: 'text',
+      mime: 'text/plain; charset=utf-8',
+      previewable: true,
+      view_token: 'abc123',
+    })?.viewToken,
+    'abc123',
+  );
+  assert.equal(
+    viewUrl('https://h.ts.net', '%3', '/w/index.html', 'abc123'),
+    'https://h.ts.net/view/abc123/3/w/index.html',
+  );
+  assert.equal(viewUrl('', '%3', '/w/index.html'), '/view/3/w/index.html');
 });
 
 test('fetched bytes are only ever shown as an image, a PDF or text, whatever the host called them', () => {

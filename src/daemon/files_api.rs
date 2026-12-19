@@ -37,12 +37,12 @@ fn locate_pane_file(pane_id: &str, name: &str) -> Result<Option<crate::files::Fo
     Ok(crate::files::locate(std::path::Path::new(&cwd), home.as_deref(), name))
 }
 
-fn file_meta_resp(found: &Option<crate::files::Found>) -> Resp {
+fn file_meta_resp(found: &Option<crate::files::Found>, view_token: &str) -> Resp {
     json_resp(
         200,
         &match found {
             Some(f) => {
-                json!({ "exists": true, "path": f.path.to_string_lossy(), "size": f.size, "kind": f.kind.name, "mime": f.kind.mime, "previewable": f.previewable() })
+                json!({ "exists": true, "path": f.path.to_string_lossy(), "size": f.size, "kind": f.kind.name, "mime": f.kind.mime, "previewable": f.previewable(), "view_token": view_token })
             }
             None => json!({ "exists": false }),
         },
@@ -97,11 +97,34 @@ fn view_mime(path: &std::path::Path, fallback: &'static str) -> &'static str {
     }
 }
 
-fn parse_view_route(path: &str) -> Option<(String, String)> {
-    let rest = path.strip_prefix("/view/")?;
-    let (raw_pane, raw_file) = rest.split_once('/')?;
+enum ViewRoute {
+    Ok(String, String),
+    Forbidden,
+    Invalid,
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn parse_view_route(path: &str, expected_token: &str) -> ViewRoute {
+    let Some(rest) = path.strip_prefix("/view/") else {
+        return ViewRoute::Invalid;
+    };
+    let Some((token, rest)) = rest.split_once('/') else {
+        return ViewRoute::Forbidden;
+    };
+    if expected_token.is_empty() || !constant_time_eq(token, expected_token) {
+        return ViewRoute::Forbidden;
+    }
+    let Some((raw_pane, raw_file)) = rest.split_once('/') else {
+        return ViewRoute::Invalid;
+    };
     if raw_pane.is_empty() || raw_file.is_empty() {
-        return None;
+        return ViewRoute::Invalid;
     }
     let decode_seg = |s: &str| percent_decode(&s.replace('+', "%2B"));
     let pane = if raw_pane.starts_with('%') {
@@ -110,7 +133,7 @@ fn parse_view_route(path: &str) -> Option<(String, String)> {
         format!("%{}", decode_seg(raw_pane))
     };
     let abs = format!("/{}", raw_file.split('/').map(decode_seg).collect::<Vec<_>>().join("/"));
-    Some((pane, abs))
+    ViewRoute::Ok(pane, abs)
 }
 
 const SANDBOX_STORAGE_SHIM: &str = concat!(
@@ -249,8 +272,10 @@ fn view_bytes_resp(found: &crate::files::Found, frame_ancestors: &str) -> Resp {
 
 impl Http {
     pub(super) fn serve_view(&self, path: &str) -> Resp {
-        let Some((pane, abs)) = parse_view_route(path) else {
-            return err(400, "invalid view path");
+        let (pane, abs) = match parse_view_route(path, &self.view_token) {
+            ViewRoute::Ok(pane, abs) => (pane, abs),
+            ViewRoute::Forbidden => return err(403, "invalid view token"),
+            ViewRoute::Invalid => return err(400, "invalid view path"),
         };
         let found = match locate_pane_file(&pane, &abs) {
             Ok(Some(f)) => f,
@@ -306,7 +331,7 @@ impl Http {
             None => crate::files::locate_absolute(name),
         };
         if q.contains_key("meta") {
-            return file_meta_resp(&found);
+            return file_meta_resp(&found, &self.view_token);
         }
         match found {
             Some(f) => file_bytes_resp(&f),
@@ -393,5 +418,26 @@ mod tests {
             );
         }
         assert_eq!(inject_storage_shim(vec![255]), vec![255]);
+    }
+
+    #[test]
+    fn view_route_requires_matching_capability_token() {
+        let cap = "tok";
+        assert!(matches!(
+            parse_view_route(&format!("/view/{cap}/12/Users/alice/index.html"), cap),
+            ViewRoute::Ok(ref pane, ref abs) if pane == "%12" && abs == "/Users/alice/index.html"
+        ));
+        assert!(matches!(
+            parse_view_route("/view/12/Users/alice/index.html", cap),
+            ViewRoute::Forbidden
+        ));
+        assert!(matches!(
+            parse_view_route("/view/wrong/12/Users/alice/index.html", cap),
+            ViewRoute::Forbidden
+        ));
+        assert!(matches!(
+            parse_view_route(&format!("/view/{cap}/12/"), cap),
+            ViewRoute::Invalid
+        ));
     }
 }

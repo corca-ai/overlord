@@ -12,6 +12,7 @@ export interface FileInfo {
   kind: 'image' | 'pdf' | 'text';
   mime: string;
   previewable: boolean;
+  viewToken?: string;
 }
 
 /** `null`: the host has no such file (or none it would show). */
@@ -20,12 +21,14 @@ export function parseFileInfo(value: unknown): FileInfo | null {
   if (r['exists'] !== true) return null;
   const kind = text(r['kind']);
   if (kind !== 'image' && kind !== 'pdf' && kind !== 'text') throw Error('invalid file kind');
+  const viewToken = typeof r['view_token'] === 'string' && r['view_token'] ? r['view_token'] : undefined;
   return {
     path: text(r['path']),
     size: number(r['size']),
     kind,
     mime: text(r['mime']),
     previewable: r['previewable'] === true,
+    ...(viewToken ? { viewToken } : {}),
   };
 }
 
@@ -33,10 +36,11 @@ export function parseFileInfo(value: unknown): FileInfo | null {
 export const fileQuery = (pane: string, path: string, meta = false): string =>
   `/api/file?${pane ? `pane=${encodeURIComponent(pane)}&` : ''}path=${encodeURIComponent(path)}${meta ? '&meta=1' : ''}`;
 
-export function viewUrl(baseUrl: string, pane: string, path: string): string {
+export function viewUrl(baseUrl: string, pane: string, path: string, token?: string): string {
   const id = pane.startsWith('%') ? pane.slice(1) : pane;
   const encoded = path.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
-  return `${baseUrl}/view/${encodeURIComponent(id)}/${encoded}`;
+  const prefix = token ? `/view/${encodeURIComponent(token)}` : '/view';
+  return `${baseUrl}${prefix}/${encodeURIComponent(id)}/${encoded}`;
 }
 
 const IMAGES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'];

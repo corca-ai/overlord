@@ -62,6 +62,25 @@ struct Http {
     allowed_hosts: HashSet<String>,
     allowed_origins: HashSet<String>,
     access: peer::Access,
+    /// Per-daemon random capability token required in `/view/<token>/<pane>/...` URLs
+    /// so untrusted cross-origin `Origin: null` iframes cannot guess readable file URLs.
+    view_token: String,
+}
+
+fn generate_view_token() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::getrandom(&mut bytes).is_err() {
+        let now = crate::now_ms().to_le_bytes();
+        let pid = std::process::id().to_le_bytes();
+        bytes[..8].copy_from_slice(&now);
+        bytes[8..12].copy_from_slice(&pid);
+    }
+    let mut out = String::with_capacity(32);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
 }
 
 fn build_allowed_sets(cfg: &Config) -> (HashSet<String>, HashSet<String>) {
@@ -119,6 +138,7 @@ fn build_http(cfg: Config, states: States) -> Arc<Http> {
         tailnet_cache: Mutex::new(None),
         allowed_hosts,
         allowed_origins,
+        view_token: generate_view_token(),
     })
 }
 

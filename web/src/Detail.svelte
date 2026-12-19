@@ -326,7 +326,7 @@
     initialFilePreview = startPreview ?? (view === 'html' ? true : undefined);
     syncedRoutePath = info.path;
     const opened = openPanel({ title: baseName(info.path), detail: fileSize(info.size), path: info.path, mime: info.mime, view, status: 'loading', note: '',
-      src: '', tabUrl: view === 'html' ? viewUrl(url, pane, info.path) : '', blob: null, text: '', line, tab: opensInTab(info), bottom: false });
+      src: '', tabUrl: view === 'html' ? viewUrl(url, pane, info.path, info.viewToken) : '', blob: null, text: '', line, tab: opensInTab(info), bottom: false });
     onfilechange?.({ path: info.path, line, preview: initialFilePreview ?? false });
     if (!info.previewable) { filePreview = { ...opened, status: 'failed', note: `Too large to preview (${fileSize(info.size)})` }; return; }
     const request = new AbortController(); loading = request;
