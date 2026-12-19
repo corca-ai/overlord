@@ -204,3 +204,23 @@ fn silent_task_completion_is_seen_after_long_idle() {
     assert_eq!(poll_delay(false), Duration::from_secs(12));
     assert_eq!(poll_delay(true), Duration::from_secs(4));
 }
+
+#[test]
+fn stale_peer_reseeds_without_firing_phantom_transition() {
+    let mut watcher = WatcherState {
+        seeded: true,
+        ..WatcherState::default()
+    };
+    watcher.seen.insert("m2|%1".into(), snap("working", 0, 0, ""));
+    watcher.stale_peers.insert("m2".into());
+
+    let idle_item = json!({"pane": "%1", "agent": "claude", "state": "idle", "cwd": "/tmp/overlord"});
+    let mut next = HashMap::new();
+    let notify = !watcher.stale_peers.remove("m2");
+    watcher.observe_host("m2", vec![idle_item], notify, &mut next);
+    watcher.seen = next;
+
+    assert!(!notify);
+    assert!(watcher.dedup.turn_notified.is_empty());
+    assert_eq!(watcher.seen["m2|%1"].state, "idle");
+}

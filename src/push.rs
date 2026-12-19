@@ -168,21 +168,17 @@ fn load_push_targets() -> Option<(VapidKeys, Vec<Subscription>)> {
     (!s.subs.is_empty()).then(|| (s.vapid.clone(), s.subs.clone()))
 }
 
-pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
+fn send_all_with(http: &mut HttpClient, title: &str, body: &str, url: &str, tag: &str) -> usize {
     let Some((vapid, subs)) = load_push_targets() else {
         return 0;
     };
     let Ok(payload) = serde_json::to_vec(&json!({ "title": title, "body": body, "url": url, "tag": tag })) else {
         return 0;
     };
-    let Some(mut http) = HttpClient::new() else {
-        eprintln!("overlord: push error: curl init failed");
-        return 0;
-    };
     let mut expired = Vec::new();
     let mut sent = 0usize;
     for sub in &subs {
-        match post_push(&mut http, &vapid, sub, &payload) {
+        match post_push(http, &vapid, sub, &payload) {
             Ok((200..=299, _)) => sent += 1,
             Ok((404 | 410, detail)) => {
                 eprintln!("overlord: push expired ({detail})");
@@ -194,6 +190,14 @@ pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
     }
     prune_expired(&expired);
     sent
+}
+
+pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
+    let Some(mut http) = HttpClient::new() else {
+        eprintln!("overlord: push error: curl init failed");
+        return 0;
+    };
+    send_all_with(&mut http, title, body, url, tag)
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -377,10 +381,33 @@ fn ext_notify_tx() -> &'static std::sync::mpsc::SyncSender<overlord_core::StateT
     })
 }
 
+fn push_send_tx() -> &'static std::sync::mpsc::SyncSender<(String, String, String, String)> {
+    static TX: OnceLock<std::sync::mpsc::SyncSender<(String, String, String, String)>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(String, String, String, String)>(64);
+        let _ = std::thread::Builder::new()
+            .name("push-send".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let mut http: Option<HttpClient> = None;
+                while let Ok((title, body, url, tag)) = rx.recv() {
+                    if http.is_none() {
+                        http = HttpClient::new();
+                    }
+                    if let Some(client) = http.as_mut() {
+                        let _ = send_all_with(client, &title, &body, &url, &tag);
+                    }
+                }
+            });
+        tx
+    })
+}
+
 #[derive(Default)]
 struct WatcherState {
     seen: HashMap<String, PaneSnapshot>,
     dedup: PushDedup,
+    stale_peers: HashSet<String>,
     http: Option<HttpClient>,
     seeded: bool,
 }
@@ -389,6 +416,7 @@ impl WatcherState {
     fn reset(&mut self) {
         self.seen.clear();
         self.dedup.clear();
+        self.stale_peers.clear();
         self.seeded = false;
     }
 
@@ -415,14 +443,14 @@ impl WatcherState {
         }
         let url = format!("/t/{host}/{}", pane.trim_start_matches('%'));
         let tag = format!("overlord:{host}:{pane}");
-        let _ = send_all(&title, &body, &url, &tag);
+        let _ = push_send_tx().try_send((title, body, url, tag));
     }
 
-    fn observe_host(&mut self, host: &str, items: Vec<Value>, next: &mut HashMap<String, PaneSnapshot>) {
+    fn observe_host(&mut self, host: &str, items: Vec<Value>, notify: bool, next: &mut HashMap<String, PaneSnapshot>) {
         for item in items {
             if let Some((pane, snap)) = snapshot_from_session(&item) {
                 let key = format!("{host}|{pane}");
-                if self.seeded {
+                if self.seeded && notify {
                     self.check_transition(host, &pane, &key, &snap);
                 }
                 next.insert(key, snap);
@@ -441,15 +469,17 @@ impl WatcherState {
 
     fn poll_once(&mut self, self_name: &str, peers: &[(String, String)], local_sessions: &dyn Fn() -> Vec<Value>) {
         let mut next = HashMap::new();
-        self.observe_host(self_name, local_sessions(), &mut next);
+        self.observe_host(self_name, local_sessions(), true, &mut next);
         let skip_peers = client_recently_active() && !crate::ext::has_external_notifiers();
         for (peer_name, peer_url) in peers.iter().filter(|(_, u)| !u.is_empty()) {
-            match (!skip_peers)
-                .then(|| fetch_peer_sessions(&mut self.http, peer_url))
-                .flatten()
-            {
-                Some(items) => self.observe_host(peer_name, items, &mut next),
-                None => self.retain_host(peer_name, &mut next),
+            if skip_peers {
+                self.stale_peers.insert(peer_name.clone());
+                self.retain_host(peer_name, &mut next);
+            } else if let Some(items) = fetch_peer_sessions(&mut self.http, peer_url) {
+                let notify = !self.stale_peers.remove(peer_name);
+                self.observe_host(peer_name, items, notify, &mut next);
+            } else {
+                self.retain_host(peer_name, &mut next);
             }
         }
         self.dedup.retain_live(&next);
