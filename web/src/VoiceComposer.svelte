@@ -134,8 +134,11 @@
     }).catch(() => {});
   }
 
+  let recordSeq = 0;
+
   async function startRecording(): Promise<void> {
     if (phase !== 'idle') return;
+    const seq = ++recordSeq;
     error = '';
     status = '';
     activeHost = '';
@@ -147,6 +150,7 @@
     }, 1000);
     try {
       const discovered = await discoverVoiceHosts(hosts);
+      if (destroyed || seq !== recordSeq) return;
       const targets = pickVoiceTargets(discovered, voiceHosts, rrIndex++);
       const context = buildVoiceContext(keywords, session, recentSent);
       const handle = await startVoiceStream(
@@ -154,34 +158,35 @@
         { language, context },
         {
           onReady: (host) => {
-            if (!destroyed) activeHost = host;
+            if (!destroyed && seq === recordSeq) activeHost = host;
           },
           onPartial: (liveText) => {
-            if (destroyed || phase !== 'recording') return;
+            if (destroyed || seq !== recordSeq || phase !== 'recording') return;
             const merged = mergeStreamText(streamPrefix, liveText);
             applyEdit(merged, merged.length);
           },
           onError: (msg) => {
-            if (!destroyed) error = msg;
+            if (!destroyed && seq === recordSeq) error = msg;
           },
         },
       );
-      if (destroyed || phase !== 'recording') {
+      if (destroyed || seq !== recordSeq || phase !== 'recording') {
         handle.cancel();
         return;
       }
+      streamHandle?.cancel();
       streamHandle = handle;
     } catch (e: unknown) {
+      if (destroyed || seq !== recordSeq) return;
       stopTimer();
-      if (!destroyed) {
-        phase = 'idle';
-        error = errorMessage(e);
-      }
+      phase = 'idle';
+      error = errorMessage(e);
     }
   }
 
   async function stopAndFinalize(): Promise<void> {
     if (phase !== 'recording') return;
+    recordSeq += 1;
     focusCaret(draft.length);
     const active = streamHandle;
     streamHandle = null;
@@ -210,6 +215,7 @@
   }
 
   function cancelRecording(): void {
+    recordSeq += 1;
     stopTimer();
     streamHandle?.cancel();
     streamHandle = null;
