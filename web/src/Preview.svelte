@@ -389,7 +389,7 @@
   {/if}
 {/each}{/snippet}
 
-<div class="file-preview" class:vkb-shown={touch && editing && vkbOpen} role="dialog" aria-label={shown.title} tabindex="-1" use:trackScroll>
+<div class="file-preview" class:vkb-shown={vkbOpen} role="dialog" aria-label={shown.title} tabindex="-1" use:trackScroll>
   <header class:hidden={headerHidden && !saveState}>
     <span class="file-name" title={shown.path || shown.title}>{shown.title}{#if dirty}<span class="file-dirty" aria-label="Modified"> •</span>{/if}</span>
     <span class="file-size">{saveState || shown.detail}{shown.view === 'image' && zoom.scale > 1 ? ` · ${Math.round(zoom.scale * 100)}%` : ''}</span>

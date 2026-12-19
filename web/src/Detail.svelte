@@ -377,7 +377,7 @@
     });
   });
   $effect(() => {
-    if (!parked && !preview) onvkbsuppress?.(fileDrawerOpen || (filePreview !== null && !previewEditing) || pasteSheet);
+    if (!parked && !preview) onvkbsuppress?.(pasteSheet);
   });
   $effect(() => {
     if (!parked && !preview && previewEditing && virtualKeyboard) onvkbopen?.();
@@ -581,8 +581,8 @@
     <div class="ime-fallback" aria-hidden="true"><span>{compositionText}</span></div>
   {/if}
   </div>
-  {#if session?.recentLinks?.length && !preview}
-    <RecentLinksRail links={session.recentLinks} aboveVkb={vkbOpen} onopenfile={openRecentFile} />
+  {#if session && !preview}
+    <RecentLinksRail links={session.recentLinks} scopeKey={`${host}|${session.cwd || pane}`} aboveVkb={vkbOpen} onopenfile={openRecentFile} />
   {/if}
   {#if !virtualKeyboard}
     <DetailToolbar {enabled} {preview} copyMode={snapshot?.mode === 'copy-mode'} live={status === 'live'} {control} {textarea} shifted={() => keyboard?.shifted() ?? false} {onback} onfollow={() => { controller?.follow(); }} ontext={showScreenText} onpaste={() => { void pasteClipboard(); }} ontogglecontrol={() => { control = !control; }} onkey={(k) => keyboard?.key(k) ?? Promise.resolve(false)} {onvkbflush} />
@@ -592,7 +592,7 @@
   {#if sidePanelOpen}<button type="button" class="right-split-handle" aria-label="Resize side panel" title="Drag to resize, double-click to reset" use:bindRightSplit ondblclick={resetRightSplit}></button>{/if}
   {#if hasSideContent}
     <aside class="side-panel" class:overlay={!wide} style:--right-w={wide ? `${rightPct}%` : undefined}>
-      {#if routeDrawer && !preview && !filePreview}<FileDrawer {url} {pane} route={routeDrawer} onroute={(next, replace) => { ondrawerchange?.(next, replace); }} onopenfile={openProjectFile} onclose={() => { ondrawerchange?.(null); }} />{/if}
+      {#if routeDrawer && !preview && !filePreview}<FileDrawer {url} {pane} route={routeDrawer} {vkbOpen} onroute={(next, replace) => { ondrawerchange?.(next, replace); }} onopenfile={openProjectFile} onclose={() => { ondrawerchange?.(null); }} />{/if}
       {#if filePreview}<Preview shown={filePreview} hostUrl={url} cwd={session?.cwd ?? ''} active={!parked && !preview} {vkbOpen} initialPreview={initialFilePreview} onclose={() => { closeFilePreview(); }} onsave={saveFile} onreload={reloadFile} onopenfile={openProjectFile} oneditor={(h) => { editorHandle = h; }} oneditmode={(active) => { previewEditing = active; }} onpreviewchange={(p) => { initialFilePreview = p; if (filePreview?.path) onfilechange?.({ path: filePreview.path, line: filePreview.line, preview: p }, true); }} {onvkbopen} onrefocus={() => { textarea?.focus({ preventScroll: true }); }} />{/if}
     </aside>
   {/if}

@@ -3,22 +3,42 @@
   import { cubicOut } from 'svelte/easing';
   import { untrack } from 'svelte';
   import type { RecentLink } from './protocol';
+  import RecentLinksMenu from './RecentLinksMenu.svelte';
+  import {
+    countDuplicateBases,
+    formatChipLabel,
+    itemKey,
+    loadPinnedLinks,
+    mergeRailLinks,
+    savePinnedLinks,
+    togglePinnedLink,
+  } from './recent-links';
 
   interface Props {
     links: readonly RecentLink[];
+    scopeKey?: string;
     aboveVkb?: boolean;
     onopenfile: (path: string) => void;
   }
 
-  let { links, aboveVkb = false, onopenfile }: Props = $props();
+  let { links, scopeKey = '', aboveVkb = false, onopenfile }: Props = $props();
 
   let railEl = $state<HTMLDivElement | null>(null);
   let freshKeys = $state<Set<string>>(new Set());
+  let pinnedLinks = $state<RecentLink[]>([]);
+  let menuOpen = $state(false);
   let initialized = false;
   let prevKeys = new Set<string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  const itemKey = (item: RecentLink): string => `${item.kind}:${item.target}`;
+  const mergedLinks = $derived(mergeRailLinks(pinnedLinks, links));
+  const dupBases = $derived(countDuplicateBases(mergedLinks));
+
+  $effect(() => {
+    const scope = scopeKey;
+    pinnedLinks = loadPinnedLinks(scope);
+    menuOpen = false;
+  });
 
   function markFresh(keys: readonly string[]): void {
     const next = new Set(freshKeys);
@@ -61,44 +81,10 @@
     timers.clear();
   });
 
-  function baseName(path: string): string {
-    const clean = path.replace(/\/+$/, '');
-    const idx = clean.lastIndexOf('/');
-    return idx >= 0 ? clean.slice(idx + 1) : clean;
-  }
-
-  function parentAndBase(path: string): string {
-    const clean = path.replace(/\/+$/, '');
-    const parts = clean.split('/').filter(Boolean);
-    return parts.length >= 2 ? `${parts.at(-2)}/${parts.at(-1)}` : clean;
-  }
-
-  const dupBases = $derived.by(() => {
-    const counts = new Map<string, number>();
-    for (const item of links) {
-      if (item.kind !== 'file') continue;
-      const b = baseName(item.target);
-      counts.set(b, (counts.get(b) ?? 0) + 1);
-    }
-    return counts;
-  });
-
-  function formatLabel(item: RecentLink): string {
-    if (item.kind === 'file') {
-      const b = baseName(item.target);
-      return (dupBases.get(b) ?? 0) > 1 ? parentAndBase(item.target) : b;
-    }
-    try {
-      const u = new URL(item.target);
-      const host = u.hostname.replace(/^www\./, '');
-      const path = u.pathname === '/' ? '' : u.pathname;
-      const full = host + path;
-      if (full.length <= 30) return full;
-      const segs = path.split('/').filter(Boolean);
-      return segs.length >= 2 ? `${host}/…/${segs.at(-2)}/${segs.at(-1)}` : full;
-    } catch {
-      return item.target;
-    }
+  function togglePin(item: RecentLink): void {
+    const next = togglePinnedLink(pinnedLinks, item);
+    pinnedLinks = next;
+    savePinnedLinks(scopeKey, next);
   }
 
   function activate(item: RecentLink): void {
@@ -110,11 +96,9 @@
   }
 </script>
 
-{#if links.length > 0}
+{#if mergedLinks.length > 0}
   <div
-    bind:this={railEl}
-    class="recent-links-rail"
-    class:above-vkb={aboveVkb}
+    class="recent-links-wrap"
     role="region"
     aria-label="Recent files and links"
     ontouchstart={(e) => {
@@ -124,51 +108,120 @@
       e.stopPropagation();
     }}
   >
-    {#each links as item (itemKey(item))}
+    {#if menuOpen}
+      <RecentLinksMenu
+        pinned={pinnedLinks}
+        recent={links}
+        {dupBases}
+        onselect={activate}
+        ontogglepin={togglePin}
+        onclose={() => { menuOpen = false; }}
+      />
+    {/if}
+    <div class="recent-links-rail" class:above-vkb={aboveVkb}>
       <button
         type="button"
-        class="recent-link-chip"
-        class:is-url={item.kind === 'url'}
-        class:is-current={item.currentTurn === true}
-        class:is-fresh={freshKeys.has(itemKey(item))}
-        animate:flip={{ duration: 240, easing: cubicOut }}
-        title={item.target}
-        onclick={() => {
-          activate(item);
-        }}
+        class="rail-menu-btn"
+        class:open={menuOpen}
+        aria-label="Search and pin chips"
+        aria-haspopup="dialog"
+        aria-expanded={menuOpen}
+        title="Search & pin chips"
+        onclick={() => { menuOpen = !menuOpen; }}
       >
-        {#if item.kind === 'file'}
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
-          </svg>
-        {:else}
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M6.5 9.5 12 4m-3.5 0H12v3.5M10.5 9.5v2.5a1 1 0 0 1-1 1h-5.5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1H6.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        {/if}
-        <span>{formatLabel(item)}</span>
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
       </button>
-    {/each}
+      <div bind:this={railEl} class="recent-links-scroll">
+        {#each mergedLinks as item (itemKey(item))}
+          <button
+            type="button"
+            class="recent-link-chip"
+            class:is-url={item.kind === 'url'}
+            class:is-current={item.currentTurn === true}
+            class:is-pinned={item.pinned}
+            class:is-fresh={freshKeys.has(itemKey(item))}
+            animate:flip={{ duration: 240, easing: cubicOut }}
+            title={item.target}
+            onclick={() => {
+              activate(item);
+            }}
+          >
+            {#if item.pinned}
+              <svg class="pin-ic" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M5.5 2.5h5l-.8 3.6 1.8 1.9v1H8.6v4.5l-.6.7-.6-.7V9H4.5V8l1.8-1.9z" fill="currentColor" />
+              </svg>
+            {:else if item.kind === 'file'}
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+              </svg>
+            {:else}
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6.5 9.5 12 4m-3.5 0H12v3.5M10.5 9.5v2.5a1 1 0 0 1-1 1h-5.5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1H6.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            {/if}
+            <span>{formatChipLabel(item, dupBases)}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
   </div>
 {/if}
 
 <style>
-  .recent-links-rail {
+  .recent-links-wrap {
+    position: relative;
     flex: none;
+  }
+  .recent-links-rail {
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 4px 8px;
+  }
+  .recent-links-rail.above-vkb {
+    padding-bottom: 8px;
+  }
+  .rail-menu-btn {
+    flex: none;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid oklch(1 0 0 / 0.12);
+    border-radius: 999px;
+    background: oklch(0.23 0.01 250);
+    color: oklch(0.84 0.01 250);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .rail-menu-btn:active,
+  .rail-menu-btn.open {
+    background: oklch(0.66 0.24 256 / 0.2);
+    border-color: oklch(0.66 0.24 256 / 0.5);
+    color: oklch(0.92 0.04 256);
+  }
+  .rail-menu-btn svg {
+    width: 12px;
+    height: 12px;
+  }
+  .recent-links-scroll {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
     touch-action: pan-x;
   }
-  .recent-links-rail.above-vkb {
-    padding-bottom: 8px;
-  }
-  .recent-links-rail::-webkit-scrollbar {
+  .recent-links-scroll::-webkit-scrollbar {
     display: none;
   }
   .recent-link-chip {
@@ -198,6 +251,11 @@
   }
   .recent-link-chip.is-url {
     max-width: 210px;
+  }
+  .recent-link-chip.is-pinned {
+    border-color: oklch(0.72 0.14 256 / 0.36);
+    background: oklch(0.27 0.025 256);
+    color: oklch(0.92 0.02 256);
   }
   .recent-link-chip.is-current {
     background: oklch(0.66 0.24 256 / 0.14);
@@ -264,6 +322,12 @@
     width: 12px;
     height: 12px;
     opacity: 0.78;
+  }
+  .recent-link-chip svg.pin-ic {
+    width: 11px;
+    height: 11px;
+    opacity: 0.92;
+    color: oklch(0.78 0.15 256);
   }
   .recent-link-chip span {
     overflow: hidden;
