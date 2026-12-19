@@ -17,8 +17,10 @@
   let { url, pane, route, onroute, onopenfile, onclose }: Props = $props();
 
   const tab = $derived(route.tab);
-  let loading = $state(false);
-  let error = $state('');
+  let gitLoading = $state(false);
+  let gitError = $state('');
+  let filesLoading = $state(false);
+  let filesError = $state('');
 
   let isRepo = $state(true);
   let branch = $state('');
@@ -48,15 +50,15 @@
 
   async function loadGitStatus(): Promise<void> {
     const seq = ++gitSeq;
-    loading = true;
-    error = '';
+    gitLoading = true;
+    gitError = '';
     try {
       const res = record(await api(url, `/api/git-status?pane=${encodeURIComponent(pane)}`));
       if (seq === gitSeq) applyGitStatus(res);
     } catch (e: unknown) {
-      if (seq === gitSeq && tab === 'changes') error = errorMessage(e);
+      if (seq === gitSeq) gitError = errorMessage(e);
     } finally {
-      if (seq === gitSeq && tab === 'changes') loading = false;
+      if (seq === gitSeq) gitLoading = false;
     }
   }
 
@@ -87,8 +89,8 @@
 
   async function loadFiles(dir: string, q: string): Promise<void> {
     const seq = ++filesSeq;
-    loading = true;
-    error = '';
+    filesLoading = true;
+    filesError = '';
     try {
       const params = `pane=${encodeURIComponent(pane)}&dir=${encodeURIComponent(dir)}&q=${encodeURIComponent(q)}`;
       const res = record(await api(url, `/api/files?${params}`));
@@ -96,9 +98,9 @@
       currentDir = String(res['dir'] ?? '');
       entries = parseFileEntries(res['entries']);
     } catch (e: unknown) {
-      if (seq === filesSeq && tab === 'files') error = errorMessage(e);
+      if (seq === filesSeq) filesError = errorMessage(e);
     } finally {
-      if (seq === filesSeq && tab === 'files') loading = false;
+      if (seq === filesSeq) filesLoading = false;
     }
   }
 
@@ -199,8 +201,8 @@
     {:else}
       <div class="file-body drawer-list">
         <div class="drawer-items">
-          {#if loading}<p class="drawer-empty">Loading…</p>
-          {:else if error}<p class="drawer-empty err">{error}</p>
+          {#if gitLoading}<p class="drawer-empty">Loading…</p>
+          {:else if gitError}<p class="drawer-empty err">{gitError}</p>
           {:else if !isRepo}<p class="drawer-empty">Not a git repository.</p>
           {:else if gitFiles.length === 0}<p class="drawer-empty">Working tree clean.</p>
           {:else}
@@ -228,8 +230,8 @@
             <span class="row-path">.. ({currentDir})</span>
           </button>
         {/if}
-        {#if loading}<p class="drawer-empty">Loading…</p>
-        {:else if error}<p class="drawer-empty err">{error}</p>
+        {#if filesLoading}<p class="drawer-empty">Loading…</p>
+        {:else if filesError}<p class="drawer-empty err">{filesError}</p>
         {:else if entries.length === 0}<p class="drawer-empty">No files found.</p>
         {:else}
           {#each entries as entry (entry.path)}
