@@ -59,6 +59,7 @@ export interface EditorOptions {
   wrap: boolean;
   touch: boolean;
   line?: number;
+  readOnly?: boolean;
   onChange: (doc: string) => void;
   onSave: () => void;
   onOpenWikilink?: (target: string) => void;
@@ -354,15 +355,19 @@ const TOUCH_CONTENT_ATTRS = EditorView.contentAttributes.of({
   spellcheck: 'false',
 });
 
-function buildKeymap(onSave: () => void): Extension {
+function buildKeymap(onSave: () => void, readOnly = false): Extension {
   return keymap.of([
-    {
-      key: 'Mod-s',
-      run: () => {
-        onSave();
-        return true;
-      },
-    },
+    ...(readOnly
+      ? []
+      : [
+          {
+            key: 'Mod-s',
+            run: () => {
+              onSave();
+              return true;
+            },
+          },
+        ]),
     ...defaultKeymap,
     ...historyKeymap,
     ...searchKeymap,
@@ -382,13 +387,14 @@ function buildExtensions(opts: EditorOptions, lang: Extension[], onUpdate: Exten
     overlordTheme,
     syntaxHighlighting(overlordHighlight),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-    buildKeymap(opts.onSave),
+    buildKeymap(opts.onSave, opts.readOnly),
     onUpdate,
     ...lang,
     ...wikilinkExtensions(opts.path, opts.onOpenWikilink),
     EditorView.lineWrapping,
   ];
-  if (opts.touch) extensions.push(touchCursorTheme, TOUCH_CONTENT_ATTRS);
+  if (opts.readOnly) extensions.push(EditorState.readOnly.of(true), EditorView.editable.of(false));
+  else if (opts.touch) extensions.push(touchCursorTheme, TOUCH_CONTENT_ATTRS);
   return extensions;
 }
 

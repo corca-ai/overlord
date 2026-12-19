@@ -53,8 +53,10 @@
   const extFrameUrl = $derived(extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null);
   const extRendered = $derived(extFrameUrl !== null && previewing);
   const htmlSourceAllowed = $derived(shown.view === 'html' && ready && shown.text.length <= 2 * 1024 * 1024);
-  const editable = $derived(ready && !!shown.path && (shown.view === 'markdown' || shown.view === 'code' || shown.view === 'text' || htmlSourceAllowed));
+  const codeViewable = $derived(ready && !!shown.path && (shown.view === 'markdown' || shown.view === 'code' || shown.view === 'text' || htmlSourceAllowed));
+  const editable = $derived(codeViewable && Boolean(onsave));
   const canTogglePreview = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed || extFrameUrl !== null));
+  const showCode = $derived(codeViewable && !previewing);
   const editing = $derived(editable && !previewing);
   const dirty = $derived(editable && draft !== savedText);
   // Not before the text has arrived: the place a document was left at is restored when its body mounts, which needs the text to scroll.
@@ -228,7 +230,8 @@
         wrap: true,
         touch,
         line: shown.line,
-        onChange: (next) => { draft = next; },
+        readOnly: !editable,
+        onChange: (next) => { if (editable) draft = next; },
         onSave: () => { void saveDraft(); },
         onOpenWikilink: openWikilink,
       });
@@ -245,7 +248,7 @@
         scroller.scrollTop = y;
         headerHidden = y > 8;
       }
-      if (!touch) created.focus();
+      if (editable && !touch) created.focus();
     }).catch((e: unknown) => {
       if (!active) return;
       editorLoading = false;
@@ -405,8 +408,8 @@
       {#if !dirty && shown.tabUrl}<iframe bind:this={htmlFrame} src={shown.tabUrl} title={shown.title} style:opacity={iframeRestoring ? 0 : undefined} onload={(e) => { restoreIframeScroll(e.currentTarget); if (inspecting) setInspect(true); }}></iframe>{:else}<iframe bind:this={htmlFrame} sandbox="allow-scripts" srcdoc={htmlSrcdoc} title={shown.title} onload={() => { if (inspecting) setInspect(true); }}></iframe>{/if}
     </div>
   {:else if rendered}<div class="file-body" use:restoreScroll onscroll={onBodyScroll}><article class="markdown">{@render blocks(rendered)}</article></div>
-  {:else if editing}
-    <div class="file-body editor" role="presentation" onpointerdown={() => { if (touch) onvkbopen?.(); }} use:mountEditor>
+  {:else if showCode}
+    <div class="file-body editor" role="presentation" onpointerdown={() => { if (touch && editable) onvkbopen?.(); }} use:mountEditor>
       {#if editorLoading}<p class="editor-status" role="status">Loading editor…</p>{/if}
       {#if editorError}<p class="editor-status" role="alert">{editorError}</p>{/if}
     </div>
