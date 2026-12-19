@@ -51,6 +51,7 @@ import {
   type Command,
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
+import { loadLanguage } from './cm-languages';
 
 export interface EditorOptions {
   parent: HTMLElement;
@@ -75,49 +76,6 @@ export interface EditorHandle {
   setValue: (doc: string) => void;
   focus: () => void;
   destroy: () => void;
-}
-
-const LANG_LOADERS: Readonly<Record<string, () => Promise<Extension>>> = {
-  md: async () => (await import('@codemirror/lang-markdown')).markdown(),
-  markdown: async () => (await import('@codemirror/lang-markdown')).markdown(),
-  js: async () => (await import('@codemirror/lang-javascript')).javascript(),
-  mjs: async () => (await import('@codemirror/lang-javascript')).javascript(),
-  cjs: async () => (await import('@codemirror/lang-javascript')).javascript(),
-  jsx: async () => (await import('@codemirror/lang-javascript')).javascript({ jsx: true }),
-  ts: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true }),
-  mts: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true }),
-  cts: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true }),
-  tsx: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true, jsx: true }),
-  rs: async () => (await import('@codemirror/lang-rust')).rust(),
-  py: async () => (await import('@codemirror/lang-python')).python(),
-  html: async () => (await import('@codemirror/lang-html')).html(),
-  htm: async () => (await import('@codemirror/lang-html')).html(),
-  svelte: async () => (await import('@codemirror/lang-html')).html(),
-  vue: async () => (await import('@codemirror/lang-html')).html(),
-  css: async () => (await import('@codemirror/lang-css')).css(),
-  scss: async () => (await import('@codemirror/lang-css')).css(),
-  json: async () => (await import('@codemirror/lang-json')).json(),
-  yaml: async () => (await import('@codemirror/lang-yaml')).yaml(),
-  yml: async () => (await import('@codemirror/lang-yaml')).yaml(),
-  sql: async () => (await import('@codemirror/lang-sql')).sql(),
-  xml: async () => (await import('@codemirror/lang-xml')).xml(),
-  c: async () => (await import('@codemirror/lang-cpp')).cpp(),
-  h: async () => (await import('@codemirror/lang-cpp')).cpp(),
-  cc: async () => (await import('@codemirror/lang-cpp')).cpp(),
-  cpp: async () => (await import('@codemirror/lang-cpp')).cpp(),
-  hpp: async () => (await import('@codemirror/lang-cpp')).cpp(),
-  go: async () => (await import('@codemirror/lang-go')).go(),
-};
-
-async function loadLanguage(path: string): Promise<Extension[]> {
-  const ext = path.split('.').pop()?.toLowerCase() ?? '';
-  const loader = LANG_LOADERS[ext];
-  if (!loader) return [];
-  try {
-    return [await loader()];
-  } catch {
-    return [];
-  }
 }
 
 const overlordTheme = EditorView.theme(
@@ -270,6 +228,10 @@ const overlordHighlight = HighlightStyle.define([
   { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'oklch(0.78 0.14 235)' },
   { tag: [t.typeName, t.className, t.namespace], color: 'oklch(0.81 0.11 85)' },
   { tag: [t.propertyName, t.attributeName], color: 'oklch(0.80 0.09 210)' },
+  { tag: [t.special(t.variableName), t.definition(t.variableName)], color: 'oklch(0.80 0.11 195)' },
+  { tag: [t.meta], color: 'oklch(0.72 0.10 275)' },
+  { tag: [t.inserted], color: 'oklch(0.78 0.13 145)' },
+  { tag: [t.deleted], color: 'oklch(0.74 0.14 25)' },
   { tag: [t.tagName], color: 'oklch(0.74 0.14 25)' },
   { tag: [t.heading], color: 'oklch(0.88 0.11 250)', fontWeight: '700' },
   { tag: [t.link, t.url], color: 'oklch(0.74 0.15 245)', textDecoration: 'underline' },

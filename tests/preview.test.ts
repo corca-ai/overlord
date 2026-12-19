@@ -15,6 +15,7 @@ import { parseInline, parseMarkdown, type Block, type Inline } from '../web/src/
 import { fileTarget, wikilinkPath } from '../web/src/markdown-inline';
 import { renderMathSvg } from '../web/src/md-render';
 import { formatPickedElement, injectInspectShim, parseInspectPick, relativePath } from '../web/src/html-inspect';
+import { loadLanguage } from '../web/src/cm-languages';
 
 test("the host's answer about a file is read strictly", () => {
   assert.equal(parseFileInfo({ exists: false }), null);
@@ -349,4 +350,22 @@ test('html-inspect formats relative path, selector, text, and injects srcdoc shi
   });
   const injected = injectInspectShim('<html><head><title>x</title></head><body></body></html>');
   assert.match(injected, /<head><script>.*overlordInspectPick.*<\/script><title>/);
+});
+
+test('code editor language loader covers shell, config, diff, and major source files', async () => {
+  for (const path of [
+    'scripts/deploy.sh',
+    'setup.bash',
+    '.zshrc.zsh',
+    'Cargo.toml',
+    'App.swift',
+    'Main.kt',
+    'changes.diff',
+    'Dockerfile',
+    'Dockerfile.prod',
+    'service.conf',
+  ]) {
+    assert.equal((await loadLanguage(path)).length, 1, `expected language for ${path}`);
+  }
+  assert.equal((await loadLanguage('notes.unknownext')).length, 0);
 });
