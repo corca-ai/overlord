@@ -150,7 +150,17 @@ impl HttpClient {
 
     pub fn post(&mut self, url: &str, headers: &[&str], body: &[u8], timeout_ms: i64) -> Result<(u16, String), String> {
         let c_url = CString::new(url).map_err(|_| "invalid url".to_string())?;
-        let slist = Slist::from_headers(headers)?;
+        let mut all_headers: Vec<&str> = Vec::with_capacity(headers.len() + 1);
+        all_headers.extend_from_slice(headers);
+        if !headers
+            .iter()
+            .any(|h| h.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("expect:")))
+        {
+            // Disable libcurl's automatic Expect: 100-continue handshake on >1 KiB POSTs,
+            // which otherwise stalls 1,000 ms against HTTP/1.0 servers like voice-server.py.
+            all_headers.push("Expect:");
+        }
+        let slist = Slist::from_headers(&all_headers)?;
         let mut resp: Vec<u8> = Vec::with_capacity(1024);
         unsafe {
             let _ = curl_easy_setopt(self.handle, CURLOPT_POST, 1 as c_long);
