@@ -196,12 +196,17 @@ pub(super) fn reconcile_codex_title_state(
         .zip(title_thread(title))
         .zip(procs::bsd_info(pid))
         .map(|((tk, id), info)| {
+            let prev_kind = codex_titles.get(&pid).map(|t| t.state.kind);
             let t = update_title_track(codex_titles, (pid, info.start_secs, now), id, tk);
+            let just_became_idle =
+                matches!(prev_kind, Some("working" | "needs_you")) && tk == "idle" && t.transitioned_to_idle;
             if let Some((_, l)) = found
                 && l.modified != t.last_modified
             {
                 t.last_modified = l.modified;
-                t.transitioned_to_idle = false;
+                if !just_became_idle {
+                    t.transitioned_to_idle = false;
+                }
             }
             (tk, t.transitioned_to_idle, t.state.clone())
         });

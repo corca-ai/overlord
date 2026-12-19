@@ -354,7 +354,7 @@ fn codex_stuck_ready_title_does_not_flip_working_rollout_to_idle() {
         format!("Working | proj | {id}"),
         PathBuf::from("rollout.jsonl"),
     );
-    let log = Log {
+    let mut log = Log {
         modified: i128::from(now.saturating_sub(30_000)) * 1_000_000,
         ..Log::default()
     };
@@ -369,6 +369,8 @@ fn codex_stuck_ready_title_does_not_flip_working_rollout_to_idle() {
     reconcile_codex_title_state(&mut titles, pid, &ready, Some((&path, &log)), &mut st);
     assert_eq!(st.as_ref().unwrap().kind, "working");
     reconcile_codex_title_state(&mut titles, pid, &working, Some((&path, &log)), &mut st);
+    // Final rollout write advancing mtime on the Working -> Ready scan must not clobber 15s recovery.
+    log.modified = i128::from(now.saturating_sub(20_000)) * 1_000_000;
     reconcile_codex_title_state(&mut titles, pid, &ready, Some((&path, &log)), &mut st);
     assert_eq!(st.as_ref().unwrap().kind, "idle");
     assert_eq!(st.as_ref().unwrap().source, "codex_title");
