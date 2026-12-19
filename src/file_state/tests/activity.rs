@@ -124,3 +124,52 @@ fn title_run_state_parses_codex_status_titles() {
     );
     assert_eq!(title_run_state("Working | no-uuid-here"), None);
 }
+
+#[test]
+fn handles_new_codex_agent_and_wait_tools() {
+    let mut codex = Log::default();
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"function_call","name":"spawn_agent","arguments":"{\"task_name\":\"audit_parser\",\"message\":\"check logs\"}"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Agent: audit_parser"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"function_call","name":"wait","arguments":"{\"yield_time_ms\":5000}"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Agent: audit_parser"));
+    feed_json(
+        &mut codex,
+        json!({"type":"response_item","payload":{"type":"function_call","name":"interrupt_agent","arguments":"{\"target\":\"/root/worker_2\"}"}}),
+    );
+    assert_eq!(codex.activity.as_deref(), Some("Interrupt → worker_2"));
+}
+
+#[test]
+fn handles_claude_pasted_content_bloat_skip_and_mcp_tools() {
+    let mut claude = Log::default();
+    feed_json(
+        &mut claude,
+        json!({"type":"user","timestamp":"2026-12-04T01:00:00Z","message":{"role":"user","content":"<pasted_content id=\"2b8f\">\nsome long paste\n</pasted_content id=\"2b8f\">\n\n이 화면 왜 흔들릴까?"}}),
+    );
+    assert_eq!(claude.latest_request.as_deref(), Some("이 화면 왜 흔들릴까?"));
+    feed_json(
+        &mut claude,
+        json!({"type":"api-request-blob","timestamp":"2026-12-04T01:00:01Z","payload":"huge"}),
+    );
+    feed_json(
+        &mut claude,
+        json!({"type":"assistant","timestamp":"2026-12-04T01:00:02Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","name":"mcp__claude-in-chrome__computer","input":{"action":"click","action_summary":"Click Deploy button"}}]}}),
+    );
+    assert_eq!(claude.activity.as_deref(), Some("computer: Click Deploy button"));
+    feed_json(
+        &mut claude,
+        json!({"type":"assistant","timestamp":"2026-12-04T01:00:03Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Yield","input":{}}]}}),
+    );
+    assert_eq!(claude.activity.as_deref(), Some("computer: Click Deploy button"));
+    feed_json(
+        &mut claude,
+        json!({"type":"assistant","timestamp":"2026-12-04T01:00:04Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","name":"SendMessage","input":{"recipient":"reviewer"}}]}}),
+    );
+    assert_eq!(claude.activity.as_deref(), Some("Message → reviewer"));
+}

@@ -491,3 +491,21 @@ fn ask_question_surfaces_needs_you_and_zero_timestamp_summary_is_idle() {
     log.refresh(&f.log, f.born).unwrap();
     assert_eq!(log.state(Some(&f.db)).unwrap().kind, "working");
 }
+
+#[test]
+fn agy_tool_formats_plan_schedule_workflow_and_extracts_script_path() {
+    let f = Fixture::new();
+    let transcript = f.root.join("transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        concat!(
+            "{\"type\":\"PLANNER_RESPONSE\",\"tool_calls\":[{\"name\":\"run_workflow\",\"args\":{\"Description\":\"\\\"Audit repos\\\"\",\"ScriptPath\":\"\\\"/repo/workflows/audit.py\\\"\"}}]}\n",
+            "{\"type\":\"PLANNER_RESPONSE\",\"tool_calls\":[{\"name\":\"exit_plan_mode\",\"args\":{\"plan\":\"\\\"step 1\\\"\"}}]}\n",
+        ),
+    )
+    .unwrap();
+    assert_eq!(super::tool::latest_activity(&transcript).as_deref(), Some("Plan ready"));
+    let links = super::tool::recent_tool_links(&transcript);
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].target, "/repo/workflows/audit.py");
+}

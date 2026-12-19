@@ -294,12 +294,13 @@ pub(crate) fn extract_from_tool_args(args: &Value) -> Vec<RecentLink> {
 
 fn extract_patch_files(patch: &str, out: &mut Vec<RecentLink>) {
     const PREFIXES: &[&str] = &["*** Update File: ", "*** Add File: ", "*** Move to: "];
-    for line in patch.lines() {
+    for segment in patch.split('\n').flat_map(|line| line.split("\\n")) {
         for prefix in PREFIXES {
-            if let Some(path) = line.strip_prefix(prefix)
-                && let Some(link) = file_link(path)
-            {
-                out.push(link);
+            if let Some((_, rest)) = segment.split_once(prefix) {
+                let path = rest.split(['\\', '"', '\'', '`']).next().unwrap_or("").trim();
+                if let Some(link) = file_link(path) {
+                    out.push(link);
+                }
             }
         }
     }

@@ -96,11 +96,32 @@ fn strip_one_injected_tag(text: &str) -> Option<Option<&str>> {
     None
 }
 
-fn strip_injected_tags(mut text: &str) -> Option<&str> {
-    while let Some(rest) = strip_one_injected_tag(text) {
-        text = rest?;
+fn strip_pasted_content(text: &str) -> Option<&str> {
+    if !text.starts_with("<pasted_content") {
+        return None;
     }
-    Some(text)
+    let open_end = text.find('>')?;
+    let body_and_rest = &text[open_end + 1..];
+    let close_start = body_and_rest.find("</pasted_content")?;
+    let close_tail = &body_and_rest[close_start..];
+    let close_end = close_tail.find('>')?;
+    let after = close_tail[close_end + 1..].trim();
+    if !after.is_empty() {
+        return Some(after);
+    }
+    Some(body_and_rest[..close_start].trim())
+}
+
+fn strip_injected_tags(mut text: &str) -> Option<&str> {
+    loop {
+        if let Some(rest) = strip_one_injected_tag(text) {
+            text = rest?;
+        } else if let Some(rest) = strip_pasted_content(text) {
+            text = rest;
+        } else {
+            return Some(text);
+        }
+    }
 }
 
 fn truncate_normalized(text: &str) -> Option<String> {
@@ -208,9 +229,28 @@ fn assistant_content_value(v: &Value, include_commentary: bool) -> Option<&Value
     }
 }
 
+fn codex_user_briefing(v: &Value) -> Option<String> {
+    if v["type"] != "response_item" {
+        return None;
+    }
+    let p = &v["payload"];
+    if p["type"] != "function_call"
+        || p["name"]
+            .as_str()
+            .is_none_or(|n| super::activity::short_tool_name(n) != "send_message_to_user_async")
+    {
+        return None;
+    }
+    let args = serde_json::from_str::<Value>(p["arguments"].as_str()?).ok()?;
+    args["message"].as_str().map(str::to_owned)
+}
+
 pub(super) fn assistant_raw_text(v: &Value, include_commentary: bool) -> Option<String> {
     if v["isSidechain"] == true || v["isMeta"] == true {
         return None;
+    }
+    if let Some(briefing) = codex_user_briefing(v) {
+        return Some(briefing);
     }
     let content = assistant_content_value(v, include_commentary)?;
     if let Some(s) = content.as_str() {

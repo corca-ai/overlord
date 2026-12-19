@@ -170,6 +170,9 @@ impl Log {
     }
 
     pub(super) fn event(&mut self, line: &[u8]) {
+        if is_bloat_record(line) {
+            return;
+        }
         let Ok(v) = serde_json::from_slice::<Value>(line) else {
             return;
         };
@@ -385,7 +388,41 @@ fn is_claude_or_pi_end(v: &Value) -> bool {
     is_assistant_turn_stop(v) || (v["type"] == "system" && v["subtype"] == "turn_duration") || is_interrupt(v)
 }
 
+fn is_bloat_record(line: &[u8]) -> bool {
+    const NEEDLE: &[u8] = b"\"type\":";
+    let head = &line[..line.len().min(256)];
+    let Some(pos) = head.windows(NEEDLE.len()).position(|w| w == NEEDLE) else {
+        return false;
+    };
+    let mut rest = &head[pos + NEEDLE.len()..];
+    while rest.first().is_some_and(u8::is_ascii_whitespace) {
+        rest = &rest[1..];
+    }
+    let Some(rest) = rest.strip_prefix(b"\"") else {
+        return false;
+    };
+    let Some(end) = rest.iter().position(|&b| b == b'"') else {
+        return false;
+    };
+    matches!(
+        &rest[..end],
+        b"api-request"
+            | b"api-request-blob"
+            | b"api-request-route"
+            | b"api-request-shape"
+            | b"data-flow-records"
+            | b"attachment"
+            | b"file-history-snapshot"
+            | b"file-history-delta"
+            | b"token_usage_record"
+            | b"world_state"
+    )
+}
+
 fn inspect_context_line(line: &[u8], needs: &mut ContextNeeds, found: &mut Vec<Vec<u8>>) {
+    if is_bloat_record(line) {
+        return;
+    }
     let Ok(v) = serde_json::from_slice::<Value>(line) else {
         return;
     };

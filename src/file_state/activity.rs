@@ -132,7 +132,11 @@ pub(crate) fn short_tool_name(name: &str) -> &str {
 
 fn parse_message_tool(short: &str, obj: Option<&Value>) -> ActivityUpdate {
     let target = get_arg_str(obj, &["target", "recipient"]).and_then(|t| path_basename(&t));
-    let label = if short == "followup_task" { "Task" } else { "Message" };
+    let label = match short {
+        "followup_task" => "Task",
+        "interrupt_agent" => "Interrupt",
+        _ => "Message",
+    };
     ActivityUpdate::Strong(match target {
         Some(t) => format!("{label} → {t}"),
         None => label.into(),
@@ -172,14 +176,26 @@ fn parse_shell_tool(obj: Option<&Value>) -> ActivityUpdate {
     ActivityUpdate::Strong(format_activity("Run", cmd.as_deref()))
 }
 
-fn parse_misc_tool(name: &str, short: &str, obj: Option<&Value>) -> ActivityUpdate {
+fn parse_misc_tool(short: &str, obj: Option<&Value>) -> ActivityUpdate {
     let (label, keys, max) = match short {
         "Grep" | "Glob" => ("Search", &["pattern"][..], 60),
-        "Agent" => ("Agent", &["description"][..], 80),
-        "WebSearch" | "WebFetch" => (name, &["query", "url"][..], 80),
+        "Agent" | "spawn_agent" => ("Agent", &["task_name", "description", "message"][..], 80),
+        "WebSearch" | "WebFetch" => (short, &["query", "url"][..], 80),
         _ => (
-            name,
-            &["description", "query", "pattern", "path", "file_path", "command", "cmd"][..],
+            short,
+            &[
+                "description",
+                "action_summary",
+                "action",
+                "reason",
+                "query",
+                "pattern",
+                "url",
+                "path",
+                "file_path",
+                "command",
+                "cmd",
+            ][..],
             80,
         ),
     };
@@ -193,15 +209,19 @@ fn parse_named_tool(name: &str, args: &Value) -> Option<ActivityUpdate> {
     let short = short_tool_name(name);
     match short {
         "wait_agent" => Some(ActivityUpdate::Fallback("Waiting for subagent…".into())),
-        "sleep" => Some(ActivityUpdate::Fallback("Waiting…".into())),
+        "sleep" | "wait" | "Yield" | "ScheduleWakeup" => Some(ActivityUpdate::Fallback("Waiting…".into())),
         "list_agents" | "ToolSearch" | "TaskStop" => None,
-        "send_message" | "followup_task" => Some(parse_message_tool(short, obj_ref)),
+        "send_message" | "SendMessage" | "followup_task" | "interrupt_agent" => {
+            Some(parse_message_tool(short, obj_ref))
+        }
         "Bash" | "bash" | "shell" | "shell_command" => Some(parse_shell_tool(obj_ref)),
         "Edit" | "edit" | "Write" | "write" | "Read" | "read" => Some(parse_file_tool(short, obj_ref)),
-        "AskUserQuestion" | "request_user_input" | "request_user_input_async" | "send_user_message" => {
-            Some(parse_question_tool(obj_ref))
-        }
-        _ => Some(parse_misc_tool(name, short, obj_ref)),
+        "AskUserQuestion"
+        | "request_user_input"
+        | "request_user_input_async"
+        | "send_user_message"
+        | "send_message_to_user_async" => Some(parse_question_tool(obj_ref)),
+        _ => Some(parse_misc_tool(short, obj_ref)),
     }
 }
 

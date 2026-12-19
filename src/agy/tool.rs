@@ -61,21 +61,25 @@ fn format_file_tool(name: &str, args: &serde_json::Value) -> Option<String> {
     })
 }
 
+fn labeled_arg(label: &str, args: &serde_json::Value, key: &str) -> Option<String> {
+    let val = unquote_arg(&args[key]).filter(|s| !s.trim().is_empty());
+    Some(crate::file_state::format_activity(label, val.as_deref()))
+}
+
 fn format_agy_tool(name: &str, args: &serde_json::Value) -> Option<String> {
     match name {
         "ask_question" => format_ask_question(args),
         "update_steps" => format_update_steps(args),
         "run_command" => format_run_command(args),
         "edit_file" | "write_file" | "read_file" => format_file_tool(name, args),
-        "invoke_subagent" => {
-            let role = unquote_arg(&args["Role"]).filter(|s| !s.trim().is_empty());
-            Some(crate::file_state::format_activity("Subagent", role.as_deref()))
-        }
-        "search_web" => {
-            let q = unquote_arg(&args["query"]).filter(|s| !s.trim().is_empty());
-            Some(crate::file_state::format_activity("Search", q.as_deref()))
-        }
+        "invoke_subagent" => labeled_arg("Subagent", args, "Role"),
+        "search_web" => labeled_arg("Search", args, "query"),
         "send_message" => Some("Messaging subagent".into()),
+        "exit_plan_mode" => Some("Plan ready".into()),
+        "enter_plan_mode" => labeled_arg("Planning", args, "reason"),
+        "schedule" => labeled_arg("Schedule", args, "Prompt"),
+        "run_workflow" => labeled_arg("Workflow", args, "Description"),
+        "finish" => labeled_arg("Finish", args, "result"),
         "manage_task" | "manage_subagents" => None,
         _ => {
             let detail = ["toolSummary", "Description", "query"]
@@ -176,8 +180,12 @@ fn collect_planner_links(v: &serde_json::Value, out: &mut Vec<crate::file_state:
         return;
     };
     for call in calls {
-        if matches!(call["name"].as_str(), Some("read_file" | "edit_file" | "write_file"))
-            && let Some(p) = unquote_arg(&call["args"]["Path"])
+        let path = match call["name"].as_str() {
+            Some("read_file" | "edit_file" | "write_file") => unquote_arg(&call["args"]["Path"]),
+            Some("run_workflow") => unquote_arg(&call["args"]["ScriptPath"]),
+            _ => None,
+        };
+        if let Some(p) = path
             && let Some(link) = crate::file_state::links::file_link_from_path(&p)
         {
             crate::file_state::links::push_recent(
@@ -193,7 +201,7 @@ fn read_recent_tool_links(path: &Path, len: u64) -> Vec<crate::file_state::Recen
     let Ok(mut file) = File::open(path) else {
         return Vec::new();
     };
-    let tail = 128 * 1024;
+    let tail = 512 * 1024;
     if file.seek(SeekFrom::Start(len.saturating_sub(tail))).is_err() {
         return Vec::new();
     }

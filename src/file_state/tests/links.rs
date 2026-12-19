@@ -168,3 +168,44 @@ fn bare_urls_keep_international_hosts_whole_and_end_before_the_sentence() {
         assert_eq!(found, expected, "{text}");
     }
 }
+
+#[test]
+fn extracts_escaped_codex_exec_apply_patch_links() {
+    let exec_patch = json!({
+        "type": "response_item",
+        "payload": {
+            "type": "custom_tool_call",
+            "name": "exec",
+            "input": "text(await tools.apply_patch(\"*** Begin Patch\\n*** Update File: /repo/src/store.py\\n@@\\n+x\\n*** Add File: /repo/tests/test_store.py\\n*** End Patch\"))"
+        }
+    });
+    assert_eq!(
+        extract_from_event_tools(&exec_patch),
+        vec![
+            link("file", "/repo/src/store.py"),
+            link("file", "/repo/tests/test_store.py"),
+        ]
+    );
+}
+
+#[test]
+fn extracts_codex_user_briefing_response_and_links() {
+    let mut log = crate::file_state::log::Log::default();
+    let briefing = json!({
+        "type": "response_item",
+        "payload": {
+            "type": "function_call",
+            "name": "send_message_to_user_async",
+            "arguments": "{\"message\":\"중간 브리핑: `src/main.rs` 수정 완료, https://example.com/pr/9 확인\"}"
+        }
+    });
+    log.event(briefing.to_string().as_bytes());
+    assert_eq!(
+        log.latest_response.as_deref(),
+        Some("중간 브리핑: `src/main.rs` 수정 완료, https://example.com/pr/9 확인")
+    );
+    assert_eq!(
+        log.recent_links,
+        vec![link("url", "https://example.com/pr/9"), link("file", "src/main.rs")]
+    );
+}
