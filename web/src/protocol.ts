@@ -285,17 +285,27 @@ export async function responseJSON(r: Response): Promise<unknown> {
   throw new ApiError(r.status, message || `HTTP ${r.status}`);
 }
 export async function api(url: string, path: string, options: RequestInit = {}): Promise<unknown> {
-  const ctl = new AbortController(),
-    timer = setTimeout(() => {
-      ctl.abort();
-    }, 6000);
+  const ctl = new AbortController();
+  const caller = options.signal;
+  let timedOut = false;
+  const onCallerAbort = (): void => {
+    ctl.abort();
+  };
+  if (caller?.aborted) ctl.abort();
+  else caller?.addEventListener('abort', onCallerAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctl.abort();
+  }, 6000);
   try {
     return await responseJSON(await fetch(url + path, { ...options, signal: ctl.signal }));
   } catch (e) {
     if (e instanceof ApiError) throw e;
-    throw new Error(e instanceof Error && e.name === 'AbortError' ? 'timeout' : errorMessage(e));
+    if (timedOut) throw new Error('timeout');
+    throw e instanceof Error && e.name === 'AbortError' ? e : new Error(errorMessage(e));
   } finally {
     clearTimeout(timer);
+    caller?.removeEventListener('abort', onCallerAbort);
   }
 }
 export const headers = { 'content-type': 'application/json', 'x-overlord': '1' };

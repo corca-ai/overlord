@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { taskTime } from '../web/src/format';
-import { parseSessions, parseSnapshot } from '../web/src/protocol';
+import { api, parseSessions, parseSnapshot } from '../web/src/protocol';
 
 const baseRow = { pane: '%1', target: 'main:0.1', agent: 'codex', cwd: '/project', state: 'working' };
 const baseScreen = { pane: '%1', width: 95, height: 24, text: '', mouse: false, mode: '' };
@@ -125,4 +125,26 @@ test('full daemon /api/sessions payload preserves every contract field across ca
   assert.deepEqual(parsed.sessions[0]!.position, { top: 10, left: 80 });
   assert.equal(parsed.sessions[0]!.activity, 'Edit main.rs');
   assert.deepEqual(parseSessions(JSON.parse(JSON.stringify(parsed))), parsed);
+});
+
+test('api forwards caller AbortSignal and preserves AbortError instead of reporting timeout', async () => {
+  const prevFetch = globalThis.fetch;
+  let forwarded: AbortSignal | undefined;
+  globalThis.fetch = async (_input: string | URL | Request, init?: RequestInit) => {
+    forwarded = init?.signal ?? undefined;
+    return await new Promise<Response>((_resolve, reject) => {
+      forwarded?.addEventListener('abort', () => {
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+    });
+  };
+  try {
+    const ctl = new AbortController();
+    const pending = api('https://a.ts.net', '/api/file?meta=1', { signal: ctl.signal });
+    ctl.abort();
+    assert.equal(forwarded?.aborted, true);
+    await assert.rejects(pending, (e: unknown) => e instanceof Error && e.name === 'AbortError');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });
