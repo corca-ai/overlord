@@ -306,7 +306,6 @@ fn prefix_args<'a>(pane: &'a str, cmd: &str) -> Option<Vec<&'a str>> {
         "[" => vec!["copy-mode", "-t", pane],
         "n" => vec!["next-window", "-t", pane],
         "p" => vec!["previous-window", "-t", pane],
-        "o" => vec!["select-pane", "-t", ":.+"],
         "!" => vec!["break-pane", "-t", pane],
         "Up" => vec!["select-pane", "-t", pane, "-U"],
         "Down" => vec!["select-pane", "-t", pane, "-D"],
@@ -316,9 +315,23 @@ fn prefix_args<'a>(pane: &'a str, cmd: &str) -> Option<Vec<&'a str>> {
     })
 }
 
+fn next_pane_target(session_window: &str) -> Option<String> {
+    let trimmed = session_window.trim();
+    (!trimmed.is_empty()).then(|| format!("{trimmed}.+"))
+}
+
+fn select_next_pane(pane: &str) -> Result<(), String> {
+    let out = run(&["display-message", "-p", "-t", pane, "#{session_id}:#{window_id}"])?;
+    let target = next_pane_target(&out).ok_or_else(|| "unknown pane window".to_string())?;
+    run(&["select-pane", "-t", &target]).map(|_| ())
+}
+
 /// Runs a standard tmux `Ctrl+B` prefix command against `pane`, returning `None`
 /// for keys that are not recognized tmux commands.
 pub fn run_prefix_command(pane: &str, cmd: &str) -> Option<Result<(), String>> {
+    if cmd == "o" {
+        return Some(select_next_pane(pane));
+    }
     let args = prefix_args(pane, cmd)?;
     Some(run(&args).map(|_| ()))
 }
@@ -358,6 +371,9 @@ mod tests {
         );
         assert_eq!(prefix_args("%3", "z"), Some(vec!["resize-pane", "-Z", "-t", "%3"]));
         assert_eq!(prefix_args("%3", "Up"), Some(vec!["select-pane", "-t", "%3", "-U"]));
+        assert_eq!(prefix_args("%3", "o"), None);
+        assert_eq!(next_pane_target("$1:@2\n").as_deref(), Some("$1:@2.+"));
+        assert_eq!(next_pane_target(" \n"), None);
         assert_eq!(prefix_args("%3", "a"), None);
     }
     #[test]
