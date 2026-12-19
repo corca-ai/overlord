@@ -150,3 +150,31 @@ test('syncSettingsAcrossHosts adopts newest host timestamp and replicates to sta
     globalThis.fetch = prevFetch;
   }
 });
+
+test('syncSettingsAcrossHosts does not clobber local edits made while peer fetches are in flight', async () => {
+  const prevFetch = globalThis.fetch;
+  let resolvePeer: ((r: Response) => void) | undefined;
+  globalThis.fetch = async (_input: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === 'POST') return new Response('{}', { status: 200 });
+    return await new Promise<Response>((r) => {
+      resolvePeer = r;
+    });
+  };
+  try {
+    await withStorage(async () => {
+      let live = { ...DEFAULT_SETTINGS, termFontSize: 12, updatedAt: 100 };
+      saveLocalSettings(live);
+      const pending = syncSettingsAcrossHosts(['https://a.ts.net'], () => live);
+      // User edits settings while peer fetch is still in flight.
+      live = { ...live, termFontSize: 18, updatedAt: 300 };
+      saveLocalSettings(live);
+      resolvePeer!(new Response(JSON.stringify({ term_font_size: 15, updated_at: 200 }), { status: 200 }));
+      const merged = await pending;
+      assert.equal(merged.termFontSize, 18);
+      assert.equal(merged.updatedAt, 300);
+      assert.equal(loadLocalSettings().termFontSize, 18);
+    });
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});

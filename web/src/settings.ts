@@ -200,9 +200,15 @@ export async function pushSettingsToHosts(urls: readonly string[], next: AppSett
 }
 
 /** Fetches settings from all hosts, adopts the newest `updatedAt`, and replicates it to older hosts. */
-export async function syncSettingsAcrossHosts(urls: readonly string[], current: AppSettings): Promise<AppSettings> {
+export async function syncSettingsAcrossHosts(
+  urls: readonly string[],
+  currentOrGet: AppSettings | (() => AppSettings),
+): Promise<AppSettings> {
   const fetched = await Promise.all(urls.map(async (url) => ({ url, data: await fetchHostSettings(url) })));
-  let best = current;
+  const current = typeof currentOrGet === 'function' ? currentOrGet() : currentOrGet;
+  const stored = loadLocalSettings();
+  const latestLocal = stored.updatedAt > current.updatedAt ? stored : current;
+  let best = latestLocal;
   for (const item of fetched) {
     if (item.data && item.data.updatedAt > best.updatedAt) best = item.data;
   }
@@ -212,6 +218,6 @@ export async function syncSettingsAcrossHosts(urls: readonly string[], current: 
       .map((x) => x.url);
     if (stale.length > 0) void pushSettingsToHosts(stale, best);
   }
-  if (best !== current) saveLocalSettings(best);
+  if (best !== latestLocal) saveLocalSettings(best);
   return best;
 }

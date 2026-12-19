@@ -464,7 +464,7 @@
       const peers = await loadInitialPeers(() => stopped);
       if (stopped) return;
       hosts = peers.map(initHost);
-      void syncSettingsAcrossHosts(hosts.map((h) => h.url), settings).then((synced) => {
+      void syncSettingsAcrossHosts(hosts.map((h) => h.url), () => settings).then((synced) => {
         if (!stopped && synced.updatedAt > settings.updatedAt) settings = synced;
       });
       applyRoute(true);
