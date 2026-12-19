@@ -53,8 +53,8 @@ struct Http {
     seen: Mutex<HashMap<String, String>>,
     /// Debounces brief working -> idle flashes before showing the unseen blue dot.
     idle_settle: Mutex<IdleSettle>,
-    /// Serializes `/api/keys` and deduplicates retried request IDs.
-    input: Mutex<VecDeque<String>>,
+    /// Per-pane serialization and retried request-ID deduplication for `/api/keys`.
+    input: Mutex<HashMap<String, Arc<Mutex<VecDeque<String>>>>>,
     /// Per-pane pending tmux `Ctrl+B` prefix timestamp.
     prefix: Mutex<HashMap<String, Instant>>,
     quotas: crate::quota::Cache,
@@ -132,7 +132,7 @@ fn build_http(cfg: Config, states: States) -> Arc<Http> {
         scan_flight: Mutex::new(()),
         seen: Mutex::new(load_seen()),
         idle_settle: Mutex::new(IdleSettle::default()),
-        input: Mutex::new(VecDeque::new()),
+        input: Mutex::new(HashMap::new()),
         prefix: Mutex::new(HashMap::new()),
         quotas: crate::quota::start(quota_peers),
         tailnet_cache: Mutex::new(None),

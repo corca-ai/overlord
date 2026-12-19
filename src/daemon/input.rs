@@ -1,5 +1,7 @@
 //! Keyboard and tmux prefix-command input handling (`/api/keys`).
 
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -143,8 +145,20 @@ impl Http {
         Ok(())
     }
 
+    fn pane_input_lock(&self, pane: &str) -> Arc<Mutex<VecDeque<String>>> {
+        let mut map = lock(&self.input);
+        if map.len() >= 128 && !map.contains_key(pane) {
+            map.retain(|_, v| Arc::strong_count(v) > 1);
+        }
+        Arc::clone(
+            map.entry(pane.to_string())
+                .or_insert_with(|| Arc::new(Mutex::new(VecDeque::new()))),
+        )
+    }
+
     fn dispatch_keys(&self, k: &KeysReq) -> Result<(), (u16, String)> {
-        let mut recent = lock(&self.input);
+        let pane_lock = self.pane_input_lock(&k.pane);
+        let mut recent = lock(&pane_lock);
         let id = k.id.as_deref().filter(|id| !id.is_empty() && id.len() <= 80);
         if id.is_some_and(|id| recent.iter().any(|seen| seen == id)) {
             return Ok(());
