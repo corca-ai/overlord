@@ -315,15 +315,16 @@ fn prefix_args<'a>(pane: &'a str, cmd: &str) -> Option<Vec<&'a str>> {
     })
 }
 
-fn next_pane_target(session_window: &str) -> Option<String> {
-    let trimmed = session_window.trim();
-    (!trimmed.is_empty()).then(|| format!("{trimmed}.+"))
+fn next_pane_target<'a>(panes: &'a str, pane: &str) -> Option<&'a str> {
+    let mut ids = panes.lines();
+    ids.find(|id| *id == pane)?;
+    ids.next().or_else(|| panes.lines().next())
 }
 
 fn select_next_pane(pane: &str) -> Result<(), String> {
-    let out = run(&["display-message", "-p", "-t", pane, "#{session_id}:#{window_id}"])?;
-    let target = next_pane_target(&out).ok_or_else(|| "unknown pane window".to_string())?;
-    run(&["select-pane", "-t", &target]).map(|_| ())
+    let out = run(&["list-panes", "-t", pane, "-F", "#{pane_id}"])?;
+    let target = next_pane_target(&out, pane).ok_or_else(|| "unknown pane".to_string())?;
+    run(&["select-pane", "-t", target]).map(|_| ())
 }
 
 /// Runs a standard tmux `Ctrl+B` prefix command against `pane`, returning `None`
@@ -372,8 +373,10 @@ mod tests {
         assert_eq!(prefix_args("%3", "z"), Some(vec!["resize-pane", "-Z", "-t", "%3"]));
         assert_eq!(prefix_args("%3", "Up"), Some(vec!["select-pane", "-t", "%3", "-U"]));
         assert_eq!(prefix_args("%3", "o"), None);
-        assert_eq!(next_pane_target("$1:@2\n").as_deref(), Some("$1:@2.+"));
-        assert_eq!(next_pane_target(" \n"), None);
+        let panes = "%3\n%10\n%8\n";
+        assert_eq!(next_pane_target(panes, "%3"), Some("%10"));
+        assert_eq!(next_pane_target(panes, "%8"), Some("%3"));
+        assert_eq!(next_pane_target(panes, "%1"), None);
         assert_eq!(prefix_args("%3", "a"), None);
     }
     #[test]
