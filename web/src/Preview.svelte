@@ -8,7 +8,7 @@
   import { mountMermaidDiagram, mountSvgElement, renderMathSvg } from './md-render';
   import { attachImageZoom, FIT, type Zoom } from './zoom';
   import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
-  import { baseName, PREVIEW_DOC_EXT, previewScrolls, type SaveResult, type Shown } from './files';
+  import { baseName, fileQuery, PREVIEW_DOC_EXT, previewScrolls, type SaveResult, type Shown } from './files';
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import type { EditorHandle } from './cm-editor';
   import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
@@ -17,6 +17,7 @@
   interface Props {
     shown: Shown;
     hostUrl?: string;
+    pane?: string;
     cwd?: string;
     active?: boolean;
     vkbOpen?: boolean;
@@ -32,7 +33,7 @@
     onvkbopen?: (() => void) | undefined;
     onrefocus?: (() => void) | undefined;
   }
-  let { shown, hostUrl = '', cwd = '', active = true, vkbOpen = false, initialPreview, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
+  let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
   let copied = $state(''), previewing = $state(false), draft = $state(''), savedText = $state(''), saving = $state(false), saveState = $state('');
   let etag = $state(''), conflict = $state(false), confirmDiscard = $state(false), headerHidden = $state(false), iframeRestoring = $state(false);
   let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), inspectRefocus = false;
@@ -98,9 +99,20 @@
     const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
     if (safe) onopenfile?.(safe, previewing);
   }
+  const parentDirOf = (p: string): string => {
+    const idx = p.lastIndexOf('/');
+    return idx > 0 ? p.slice(0, idx) : '';
+  };
   const resolveLinkPath = (path: string, fallbackCwd = false): string | null =>
     resolveSafeOpenPath(path, shown.path, cwd) ??
-    (fallbackCwd && cwd ? resolveSafeOpenPath(path, `${cwd.replace(/\/+$/, '')}/_`, cwd) : null);
+    (fallbackCwd && cwd ? resolveSafeOpenPath(path, `${cwd.replace(/\/+$/, '')}/_`, cwd) : null) ??
+    (shown.path ? resolveSafeOpenPath(path, shown.path, parentDirOf(shown.path)) : null);
+  const mdImageUrl = (src: string, external: boolean): string | null => {
+    if (external) return src;
+    if (!pane) return null;
+    const resolved = resolveLinkPath(src, true);
+    return resolved ? hostUrl + fileQuery(pane, resolved) : null;
+  };
   async function openResolvedFile(path: string, line = 0, fallbackCwd = false): Promise<void> {
     if (dirty) { confirmDiscard = true; return; }
     const safe = resolveLinkPath(path, fallbackCwd);
@@ -373,7 +385,7 @@
   }
 </script>
 
-{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { void openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'wikilink'}<a class="md-wikilink" href={fileHref(wikilinkPath(n.target), 0, true)} title={wikilinkPath(n.target)} onclick={(e) => { void openFileLink(e, wikilinkPath(n.target), 0, true); }}>{n.label}</a>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
+{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { void openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'image'}{@const imgUrl = mdImageUrl(n.src, n.external)}{#if imgUrl && !n.external}<a class="md-img-link" href={fileHref(n.src, 0, true)} title={n.alt || n.src} onclick={(e) => { void openFileLink(e, n.src, 0, true); }}><img class="md-img" src={imgUrl} alt={n.alt} loading="lazy" /></a>{:else if imgUrl}<img class="md-img" src={imgUrl} alt={n.alt} loading="lazy" referrerpolicy="no-referrer" />{:else}{n.alt ? `[${n.alt}]` : '[image]'}{/if}{:else if n.t === 'wikilink'}<a class="md-wikilink" href={fileHref(wikilinkPath(n.target), 0, true)} title={wikilinkPath(n.target)} onclick={(e) => { void openFileLink(e, wikilinkPath(n.target), 0, true); }}>{n.label}</a>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
 {#snippet items(list: Item[])}{#each list as item}<li class:task={item.checked !== null}>{#if item.checked !== null}<input type="checkbox" checked={item.checked} disabled />{/if}{@render blocks(item.c)}</li>{/each}{/snippet}
 {#snippet blocks(list: Block[])}{#each list as b}
   {#if b.t === 'heading'}<svelte:element this={'h' + b.level}>{@render inlines(b.c)}</svelte:element>

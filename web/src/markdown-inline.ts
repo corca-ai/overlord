@@ -8,6 +8,7 @@ export type Inline =
   | { t: 'strong' | 'em' | 'del'; c: Inline[] }
   | { t: 'link'; href: string; c: Inline[] }
   | { t: 'file'; path: string; line: number; c: Inline[] }
+  | { t: 'image'; src: string; alt: string; external: boolean }
   | { t: 'wikilink'; target: string; label: string }
   | { t: 'br' };
 
@@ -187,14 +188,26 @@ export function fileTarget(target: string): { path: string; line: number } | nul
   return path ? { path, line } : null;
 }
 
+function pushImage(ctx: InlineCtx, label: string, target: string): void {
+  const href = webUrl(target);
+  if (href) {
+    ctx.push({ t: 'image', src: href, alt: label, external: true });
+    return;
+  }
+  const file = fileTarget(target);
+  if (file) ctx.push({ t: 'image', src: file.path, alt: label, external: false });
+  else ctx.push(text(label ? `[${label}]` : '[image]'));
+}
+
 function pushLinkOrImage(ctx: InlineCtx, item: { image: boolean; label: string; target: string }): void {
   const { image, label, target } = item;
-  const href = image ? null : webUrl(target),
+  if (image) {
+    pushImage(ctx, label, target);
+    return;
+  }
+  const href = webUrl(target),
     file = href ? null : fileTarget(target);
-  // An image is not fetched: its description stands in for it, and opens the file
-  // when the host has it. A link that is neither a web address nor a file keeps its text only.
-  const shown = (): Inline[] =>
-    image ? [text(label ? `[${label}]` : '[image]')] : readInline(label, ctx.budget, ctx.depth + 1);
+  const shown = (): Inline[] => readInline(label, ctx.budget, ctx.depth + 1);
   if (href) ctx.push({ t: 'link', href, c: shown() });
   else if (file) ctx.push({ t: 'file', ...file, c: shown() });
   else for (const node of shown()) ctx.push(node);

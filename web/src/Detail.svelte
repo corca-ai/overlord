@@ -593,7 +593,7 @@
   {#if hasSideContent}
     <aside class="side-panel" class:overlay={!wide} style:--right-w={wide ? `${rightPct}%` : undefined}>
       {#if routeDrawer && !preview && !filePreview}<FileDrawer {url} {pane} route={routeDrawer} {vkbOpen} onroute={(next, replace) => { ondrawerchange?.(next, replace); }} onopenfile={openProjectFile} onclose={() => { ondrawerchange?.(null); }} />{/if}
-      {#if filePreview}<Preview shown={filePreview} hostUrl={url} cwd={session?.cwd ?? ''} active={!parked && !preview} {vkbOpen} initialPreview={initialFilePreview} onclose={() => { closeFilePreview(); }} onsave={saveFile} onreload={reloadFile} onopenfile={openProjectFile} oneditor={(h) => { editorHandle = h; }} oneditmode={(active) => { previewEditing = active; }} onpreviewchange={(p) => { initialFilePreview = p; if (filePreview?.path) onfilechange?.({ path: filePreview.path, line: filePreview.line, preview: p }, true); }} {onvkbopen} onrefocus={() => { textarea?.focus({ preventScroll: true }); }} />{/if}
+      {#if filePreview}<Preview shown={filePreview} hostUrl={url} {pane} cwd={session?.cwd ?? ''} active={!parked && !preview} {vkbOpen} initialPreview={initialFilePreview} onclose={() => { closeFilePreview(); }} onsave={saveFile} onreload={reloadFile} onopenfile={openProjectFile} oneditor={(h) => { editorHandle = h; }} oneditmode={(active) => { previewEditing = active; }} onpreviewchange={(p) => { initialFilePreview = p; if (filePreview?.path) onfilechange?.({ path: filePreview.path, line: filePreview.line, preview: p }, true); }} {onvkbopen} onrefocus={() => { textarea?.focus({ preventScroll: true }); }} />{/if}
     </aside>
   {/if}
   </div>

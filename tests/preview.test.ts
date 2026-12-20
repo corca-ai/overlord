@@ -122,9 +122,11 @@ const inline = (nodes: readonly Inline[]): string =>
                 ? `<a ${n.href}>${inline(n.c)}</a>`
                 : n.t === 'file'
                   ? `<file ${n.path}${n.line ? `:${n.line}` : ''}>${inline(n.c)}</file>`
-                  : n.t === 'wikilink'
-                    ? `<wiki ${n.target}>${n.label}</wiki>`
-                    : `<${n.t}>${inline(n.c)}</${n.t}>`,
+                  : n.t === 'image'
+                    ? `<img ${n.external ? 'ext ' : ''}${n.src}>${n.alt}</img>`
+                    : n.t === 'wikilink'
+                      ? `<wiki ${n.target}>${n.label}</wiki>`
+                      : `<${n.t}>${inline(n.c)}</${n.t}>`,
     )
     .join('');
 const block = (b: Block): string =>
@@ -173,9 +175,9 @@ test('inline marks: code, emphasis, links; nothing else is interpreted', () => {
   );
   assert.equal(
     text(
-      '[run](javascript:alert(1)) [file](../secret.md) [mail](mailto:a@example.com) ![shot](https://example.com/a.png) ![](x.png)',
+      '[run](javascript:alert(1)) [file](../secret.md) [mail](mailto:a@example.com) ![shot](https://example.com/a.png) ![](x.png) ![bad](javascript:alert(1))',
     ),
-    'run <file ../secret.md>file</file> mail [shot] <file x.png>[image]</file>',
+    'run <file ../secret.md>file</file> mail <img ext https://example.com/a.png>shot</img> <img x.png></img> [bad]',
   );
   assert.equal(
     text('<script>alert(1)</script> <img src=x onerror=alert(1)> &lt; <b>'),
@@ -300,7 +302,7 @@ test('Obsidian wikilinks parse plain, aliased, and heading-anchored forms', () =
 test('Markdown links to files of the host keep their path and line; other targets keep their text', () => {
   assert.equal(
     text('[guide](docs/Guide.md) [abs](/repo/a.ts#L40) [sec](./b.md#usage) ![shot](img/a.png)'),
-    '<file docs/Guide.md>guide</file> <file /repo/a.ts:40>abs</file> <file ./b.md>sec</file> <file img/a.png>[shot]</file>',
+    '<file docs/Guide.md>guide</file> <file /repo/a.ts:40>abs</file> <file ./b.md>sec</file> <img img/a.png>shot</img>',
   );
   assert.equal(
     text('[spaced](<docs/My Guide.md>) [encoded](My%20Guide.md) [bad](100%.md)'),

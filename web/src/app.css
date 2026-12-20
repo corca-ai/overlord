@@ -1015,6 +1015,20 @@ body.split-resizing iframe {
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
 }
+.markdown .md-img-link {
+  display: inline-block;
+  max-width: 100%;
+  text-decoration: none;
+}
+.markdown .md-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px 0;
+  border-radius: 6px;
+  border: 1px solid oklch(1 0 0 / 0.08);
+  background: oklch(0 0 0 / 0.2);
+}
 .markdown hr {
   width: 48px;
   border: 0;
