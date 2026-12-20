@@ -483,7 +483,7 @@
 <div id="listpane" data-side={sideMode} class:mobile-rail={mobileRailActive} bind:this={listpane} inert={selected !== null && !wide && !mobileRailActive}>
   <div class="sbar"></div>
   {#if sideMode === 'full'}
-    <QuotaBar snapshots={Object.values(quotas)} now={quotaNow} columns={quotaColumns} />
+    <QuotaBar snapshots={Object.values(quotas)} byHost={quotas} now={quotaNow} columns={quotaColumns} />
     <div class="list-divider" aria-hidden="true"></div>
   {/if}
   <div id="list" bind:this={listEl}>

@@ -207,3 +207,47 @@ export function quotaColors(_windows: readonly QuotaWindow[], now: number): (win
     return HEADROOM_COLORS.normal;
   };
 }
+
+export function accountHosts(
+  byHost: Readonly<Record<string, Quotas>> | undefined,
+  account: QuotaAccount | null,
+): string[] {
+  if (!byHost || !account) return [];
+  return Object.entries(byHost)
+    .filter(([, snapshot]) => snapshot.accounts.some((a) => a.id === account.id))
+    .map(([host]) => host)
+    .sort((a, b) => a.localeCompare(b));
+}
+
+export function paceLabel(window: QuotaWindow, now: number): string {
+  const score = quotaHeadroom(window, now);
+  if (score === null) return '';
+  if (score < 0.8) return 'fast';
+  if (score > 1.25) return 'plenty';
+  return 'on pace';
+}
+
+export function formatRelativeAge(updatedAt: number, now: number): string {
+  if (updatedAt <= 0) return 'never';
+  const secs = Math.max(0, Math.floor((now - updatedAt) / 1000));
+  if (secs < 60) return 'just now';
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+export function formatResetFull(seconds: number | null, now: number): string {
+  if (seconds === null) return 'reset unknown';
+  const diffMs = seconds * 1000 - now;
+  if (diffMs <= 0) return 'expired';
+  const totalMins = Math.ceil(diffMs / 60_000);
+  if (totalMins < 60) return `in ${totalMins}m`;
+  const totalHours = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  if (totalHours < 48) return remMins > 0 ? `in ${totalHours}h ${remMins}m` : `in ${totalHours}h`;
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return remHours > 0 ? `in ${days}d ${remHours}h` : `in ${days}d`;
+}
