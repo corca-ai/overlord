@@ -10,6 +10,7 @@
   import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
   import { baseName, fileQuery, PREVIEW_DOC_EXT, previewScrolls, type SaveResult, type Shown } from './files';
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
+  import { attachMarkdownInspect } from './md-inspect';
   import type { EditorHandle } from './cm-editor';
   import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
   import ExtPreviewFrame from './ExtPreviewFrame.svelte';
@@ -36,7 +37,7 @@
   let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
   let copied = $state(''), previewing = $state(false), draft = $state(''), savedText = $state(''), saving = $state(false), saveState = $state('');
   let etag = $state(''), conflict = $state(false), confirmDiscard = $state(false), headerHidden = $state(false), iframeRestoring = $state(false);
-  let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), inspectRefocus = false;
+  let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false;
   let localEditor: EditorHandle | null = null;
   let zoom = $state.raw<Zoom>(FIT), copyTimer: ReturnType<typeof setTimeout> | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
   let caps = $state.raw<Capabilities | null>(null), userToggledPreview = false;
@@ -63,6 +64,7 @@
   // Not before the text has arrived: the place a document was left at is restored when its body mounts, which needs the text to scroll.
   const rendered = $derived(!extRendered && shown.view === 'markdown' && ready && previewing && draft ? parseMarkdown(draft) : null);
   const htmlRendered = $derived(!extRendered && shown.view === 'html' && ready && previewing);
+  const canInspect = $derived(htmlRendered || rendered !== null);
   const htmlSrcdoc = $derived(htmlRendered && (dirty || !shown.tabUrl) ? injectInspectShim(draft) : '');
   const textual = $derived(ready && shown.view !== 'image' && shown.view !== 'pdf' && !htmlRendered);
   const touch = isCoarsePointer();
@@ -130,12 +132,18 @@
     await openResolvedFile(path, line, fallbackCwd);
   }
   function setInspect(next: boolean, fromTerminal = false): void {
-    if (!htmlRendered) { inspecting = false; return; }
+    if (!canInspect) { inspecting = false; return; }
     if (next) inspectRefocus = fromTerminal || document.activeElement?.id === 'terminal-input';
     inspecting = next;
-    try { htmlFrame?.contentWindow?.postMessage({ overlordInspect: next }, '*'); } catch { /* ignore */ }
+    if (htmlRendered) {
+      try { htmlFrame?.contentWindow?.postMessage({ overlordInspect: next }, '*'); } catch { /* ignore */ }
+    }
   }
-  $effect(() => { if (!htmlRendered) inspecting = false; });
+  $effect(() => { if (!canInspect) inspecting = false; });
+  $effect(() => {
+    if (!inspecting || !rendered || !mdArticle) return;
+    return attachMarkdownInspect(mdArticle, (pick) => { handleInspectPick(pick); });
+  });
   $effect(() => { oneditmode?.(editing); return () => { oneditmode?.(false); }; });
   $effect(() => {
     const stopEsc = onEscapeCapture((e) => {
@@ -152,7 +160,7 @@
       requestClose();
     });
     const onInspectKey = (e: KeyboardEvent): void => {
-      if (!active || !htmlRendered) return;
+      if (!active || !canInspect) return;
       if (e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         e.stopPropagation();
@@ -419,7 +427,7 @@
     <div class="file-body">
       {#if !dirty && shown.tabUrl}<iframe bind:this={htmlFrame} src={shown.tabUrl} title={shown.title} style:opacity={iframeRestoring ? 0 : undefined} onload={(e) => { restoreIframeScroll(e.currentTarget); if (inspecting) setInspect(true); }}></iframe>{:else}<iframe bind:this={htmlFrame} sandbox="allow-scripts" srcdoc={htmlSrcdoc} title={shown.title} onload={() => { if (inspecting) setInspect(true); }}></iframe>{/if}
     </div>
-  {:else if rendered}<div class="file-body" use:restoreScroll onscroll={onBodyScroll}><article class="markdown">{@render blocks(rendered)}</article></div>
+  {:else if rendered}<div class="file-body" use:restoreScroll onscroll={onBodyScroll}><article class="markdown" bind:this={mdArticle}>{@render blocks(rendered)}</article></div>
   {:else if showCode}
     <div class="file-body editor" role="presentation" onpointerdown={() => { if (touch && editable) onvkbopen?.(); }} use:mountEditor>
       {#if editorLoading}<p class="editor-status" role="status">Loading editor…</p>{/if}
@@ -446,8 +454,8 @@
   {/if}
   <footer>
     <div class="file-actions">
-      {#if htmlRendered}
-        <button type="button" class="icon-btn" class:active={inspecting} aria-pressed={inspecting} aria-label="Select HTML element" title="Select HTML element (⌘⇧I)" onclick={() => { setInspect(!inspecting); }}>
+      {#if canInspect}
+        <button type="button" class="icon-btn" class:active={inspecting} aria-pressed={inspecting} aria-label="Select element" title="Select element (⌘⇧I)" onclick={() => { setInspect(!inspecting); }}>
           {#if copied === 'inspect'}
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
           {:else}

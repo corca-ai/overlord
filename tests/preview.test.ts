@@ -15,6 +15,7 @@ import { parseInline, parseMarkdown, type Block, type Inline } from '../web/src/
 import { fileTarget, wikilinkPath } from '../web/src/markdown-inline';
 import { renderMathSvg } from '../web/src/md-render';
 import { formatPickedElement, injectInspectShim, parseInspectPick, relativePath } from '../web/src/html-inspect';
+import { markdownElementSelector } from '../web/src/md-inspect';
 import { loadLanguage } from '../web/src/cm-languages';
 
 test("the host's answer about a file is read strictly", () => {
@@ -370,4 +371,50 @@ test('code editor language loader covers shell, config, diff, and major source f
     assert.equal((await loadLanguage(path)).length, 1, `expected language for ${path}`);
   }
   assert.equal((await loadLanguage('notes.unknownext')).length, 0);
+});
+
+test('markdownElementSelector prefixes elements with their nearest heading section', () => {
+  interface FakeEl {
+    tagName: string;
+    textContent: string;
+    classList: { contains: (c: string) => boolean };
+    parentElement: FakeEl | null;
+    previousElementSibling: FakeEl | null;
+    children: FakeEl[];
+  }
+  const make = (tag: string, textContent = '', classes: string[] = []): FakeEl => ({
+    tagName: tag.toUpperCase(),
+    textContent,
+    classList: { contains: (c: string) => classes.includes(c) },
+    parentElement: null,
+    previousElementSibling: null,
+    children: [],
+  });
+  const append = (parent: FakeEl, child: FakeEl): FakeEl => {
+    child.parentElement = parent;
+    child.previousElementSibling = parent.children.at(-1) ?? null;
+    parent.children.push(child);
+    return child;
+  };
+
+  const article = make('article');
+  const h2 = append(article, make('h2', 'Core invariants'));
+  const ul = append(article, make('ul'));
+  append(ul, make('li', 'First'));
+  const li2 = append(ul, make('li', 'Second'));
+  const tblWrap = append(article, make('div', '', ['table']));
+  const table = append(tblWrap, make('table'));
+  const tbody = append(table, make('tbody'));
+  const tr = append(tbody, make('tr'));
+  const td = append(tr, make('td', 'cell'));
+
+  assert.equal(markdownElementSelector(h2 as unknown as Element, article as unknown as Element), '## Core invariants');
+  assert.equal(
+    markdownElementSelector(li2 as unknown as Element, article as unknown as Element),
+    '## Core invariants > ul > li:nth-of-type(2)',
+  );
+  assert.equal(
+    markdownElementSelector(td as unknown as Element, article as unknown as Element),
+    '## Core invariants > table > tbody > tr > td',
+  );
 });
