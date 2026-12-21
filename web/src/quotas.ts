@@ -130,14 +130,17 @@ export function quotaRows(snapshots: readonly Quotas[], now = Date.now()): Quota
   // Prefer fresh successful readings when the same subscription is logged in on several hosts.
   return QUOTA_PROVIDERS.flatMap((spec) => providerQuotaRows(accounts, spec, compare));
 }
+function formatSingleDecimal(value: number, unit: 'h' | 'd', ceil = false): string {
+  const tenths = ceil ? Math.ceil(value * 10) : Math.floor(value * 10);
+  if (tenths < 100) return `${(tenths / 10).toFixed(1)}${unit}`;
+  return `${ceil ? Math.ceil(value) : Math.floor(value)}${unit}`;
+}
 export function resetIn(seconds: number | null, now: number): string {
   if (seconds === null) return '–';
   const hours = Math.max(0, (seconds * 1000 - now) / 3600000);
-  return hours <= 2
-    ? `${Math.ceil(hours * 60)}m`
-    : hours <= 48
-      ? `${Math.floor(hours)}h`
-      : `${Math.floor(hours / 24)}d`;
+  if (hours <= 2) return `${Math.ceil(hours * 60)}m`;
+  if (hours <= 48) return formatSingleDecimal(hours, 'h');
+  return formatSingleDecimal(hours / 24, 'd');
 }
 export function quotaSummary(a: QuotaAccount | null, now: number): string {
   if (!a) return 'not connected';
@@ -148,7 +151,8 @@ export function quotaSummary(a: QuotaAccount | null, now: number): string {
 export function expiresIn(seconds: number | null, now: number): string {
   if (seconds === null) return '–';
   const hours = Math.max(0, (seconds * 1000 - now) / 3600000);
-  return hours <= 72 ? `${Math.ceil(hours)}h` : `${Math.floor(hours / 24)}d`;
+  if (hours <= 72) return formatSingleDecimal(hours, 'h', true);
+  return formatSingleDecimal(hours / 24, 'd');
 }
 export function quotaWindow(a: QuotaAccount | null, label: string, now: number): QuotaWindow | null {
   return (

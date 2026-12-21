@@ -145,8 +145,8 @@ test('each banked reset retains its own expiry; 72 hours is included in hour dis
   const a = snapshot([{ ...account('one'), banked_expiries: [expiry(24), expiry(240)] }]).accounts[0]!;
   assert.equal(bankedText(a, now), '24h, 10d');
   assert.equal(expiresIn(expiry(72), now), '72h');
-  assert.equal(expiresIn(expiry(72) + 1, now), '3d');
-  assert.equal(expiresIn(expiry(1.1), now), '2h');
+  assert.equal(expiresIn(expiry(72) + 1, now), '3.0d');
+  assert.equal(expiresIn(expiry(1.1), now), '1.1h');
   assert.equal(expiresIn(null, now), '–');
   assert.equal(bankedText({ ...a, bankedExpiries: [null, expiry(240)] }, now), '–, 10d');
   assert.equal(bankedText({ ...a, bankedExpiries: [] }, now), '–');
@@ -188,9 +188,12 @@ test('unknown banked resets stay unknown and expired windows are never shown as 
 test('reset countdown uses minutes through two hours and hours through two days', () => {
   const after = (hours: number) => now / 1000 + hours * 3600;
   assert.equal(resetIn(after(2), now), '120m');
-  assert.equal(resetIn(after(2) + 1, now), '2h');
+  assert.equal(resetIn(after(2) + 1, now), '2.0h');
+  assert.equal(resetIn(after(5.25), now), '5.2h');
   assert.equal(resetIn(after(48), now), '48h');
-  assert.equal(resetIn(after(48) + 1, now), '2d');
+  assert.equal(resetIn(after(48) + 1, now), '2.0d');
+  assert.equal(resetIn(after(84), now), '3.5d');
+  assert.equal(resetIn(after(240), now), '10d');
   assert.equal(resetIn(now / 1000 - 1, now), '0m');
   assert.equal(expiresIn(after(60), now), '60h');
 });
