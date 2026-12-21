@@ -245,6 +245,12 @@ function tryLinkOrImage(ctx: InlineCtx, i: number): number {
   return end + 1;
 }
 
+function tryHtmlComment(source: string, i: number, budget: Budget): number {
+  if (!source.startsWith('<!--', i)) return -1;
+  const end = budget.find(source, '-->', i + 4);
+  return end >= 0 ? end + 3 : -1;
+}
+
 function tryAutolink(source: string, i: number, push: (node: Inline) => void): number {
   if (!source.startsWith('<http', i)) return -1;
   const auto = /^<(https?:\/\/[^\s<>]+)>/.exec(source.slice(i, i + 2100)),
@@ -335,7 +341,11 @@ function tryInlineToken(ctx: InlineCtx, i: number, char: string): number {
     if (wiki >= 0) return wiki;
   }
   if (char === '!' || char === '[') return tryLinkOrImage(ctx, i);
-  if (char === '<') return tryAutolink(source, i, push);
+  if (char === '<') {
+    const comment = tryHtmlComment(source, i, budget);
+    if (comment >= 0) return comment;
+    return tryAutolink(source, i, push);
+  }
   if (char === 'h') return tryBareUrl(source, i, push);
   return -1;
 }

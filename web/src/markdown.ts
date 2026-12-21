@@ -28,6 +28,7 @@ const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(?:\s+(.*)|\s*)$/;
 const QUOTE = /^ {0,3}>\s?/;
+const HTML_COMMENT = /^ {0,3}<!--/;
 const divider = (line: string): boolean =>
   line
     .trim()
@@ -75,7 +76,24 @@ const startsBlock = (line: string): boolean =>
   HEADING.test(line) ||
   RULE.test(line) ||
   QUOTE.test(line) ||
-  ITEM.test(line);
+  ITEM.test(line) ||
+  isStandaloneComment(line);
+
+function isStandaloneComment(line: string): boolean {
+  if (!HTML_COMMENT.test(line)) return false;
+  const close = line.indexOf('-->', line.indexOf('<!--') + 4);
+  return close < 0 || !line.slice(close + 3).trim();
+}
+
+function skipHtmlComment(lines: readonly string[], start: number): number {
+  const first = lines[start]!;
+  const open = first.indexOf('<!--') + 4;
+  if (first.indexOf('-->', open) >= 0) return start + 1;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i]!.includes('-->')) return i + 1;
+  }
+  return lines.length;
+}
 
 function readMathBlock(
   lines: readonly string[],
@@ -269,6 +287,10 @@ function parseBlocks(lines: readonly string[], budget: Budget, depth: number): B
     budget.node();
     if (!lines[i]!.trim()) {
       i++;
+      continue;
+    }
+    if (isStandaloneComment(lines[i]!)) {
+      i = skipHtmlComment(lines, i);
       continue;
     }
     const { block, next } = parseBlockAt(lines, i, budget, depth);

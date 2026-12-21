@@ -213,6 +213,13 @@ test('blocks: headings, paragraphs, code, rules and quotes', () => {
     md('<div onclick="x()">\n<script>alert(1)</script>\n</div>'),
     '<p><div onclick="x()"> <script>alert(1)</script> </div>',
   );
+  assert.equal(
+    md(
+      'before\n\n<!-- hidden block -->\n\n<!--\nmulti-line\ncomment\n-->\n\na<!-- inline -->b\n\n```html\n<!-- kept in code -->\n```',
+    ),
+    '<p>before<p>ab<pre html><!-- kept in code -->',
+  );
+  assert.equal(text('hi <!-- note -->there and `<!-- code -->`'), 'hi there and <code><!-- code --></code>');
   assert.equal(md(''), '');
   assert.equal(md('\n\n  \n'), '');
 });
