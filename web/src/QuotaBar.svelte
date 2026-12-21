@@ -14,7 +14,7 @@
  const color=$derived(quotaColors(rows.flatMap(row=>periods.flatMap(period=>{const window=quotaWindow(row.account,period,now);return window?[window]:[];})),now));
  let expandedKey=$state('');
  function toggle(key:string):void {expandedKey=expandedKey===key?'':key;}
- function splitUnit(text:string):[string,string] {const m=/^(.*?)([mhd])$/.exec(text);return m?[m[1]!,m[2]!]:[text,''];}
+ function splitMetric(text:string):[string,string,string] {const m=/^(\d+)(\.\d+)?([mhd])$/.exec(text);return m?[m[1]!,m[2]??'',m[3]!]:[text,'',''];}
  // The daemon collects every 10 minutes and the page asks every 10: healthy data is up to 20 minutes old.
  function stale(a:QuotaAccount|null):boolean {return a!==null&&(!!a.error||now-a.updatedAt>25*60*1000);}
  function details(a:QuotaAccount|null):string {
@@ -22,7 +22,7 @@
   return [a.windows.map(w=>`${w.label}: ${w.remaining}% remaining; reset ${w.resetsAt===null?'unknown':new Date(w.resetsAt*1000).toLocaleString()}`).join('\n'),a.banked===null?'':`Banked resets: ${bankedText(a,now)}\n${a.bankedExpiries.map((t,i)=>`${i+1}: ${t===null?'expiry unknown':new Date(t*1000).toLocaleString()}`).join('\n')}`,`Updated ${new Date(a.updatedAt).toLocaleString()}`,a.error].filter(Boolean).join('\n');
  }
 </script>
-{#snippet metric(text:string)}{@const [num,unit]=splitUnit(text)}{num}{#if unit}<span class="unit">{unit}</span>{/if}{/snippet}
+{#snippet metric(text:string)}{@const [whole,frac,unit]=splitMetric(text)}{whole}{#if frac}<span class="frac">{frac}</span>{/if}{#if unit}<span class="unit">{unit}</span>{/if}{/snippet}
 <div class="quotas" style:--quota-columns={columns||null} aria-label="Subscription quotas: remaining percent and time until reset; individual banked reset expiry times">
  <div class="quota headings" aria-hidden="true"><span></span><span>5h</span><span>7d</span><span>month</span><span class="banked">banked</span></div>
  {#each rows as row (row.key)}
@@ -44,7 +44,7 @@
  {/each}
 </div>
 <style>
- .quotas { flex:none; padding:6px calc(var(--sr) + 7px) 8px calc(var(--sl) + 8px); color:var(--dim); font-family:var(--mono); font-size:calc(12px * var(--ui-scale, 1)); line-height:calc(20px * var(--ui-scale, 1)); }
+ .quotas { flex:none; padding:6px calc(var(--sr) + 7px) 8px calc(var(--sl) + 8px); color:var(--dim); font-family:-apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',sans-serif; font-variant-numeric:tabular-nums; font-size:calc(11px * var(--ui-scale, 1)); line-height:calc(20px * var(--ui-scale, 1)); }
  /* Label spans host+dirname; 5h, 7d, month, banked divide the message column into 4 equal tracks. */
  .quota { display:grid; grid-template-columns:var(--quota-columns,110px repeat(4,minmax(0,1fr))); min-width:0; white-space:nowrap; }
  .quota-row { width:100%; padding:1px 0; border-radius:5px; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
@@ -53,9 +53,10 @@
  .headings { font-size:calc(11px * var(--ui-scale, 1)); }
  .label { display:flex; align-items:center; gap:6px; min-width:0; padding-right:9px; color:var(--fg); }
  .name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:calc(11px * var(--ui-scale, 1)); color:var(--fg-muted); }
- .window { display:flex; gap:3px; min-width:0; padding-right:4px; align-items:baseline; overflow:hidden; font-size:calc(12px * var(--ui-scale, 1)); }
+ .window { display:flex; gap:3px; min-width:0; padding-right:4px; align-items:baseline; overflow:hidden; font-size:calc(11px * var(--ui-scale, 1)); }
  .pie { display:inline-block; flex:0 0 calc(11px * var(--ui-scale, 1)); width:calc(11px * var(--ui-scale, 1)); height:calc(11px * var(--ui-scale, 1)); border-radius:50%; align-self:center; background:conic-gradient(currentColor var(--remaining),oklch(0.57 0.010 250 / 0.19) 0); box-shadow:inset 0 0 0 .5px currentColor; transition:color .3s linear; }
  .reset { margin-left:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+ .frac { font-size:0.72em; letter-spacing:-0.04em; opacity:0.9; }
  .unit { margin-left:1px; font-size:0.82em; opacity:0.82; }
  .quota > .unavailable { grid-column:2 / 5; min-width:0; overflow:hidden; text-overflow:ellipsis; }
  .quota > .banked { grid-column:5; min-width:0; overflow:hidden; text-overflow:ellipsis; }
