@@ -1030,10 +1030,11 @@ body.split-resizing iframe {
   background: oklch(0 0 0 / 0.2);
 }
 .markdown hr {
-  width: 48px;
+  width: 100%;
+  height: 0;
   border: 0;
-  border-top: 1px solid oklch(0.32 0.008 250 / 0.55);
-  margin: 2.8em auto;
+  border-top: 1px solid oklch(0.45 0.012 250 / 0.7);
+  margin: 1.8em 0;
 }
 .markdown blockquote {
   padding: 0.1em 0 0.1em 1.2em;

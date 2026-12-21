@@ -37,7 +37,7 @@
   let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
   let copied = $state(''), previewing = $state(false), draft = $state(''), savedText = $state(''), saving = $state(false), saveState = $state('');
   let etag = $state(''), conflict = $state(false), confirmDiscard = $state(false), headerHidden = $state(false), iframeRestoring = $state(false);
-  let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false;
+  let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false, reloadNonce = $state(0);
   let localEditor: EditorHandle | null = null;
   let zoom = $state.raw<Zoom>(FIT), copyTimer: ReturnType<typeof setTimeout> | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
   let caps = $state.raw<Capabilities | null>(null), userToggledPreview = false;
@@ -220,7 +220,12 @@
   }
   async function reloadFromDisk(): Promise<void> {
     const path = shown.path;
-    if (!onreload || !path || saving) return;
+    if (!path || saving) return;
+    if (shown.view === 'image' || shown.view === 'pdf') {
+      await onopenfile?.(path);
+      return;
+    }
+    if (!onreload) return;
     saving = true; saveState = 'Reloading…';
     try {
       const fresh = await onreload(path);
@@ -230,6 +235,7 @@
       etag = fresh.etag;
       conflict = false; confirmDiscard = false;
       localEditor?.setValue(fresh.text);
+      reloadNonce += 1;
       flashSaveState('Reloaded');
     } catch (e: unknown) {
       if (shown.path === path) saveState = e instanceof Error ? e.message : 'Reload failed';
@@ -425,7 +431,9 @@
   {:else if shown.view === 'pdf'}<div class="file-body"><iframe src={shown.src} title={shown.title}></iframe></div>
   {:else if htmlRendered}
     <div class="file-body">
-      {#if !dirty && shown.tabUrl}<iframe bind:this={htmlFrame} src={shown.tabUrl} title={shown.title} style:opacity={iframeRestoring ? 0 : undefined} onload={(e) => { restoreIframeScroll(e.currentTarget); if (inspecting) setInspect(true); }}></iframe>{:else}<iframe bind:this={htmlFrame} sandbox="allow-scripts" srcdoc={htmlSrcdoc} title={shown.title} onload={() => { if (inspecting) setInspect(true); }}></iframe>{/if}
+      {#key reloadNonce}
+        {#if !dirty && shown.tabUrl}<iframe bind:this={htmlFrame} src={shown.tabUrl} title={shown.title} style:opacity={iframeRestoring ? 0 : undefined} onload={(e) => { restoreIframeScroll(e.currentTarget); if (inspecting) setInspect(true); }}></iframe>{:else}<iframe bind:this={htmlFrame} sandbox="allow-scripts" srcdoc={htmlSrcdoc} title={shown.title} onload={() => { if (inspecting) setInspect(true); }}></iframe>{/if}
+      {/key}
     </div>
   {:else if rendered}<div class="file-body" use:restoreScroll onscroll={onBodyScroll}><article class="markdown" bind:this={mdArticle}>{@render blocks(rendered)}</article></div>
   {:else if showCode}
@@ -493,6 +501,11 @@
           {:else}
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
           {/if}
+        </button>
+      {/if}
+      {#if shown.path && (onreload || ((shown.view === 'image' || shown.view === 'pdf') && onopenfile))}
+        <button type="button" class="icon-btn" disabled={saving} aria-label="Refresh" title="Refresh" onclick={() => { void reloadFromDisk(); }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
         </button>
       {/if}
       {#if shown.src && !editable}
