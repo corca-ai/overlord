@@ -46,13 +46,18 @@ fn cell(addr: SocketAddr) -> String {
     format!("{ip}:{:04X}", addr.port())
 }
 
+/// The state column of a connected socket. A closing one, such as TIME_WAIT, shows uid 0
+/// whatever user owned it, and must not answer for a new connection that reuses its address.
+const ESTABLISHED: &str = "01";
+
 /// Uid owning the socket connected from `client` to our port. Anything but
 /// exactly one such socket is no answer.
 fn owner(table: &str, client: SocketAddr, port: u16) -> Option<u32> {
     let (local, remote) = (cell(client), format!(":{port:04X}"));
     let mut found = table.lines().filter_map(|line| {
         let fields: Vec<&str> = line.split_ascii_whitespace().collect();
-        (fields.len() > 7 && fields[1] == local && fields[2].ends_with(&remote)).then(|| fields[7].parse::<u32>().ok())
+        (fields.len() > 7 && fields[1] == local && fields[2].ends_with(&remote) && fields[3] == ESTABLISHED)
+            .then(|| fields[7].parse::<u32>().ok())
     });
     match (found.next(), found.next()) {
         (Some(uid), None) => uid,
@@ -209,6 +214,13 @@ mod tests {
         assert_eq!(owner(TABLE, client(50003), 7390), None, "two candidates are no answer");
         assert_eq!(owner(TABLE, client(50009), 7390), None);
         assert_eq!(owner("", client(50000), 7390), None);
+        let closing =
+            "   0: 0100007F:C35A 0100007F:1CDE 06 00000000:00000000 00:00000000 00000000     0        0 9 1 0 0 0";
+        assert_eq!(
+            owner(closing, client(50010), 7390),
+            None,
+            "TIME_WAIT answers for no user"
+        );
         let v6 = "   0: 00000000000000000000000001000000:C350 00000000000000000000000001000000:1CDE 01 00000000:00000000 00:00000000 00000000  1001        0 8 1 0 0 0";
         assert_eq!(owner(v6, "[::1]:50000".parse().unwrap(), 7390), Some(1001));
     }
