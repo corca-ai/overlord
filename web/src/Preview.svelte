@@ -37,7 +37,7 @@
   let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
   let copied = $state(''), previewing = $state(false), draft = $state(''), savedText = $state(''), saving = $state(false), saveState = $state('');
   let etag = $state(''), conflict = $state(false), confirmDiscard = $state(false), headerHidden = $state(false), iframeRestoring = $state(false);
-  let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false, reloadNonce = $state(0);
+  let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false, reloadNonce = $state(Date.now());
   let localEditor: EditorHandle | null = null;
   let zoom = $state.raw<Zoom>(FIT), copyTimer: ReturnType<typeof setTimeout> | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
   let caps = $state.raw<Capabilities | null>(null), userToggledPreview = false;
@@ -83,6 +83,7 @@
       conflict = false;
       confirmDiscard = false;
       inspecting = false;
+      reloadNonce = Date.now();
       const savedY = shown.path ? (previewScrolls.get(`${shown.path}|${previewing ? 'p' : 'e'}`) ?? 0) : 0;
       headerHidden = savedY > 8;
       iframeRestoring = shown.view === 'html' && previewing && savedY > 0;
@@ -113,7 +114,9 @@
     if (external) return src;
     if (!pane) return null;
     const resolved = resolveLinkPath(src, true);
-    return resolved ? hostUrl + fileQuery(pane, resolved) : null;
+    if (!resolved) return null;
+    const bust = reloadNonce ? `&r=${reloadNonce}` : '';
+    return hostUrl + fileQuery(pane, resolved) + bust;
   };
   async function openResolvedFile(path: string, line = 0, fallbackCwd = false): Promise<void> {
     if (dirty) { confirmDiscard = true; return; }
@@ -235,7 +238,7 @@
       etag = fresh.etag;
       conflict = false; confirmDiscard = false;
       localEditor?.setValue(fresh.text);
-      reloadNonce += 1;
+      reloadNonce = Date.now();
       flashSaveState('Reloaded');
     } catch (e: unknown) {
       if (shown.path === path) saveState = e instanceof Error ? e.message : 'Reload failed';
@@ -477,7 +480,7 @@
         </button>
       {/if}
       {#if canTogglePreview}
-        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={previewing ? 'Edit' : 'Preview'} title={previewing ? 'Edit' : 'Preview'} onclick={() => { userToggledPreview = true; previewing = !previewing; headerHidden = false; onpreviewchange?.(previewing); }}>
+        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={previewing ? 'Edit' : 'Preview'} title={previewing ? 'Edit' : 'Preview'} onclick={() => { userToggledPreview = true; previewing = !previewing; if (previewing) reloadNonce = Date.now(); headerHidden = false; onpreviewchange?.(previewing); }}>
           {#if previewing}
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
           {:else}
