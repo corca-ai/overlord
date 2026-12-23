@@ -98,7 +98,10 @@ deploy_one() {
   bin=$2
   if [ "$host" = "$LOCAL_HOST" ]; then
     mkdir -p "$HOME/.local/bin"
-    install -m 755 "$bin" "$HOME/.local/bin/overlord"
+    # A new file, never the running one written over: macOS refuses to start a binary whose file
+    # changed under a signature it has already checked.
+    tmp=$(mktemp "$HOME/.local/bin/overlord.XXXXXX")
+    { cp "$bin" "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$HOME/.local/bin/overlord"; } || { rm -f "$tmp"; return 1; }
     restart_service "$LABEL"
     echo "[$host] deployed (local)"
   else
