@@ -259,6 +259,18 @@ export function resolveSafeOpenPath(requested: string, currentFile: string, cwd:
   return resolved;
 }
 
+/** The files that `target`, written in the document `currentFile`, may name, likeliest first: beside the
+ *  document, even one outside `cwd`; then, with `fromCwd`, under `cwd`, because notes kept elsewhere also
+ *  name files of the project. Only the host knows which of them exists. */
+export function linkedPaths(target: string, currentFile: string, cwd: string, fromCwd = false): string[] {
+  const dir = currentFile.slice(0, Math.max(0, currentFile.lastIndexOf('/')));
+  const beside =
+    resolveSafeOpenPath(target, currentFile, cwd) ??
+    (currentFile ? resolveSafeOpenPath(target, currentFile, dir) : null);
+  const under = fromCwd && cwd ? resolveSafeOpenPath(target, `${cwd.replace(/\/+$/, '')}/_`, cwd) : null;
+  return [...new Set([beside, under])].filter((path) => path !== null);
+}
+
 export type PreviewerMessage =
   | { type: 'ready' }
   | { type: 'copy'; text: string }

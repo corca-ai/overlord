@@ -13,9 +13,10 @@
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import { attachMarkdownInspect } from './md-inspect';
   import type { EditorHandle } from './cm-editor';
-  import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
+  import { findPreviewerExtension, getHostCapabilities, linkedPaths, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
   import PanelExpand from './PanelExpand.svelte';
   import ExtPreviewFrame from './ExtPreviewFrame.svelte';
+  import MdImage from './MdImage.svelte';
   import { fileSearch } from './route';
   interface Props {
     shown: Shown;
@@ -107,28 +108,16 @@
     const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
     if (safe) onopenfile?.(safe, previewing);
   }
-  const parentDirOf = (p: string): string => {
-    const idx = p.lastIndexOf('/');
-    return idx > 0 ? p.slice(0, idx) : '';
-  };
-  const resolveLinkPath = (path: string, fallbackCwd = false): string | null =>
-    resolveSafeOpenPath(path, shown.path, cwd) ??
-    (fallbackCwd && cwd ? resolveSafeOpenPath(path, `${cwd.replace(/\/+$/, '')}/_`, cwd) : null) ??
-    (shown.path ? resolveSafeOpenPath(path, shown.path, parentDirOf(shown.path)) : null);
-  const mdImageUrl = (src: string, external: boolean): string | null => {
-    if (external) return src;
-    if (!pane) return null;
-    const resolved = resolveLinkPath(src, true);
-    if (!resolved) return null;
-    const bust = reloadNonce ? `&r=${reloadNonce}` : '';
-    return hostUrl + fileQuery(pane, resolved) + bust;
-  };
+  const mdImageUrl = (path: string): string => `${hostUrl}${fileQuery(pane, path)}&r=${reloadNonce}`;
   async function openResolvedFile(path: string, line = 0, fallbackCwd = false): Promise<void> {
     if (dirty) { confirmDiscard = true; return; }
-    const safe = resolveLinkPath(path, fallbackCwd);
-    if (!safe) { flashSaveState('Outside this project', 2000); return; }
-    const found = await onopenfile?.(safe, line === 0 && PREVIEW_DOC_EXT.test(safe) ? previewing : undefined, line);
-    if (found === false) flashSaveState(`Not found: ${baseName(safe)}`, 2000);
+    const paths = linkedPaths(path, shown.path, cwd, fallbackCwd);
+    if (!paths.length) { flashSaveState('Outside this project', 2000); return; }
+    for (const safe of paths) {
+      const found = await onopenfile?.(safe, line === 0 && PREVIEW_DOC_EXT.test(safe) ? previewing : undefined, line);
+      if (found !== false) return;
+    }
+    flashSaveState(`Not found: ${baseName(paths[0]!)}`, 2000);
   }
   function openWikilink(target: string): void {
     void openResolvedFile(wikilinkPath(target), 0, true);
@@ -183,7 +172,7 @@
   });
   /** The address of a linked file beside the one shown: the same page with another `?file=`, so the link also opens in a tab of its own. */
   const fileHref = (path: string, line: number, fallbackCwd = false): string | undefined => {
-    const safe = resolveLinkPath(path, fallbackCwd);
+    const safe = linkedPaths(path, shown.path, cwd, fallbackCwd)[0];
     return safe ? `?${fileSearch({ path: safe, line, preview: line === 0 && PREVIEW_DOC_EXT.test(safe) })}` : undefined;
   };
   const scrollKey = (): string => (shown.path ? `${shown.path}|${previewing ? 'p' : 'e'}` : '');
@@ -407,7 +396,7 @@
   }
 </script>
 
-{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { void openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'image'}{@const imgUrl = mdImageUrl(n.src, n.external)}{#if imgUrl && !n.external}<a class="md-img-link" href={fileHref(n.src, 0, true)} title={n.alt || n.src} onclick={(e) => { void openFileLink(e, n.src, 0, true); }}><img class="md-img" src={imgUrl} alt={n.alt} loading="lazy" /></a>{:else if imgUrl}<img class="md-img" src={imgUrl} alt={n.alt} loading="lazy" referrerpolicy="no-referrer" />{:else}{n.alt ? `[${n.alt}]` : '[image]'}{/if}{:else if n.t === 'wikilink'}<a class="md-wikilink" href={fileHref(wikilinkPath(n.target), 0, true)} title={wikilinkPath(n.target)} onclick={(e) => { void openFileLink(e, wikilinkPath(n.target), 0, true); }}>{n.label}</a>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
+{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { void openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'image'}{@const paths = n.external || !pane ? [] : linkedPaths(n.src, shown.path, cwd, true)}{#if paths.length}<MdImage {paths} alt={n.alt} title={n.alt || n.src} srcOf={mdImageUrl} hrefOf={(path) => fileHref(path, 0)} onopen={(e, path) => { void openFileLink(e, path, 0); }} />{:else if n.external}<img class="md-img" src={n.src} alt={n.alt} loading="lazy" referrerpolicy="no-referrer" />{:else}{n.alt ? `[${n.alt}]` : '[image]'}{/if}{:else if n.t === 'wikilink'}<a class="md-wikilink" href={fileHref(wikilinkPath(n.target), 0, true)} title={wikilinkPath(n.target)} onclick={(e) => { void openFileLink(e, wikilinkPath(n.target), 0, true); }}>{n.label}</a>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
 {#snippet items(list: Item[])}{#each list as item}<li class:task={item.checked !== null}>{#if item.checked !== null}<input type="checkbox" checked={item.checked} disabled />{/if}{@render blocks(item.c)}</li>{/each}{/snippet}
 {#snippet blocks(list: Block[])}{#each list as b}
   {#if b.t === 'heading'}<svelte:element this={'h' + b.level}>{@render inlines(b.c)}</svelte:element>

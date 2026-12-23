@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   findPreviewerExtension,
+  linkedPaths,
   matchGlob,
   parseCapabilities,
   parsePreviewerMessage,
@@ -107,6 +108,29 @@ test('resolveSafeOpenPath resolves relative paths and confines to cwd', () => {
   assert.equal(resolveSafeOpenPath('/etc/passwd', '/work/proj/data/a.csv', '/work/proj'), null);
   assert.equal(resolveSafeOpenPath('~/.ssh/id_rsa', '/work/proj/data/a.csv', '/work/proj'), null);
   assert.equal(resolveSafeOpenPath('', '/work/proj/data/a.csv', '/work/proj'), null);
+});
+
+test('linkedPaths looks beside the document before the working directory', () => {
+  const doc = '/work/other/docs/Report.md',
+    cwd = '/work/proj';
+  // A document outside the working directory: its own images come first, the project's second.
+  assert.deepEqual(linkedPaths('img/a.svg', doc, cwd, true), ['/work/other/docs/img/a.svg', '/work/proj/img/a.svg']);
+  assert.deepEqual(linkedPaths('img/a.svg', doc, cwd), ['/work/other/docs/img/a.svg']);
+  assert.deepEqual(linkedPaths('img/a.svg', '/work/proj/docs/x.md', '/work/proj/', true), [
+    '/work/proj/docs/img/a.svg',
+    '/work/proj/img/a.svg',
+  ]);
+  // The same file twice is one candidate, and a path already resolved stays as it is.
+  assert.deepEqual(linkedPaths('a.svg', '/work/proj/x.md', cwd, true), ['/work/proj/a.svg']);
+  assert.deepEqual(linkedPaths('/work/other/docs/img/a.svg', doc, cwd, true), ['/work/other/docs/img/a.svg']);
+  assert.deepEqual(linkedPaths('/work/proj/img/a.svg', doc, cwd), ['/work/proj/img/a.svg']);
+});
+
+test('linkedPaths names nothing outside both the working directory and the document directory', () => {
+  const doc = '/work/other/docs/Report.md';
+  assert.deepEqual(linkedPaths('../../secret.png', doc, '/work/proj', true), []);
+  assert.deepEqual(linkedPaths('/etc/logo.png', doc, '/work/proj', true), []);
+  assert.deepEqual(linkedPaths('~/logo.png', doc, '/work/proj', true), []);
 });
 
 test('parsePreviewerMessage accepts allowlisted messages and rejects invalid payloads', () => {
