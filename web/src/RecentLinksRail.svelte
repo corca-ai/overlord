@@ -23,11 +23,12 @@
     links: readonly RecentLink[];
     scopeKey?: string;
     aboveVkb?: boolean;
+    onfiles: () => void;
     onopenfile: (path: string) => void;
     oninserttext?: (text: string) => void;
   }
 
-  let { links, scopeKey = '', aboveVkb = false, onopenfile, oninserttext }: Props = $props();
+  let { links, scopeKey = '', aboveVkb = false, onfiles, onopenfile, oninserttext }: Props = $props();
 
   let railEl = $state<HTMLDivElement | null>(null);
   let freshKeys = $state<Set<string>>(new Set());
@@ -123,111 +124,110 @@
   }
 </script>
 
-{#if mergedLinks.length > 0}
-  <div
-    class="recent-links-wrap"
-    role="region"
-    aria-label="Recent files and links"
-    ontouchstart={(e) => {
-      e.stopPropagation();
-    }}
-    onpointerdown={(e) => {
-      e.stopPropagation();
-    }}
-  >
-    {#if menuOpen}
-      <RecentLinksMenu
-        pinned={pinnedLinks}
-        recent={links}
-        {dupBases}
-        onselect={activate}
-        ontogglepin={togglePin}
-        onclose={() => { menuOpen = false; }}
-      />
-    {/if}
-    <div class="recent-links-rail" class:above-vkb={aboveVkb}>
-      <button
-        type="button"
-        class="rail-menu-btn"
-        class:open={menuOpen}
-        aria-label="Search and pin chips"
-        aria-haspopup="dialog"
-        aria-expanded={menuOpen}
-        title="Search & pin chips"
-        onclick={() => { menuOpen = !menuOpen; }}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-        </svg>
-      </button>
-      <div bind:this={railEl} class="recent-links-scroll">
-        {#each mergedLinks as item (itemKey(item))}
-          {@const label = formatChipLabel(item, dupBases)}
-          <button
-            type="button"
-            class="recent-link-chip"
-            class:is-url={item.kind === 'url'}
-            class:is-current={item.currentTurn === true}
-            class:is-pinned={item.pinned}
-            class:is-fresh={freshKeys.has(itemKey(item))}
-            animate:flip={{ duration: MOVE_MS, easing: cubicOut }}
-            title={item.target}
-            onpointerdown={(e) => {
-              if (e.pointerType === 'mouse') e.preventDefault();
-              gesture.start(e, item, label);
-            }}
-            oncontextmenu={(e) => {
-              e.preventDefault();
-              menuOpen = false;
-              ctxMenu = { item, x: e.clientX, y: e.clientY };
-            }}
-            onclick={() => {
-              if (gesture.consumeClick()) return;
-              activate(item);
-            }}
-          >
-            {#if item.pinned}
-              <svg class="pin-ic" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M5.5 2.5h5l-.8 3.6 1.8 1.9v1H8.6v4.5l-.6.7-.6-.7V9H4.5V8l1.8-1.9z" fill="currentColor" />
-              </svg>
-            {:else if item.kind === 'file'}
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
-              </svg>
-            {:else}
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M6.5 9.5 12 4m-3.5 0H12v3.5M10.5 9.5v2.5a1 1 0 0 1-1 1h-5.5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1H6.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            {/if}
-            <span>{label}</span>
-          </button>
-        {/each}
-      </div>
-    </div>
-  </div>
-  {#if dragVisual}
-    <div
-      class="chip-drag-ghost"
-      class:over-drop={dragVisual.overDrop}
-      use:portalToBody
-      style:left="{dragVisual.x}px"
-      style:top="{dragVisual.y}px"
-      aria-hidden="true"
-    >
-      <span>{dragVisual.label}</span>
-      {#if dragVisual.overDrop}<span class="drop-badge">Insert</span>{/if}
-    </div>
-  {/if}
-  {#if ctxMenu}
-    <ChipContextMenu
-      item={ctxMenu.item}
-      x={ctxMenu.x}
-      y={ctxMenu.y}
-      oninsert={insertItem}
+<div
+  class="recent-links-wrap"
+  role="region"
+  aria-label="Recent files and links"
+  ontouchstart={(e) => {
+    e.stopPropagation();
+  }}
+  onpointerdown={(e) => {
+    e.stopPropagation();
+  }}
+>
+  {#if menuOpen}
+    <RecentLinksMenu
+      pinned={pinnedLinks}
+      recent={links}
+      {dupBases}
+      onselect={activate}
       ontogglepin={togglePin}
-      onclose={() => { ctxMenu = null; }}
+      {onfiles}
+      onclose={() => { menuOpen = false; }}
     />
   {/if}
+  <div class="recent-links-rail" class:above-vkb={aboveVkb}>
+    <button
+      type="button"
+      class="rail-menu-btn"
+      class:open={menuOpen}
+      aria-label="Terminal menu"
+      aria-haspopup="dialog"
+      aria-expanded={menuOpen}
+      title="Files, search and pinned links"
+      onclick={() => { menuOpen = !menuOpen; }}
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
+    </button>
+    <div bind:this={railEl} class="recent-links-scroll">
+      {#each mergedLinks as item (itemKey(item))}
+        {@const label = formatChipLabel(item, dupBases)}
+        <button
+          type="button"
+          class="recent-link-chip"
+          class:is-url={item.kind === 'url'}
+          class:is-current={item.currentTurn === true}
+          class:is-pinned={item.pinned}
+          class:is-fresh={freshKeys.has(itemKey(item))}
+          animate:flip={{ duration: MOVE_MS, easing: cubicOut }}
+          title={item.target}
+          onpointerdown={(e) => {
+            if (e.pointerType === 'mouse') e.preventDefault();
+            gesture.start(e, item, label);
+          }}
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            menuOpen = false;
+            ctxMenu = { item, x: e.clientX, y: e.clientY };
+          }}
+          onclick={() => {
+            if (gesture.consumeClick()) return;
+            activate(item);
+          }}
+        >
+          {#if item.pinned}
+            <svg class="pin-ic" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M5.5 2.5h5l-.8 3.6 1.8 1.9v1H8.6v4.5l-.6.7-.6-.7V9H4.5V8l1.8-1.9z" fill="currentColor" />
+            </svg>
+          {:else if item.kind === 'file'}
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+            </svg>
+          {:else}
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6.5 9.5 12 4m-3.5 0H12v3.5M10.5 9.5v2.5a1 1 0 0 1-1 1h-5.5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1H6.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          {/if}
+          <span>{label}</span>
+        </button>
+      {/each}
+    </div>
+  </div>
+</div>
+{#if dragVisual}
+  <div
+    class="chip-drag-ghost"
+    class:over-drop={dragVisual.overDrop}
+    use:portalToBody
+    style:left="{dragVisual.x}px"
+    style:top="{dragVisual.y}px"
+    aria-hidden="true"
+  >
+    <span>{dragVisual.label}</span>
+    {#if dragVisual.overDrop}<span class="drop-badge">Insert</span>{/if}
+  </div>
+{/if}
+{#if ctxMenu}
+  <ChipContextMenu
+    item={ctxMenu.item}
+    x={ctxMenu.x}
+    y={ctxMenu.y}
+    oninsert={insertItem}
+    ontogglepin={togglePin}
+    onclose={() => { ctxMenu = null; }}
+  />
 {/if}
 
 <style>

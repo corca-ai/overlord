@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import './vkb.css';
   import { createHangulComposer } from './hangul';
   import type { Direction } from './direction-pad';
@@ -511,7 +511,7 @@
 
   function emitEmoji(emoji: string): void { flush(); ontext(emoji, false); }
 
-  $effect(() => { if (disabled) resetAllContacts(); });
+  $effect(() => { if (disabled) untrack(resetAllContacts); });
   onDestroy(() => { resetAllContacts(); composer.reset(); oncompose(''); });
 </script>
 

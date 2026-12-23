@@ -4,6 +4,7 @@
   import type { Session } from './protocol';
   import { errorMessage } from './protocol';
   import { base } from './format';
+  import { isCoarsePointer } from './dom-guards';
   let { host, kind, panes, basis, inline = false, onclose, oncreate }: { host: string; kind: 'window' | 'pane'; panes: Session[]; basis: Session | null; inline?: boolean; onclose: () => void;
     oncreate: (options: { request_id: string; kind: 'window' | 'pane'; target: string | null; cwd: string }) => Promise<void> } = $props();
   let target = $state(untrack(() => basis?.pane ?? panes[0]?.pane ?? '')), cwd = $state(untrack(() => basis?.cwd ?? panes[0]?.cwd ?? '~'));
@@ -28,9 +29,11 @@
   let pending = $state(false), error = $state('');
   let requestId = uuid(), previous = '';
   const title = $derived(kind === 'window' ? 'New window' : 'New pane');
+  // Nothing outside a modal dialog can be pressed, and Overlord's keyboard has to be.
+  const beside = untrack(() => !inline && isCoarsePointer());
   function modal(node: HTMLDialogElement): void {
     if (inline) { node.show(); return; }
-    node.showModal();
+    if (beside) node.show(); else node.showModal();
     node.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus({ preventScroll: true });
   }
   async function submit(e: SubmitEvent): Promise<void> {
@@ -43,7 +46,8 @@
     finally { pending = false; }
   }
 </script>
-<dialog class="create-terminal" class:inline use:modal aria-labelledby="create-title" oncancel={(e) => { e.preventDefault(); if (!pending) onclose(); }}
+{#if beside}<div class="scrim"></div>{/if}
+<dialog class="create-terminal" class:inline class:beside use:modal aria-labelledby="create-title" oncancel={(e) => { e.preventDefault(); if (!pending) onclose(); }}
   onkeydown={(e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!pending) onclose(); }
     else if (e.key === 'Enter' && !e.isComposing && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); e.currentTarget.querySelector('form')?.requestSubmit(); }
@@ -69,6 +73,10 @@
   dialog { position:fixed; top:var(--app-top,0px); bottom:calc(100% - var(--app-top,0px) - var(--app-height,100dvh)); width:min(420px,calc(100% - 24px)); max-height:calc(var(--app-height,100dvh) - 24px); margin:auto; padding:18px; border:1px solid var(--line-strong); border-radius:var(--r-panel); background:var(--bg); color:var(--fg); font-family:var(--mono); font-size:calc(13px * var(--ui-scale, 1)); line-height:1.5; box-sizing:border-box; }
   dialog.inline { position:absolute; inset:16px; width:auto; max-height:calc(100% - 32px); margin:auto; }
   dialog::backdrop { background:var(--scrim); }
+  .scrim { position:fixed; inset:0; z-index:200; background:var(--scrim); }
+  dialog.beside { z-index:201; }
+  :global(.field-typing) .scrim { position:absolute; }
+  :global(.field-typing) dialog.beside { position:absolute; top:0; bottom:0; max-height:calc(100% - 24px); }
   header { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
   h2 { font-family:var(--mono); font-weight:500; font-size:calc(17px * var(--ui-scale, 1)); line-height:1.3; margin:0; }
   header span { color:var(--dim); } header button { margin-left:auto; }

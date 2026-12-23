@@ -1,4 +1,5 @@
 // Voice host discovery, round-robin target selection, context biasing, and composer editing helpers.
+import { graphemes } from './ansi';
 import { getHostCapabilities } from './extensions';
 import type { Session } from './protocol';
 
@@ -145,14 +146,17 @@ export function applyComposerText(value: string, sel: readonly [number, number],
 
 const KEY_INSERTS: Record<string, string> = { Enter: '\n', Tab: '  ', Space: ' ' };
 
+const lengthBefore = (value: string, at: number): number => graphemes(value.slice(0, at)).at(-1)?.length ?? 0;
+const lengthAfter = (value: string, at: number): number => graphemes(value.slice(at, at + 64))[0]?.length ?? 0;
+
 function deleteBackward(value: string, start: number, end: number): EditResult {
   if (start !== end) return { value: value.slice(0, start) + value.slice(end), caret: start };
-  const cut = Math.max(0, start - 1);
+  const cut = start - lengthBefore(value, start);
   return { value: value.slice(0, cut) + value.slice(end), caret: cut };
 }
 
 function deleteForward(value: string, start: number, end: number): EditResult {
-  const cut = start !== end ? end : Math.min(value.length, end + 1);
+  const cut = start !== end ? end : end + lengthAfter(value, end);
   return { value: value.slice(0, start) + value.slice(cut), caret: start };
 }
 
@@ -172,9 +176,9 @@ export function applyComposerKey(
     case 'DC':
       return deleteForward(value, start, end);
     case 'Left':
-      return { value, caret: Math.max(0, start - 1) };
+      return { value, caret: start === end ? start - lengthBefore(value, start) : start };
     case 'Right':
-      return { value, caret: Math.min(value.length, end + 1) };
+      return { value, caret: start === end ? end + lengthAfter(value, end) : end };
     case 'Home':
       return { value, caret: 0 };
     case 'End':

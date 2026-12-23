@@ -395,6 +395,9 @@
   .settings-backdrop { position:fixed; inset:0; z-index:200; display:flex; align-items:center; justify-content:center; padding:16px; background:var(--scrim); }
   .settings-backdrop.mobile { padding:0; background:var(--bg); }
   .settings-dialog { width:100%; max-width:min(420px, 100%); max-height:calc(100dvh - 32px); display:flex; flex-direction:column; border:1px solid var(--line-strong); border-radius:var(--r-panel); background:var(--bg); color:var(--fg); font-family:var(--mono); box-shadow:0 16px 40px var(--shadow); overflow:hidden; }
+  /* Beside Overlord's keyboard, the dialog takes the room that is left. */
+  :global(.field-typing) .settings-backdrop { position:absolute; }
+  :global(.field-typing) .settings-dialog.desktop { height:min(620px, 100%); max-height:100%; }
   .settings-dialog.desktop { max-width:min(760px, calc(100vw - 48px)); height:min(620px, calc(100dvh - 48px)); max-height:calc(100dvh - 48px); }
   .settings-backdrop.mobile .settings-dialog { height:100%; max-width:none; max-height:none; border:0; border-radius:0; box-shadow:none; }
   .settings-head { flex:none; display:flex; align-items:center; justify-content:space-between; padding:12px 14px; border-bottom:1px solid var(--line); }

@@ -9,12 +9,13 @@
     pinned: readonly RecentLink[];
     recent: readonly RecentLink[];
     dupBases: ReadonlyMap<string, number>;
+    onfiles: () => void;
     onselect: (item: RecentLink) => void;
     ontogglepin: (item: RecentLink) => void;
     onclose: () => void;
   }
 
-  let { pinned, recent, dupBases, onselect, ontogglepin, onclose }: Props = $props();
+  let { pinned, recent, dupBases, onfiles, onselect, ontogglepin, onclose }: Props = $props();
 
   let query = $state('');
   let activeIndex = $state(0);
@@ -37,7 +38,8 @@
   onMount(() => {
     if (!isCoarsePointer()) searchInput?.focus();
     const outside = (e: Event): void => {
-      if (!(e.target instanceof Element && e.target.closest('.recent-links-wrap'))) onclose();
+      // The keyboard types into the search box: pressing it is not leaving the menu.
+      if (!(e.target instanceof Element && e.target.closest('.recent-links-wrap, .vkb-dock'))) onclose();
     };
     const stopEsc = onEscapeCapture((e) => {
       e.preventDefault();
@@ -121,7 +123,7 @@
   </div>
 {/snippet}
 
-<div class="chip-menu" role="dialog" aria-label="Search files and links" tabindex="-1">
+<div class="chip-menu" role="dialog" aria-label="Terminal menu" tabindex="-1">
   <div class="chip-menu-search">
     <svg class="search-icon" viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" />
@@ -160,6 +162,12 @@
         {/each}
       {/if}
     {/if}
+  </div>
+  <div class="chip-menu-foot">
+    <button type="button" class="chip-menu-main" onclick={() => { onclose(); onfiles(); }}>
+      <svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span class="row-title">Browse files</span>
+    </button>
   </div>
 </div>
 
@@ -231,6 +239,15 @@
     font-family: var(--mono);
     font-size: 11px;
     line-height: 1.1;
+  }
+  .chip-menu-foot {
+    flex: none;
+    display: flex;
+    padding: 4px;
+    border-top: 1px solid var(--veil-soft);
+  }
+  .chip-menu-foot button:hover {
+    background: oklch(from var(--ind-check) l c h / 0.14);
   }
   .chip-menu-list {
     flex: 1;

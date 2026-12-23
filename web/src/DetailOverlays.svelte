@@ -16,31 +16,26 @@
     linkMenu: LinkMenu | null;
     copyNote: CopyNote | null;
     pasteSheet: boolean;
-    showActions: boolean;
     oncopy: () => void;
     oncloselinkmenu: () => void;
     onclosepaste: () => void;
     onpasteclipboard: () => void;
     onpastetext: (text: string) => void;
-    onfiles: () => void;
   }
 
   let {
     linkMenu,
     copyNote,
     pasteSheet,
-    showActions,
     oncopy,
     oncloselinkmenu,
     onclosepaste,
     onpasteclipboard,
     onpastetext,
-    onfiles,
   }: Props = $props();
 
   let copied = $state<'' | 'done' | 'failed'>('');
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
-  let menuOpen = $state(false);
 
   async function copyText(value: string | undefined, then?: () => void): Promise<void> {
     if (!value) return;
@@ -57,27 +52,6 @@
     clearTimeout(copyTimer);
     copied = '';
     return () => { clearTimeout(copyTimer); };
-  });
-
-  $effect(() => {
-    if (!showActions) menuOpen = false;
-  });
-
-  $effect(() => {
-    if (!menuOpen) return;
-    const outside = (e: Event): void => {
-      if (!(e.target instanceof Element && e.target.closest('.term-menu-wrap'))) menuOpen = false;
-    };
-    const stopEsc = onEscapeCapture((e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      menuOpen = false;
-    });
-    document.addEventListener('pointerdown', outside, true);
-    return () => {
-      document.removeEventListener('pointerdown', outside, true);
-      stopEsc();
-    };
   });
 
   $effect(() => {
@@ -124,39 +98,11 @@
     {:else}<span class="link-note">Copied {copyLabel(copyNote.text)}</span>{/if}
   </div>
 {/if}
-{#if showActions}
-  <div class="term-menu-wrap" class:open={menuOpen}>
-    <button
-      type="button"
-      class="screen-text"
-      class:open={menuOpen}
-      title="Terminal menu"
-      aria-label="Terminal menu"
-      aria-haspopup="menu"
-      aria-expanded={menuOpen}
-      onpointerdown={(e) => { e.preventDefault(); }}
-      onclick={() => { menuOpen = !menuOpen; }}
-    >
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <line x1="4" y1="7" x2="20" y2="7"/>
-        <line x1="4" y1="12" x2="20" y2="12"/>
-        <line x1="4" y1="17" x2="20" y2="17"/>
-      </svg>
-    </button>
-    {#if menuOpen}
-      <div class="term-menu" role="menu" tabindex="-1" aria-label="Terminal menu" onpointerdown={(e) => { e.preventDefault(); }}>
-        <button type="button" role="menuitem" onclick={() => { menuOpen = false; onfiles(); }}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          <span>Files</span>
-        </button>
-      </div>
-    {/if}
-  </div>
-{/if}
 {#if pasteSheet}
   <div class="paste-bar" role="dialog" aria-label="Paste">
     <button type="button" class="paste-go" onclick={onpasteclipboard}>Paste</button>
-    <input type="text" class="paste-input" placeholder="or tap & paste here" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false}
+    <!-- Only for the system's own Paste. No keyboard is of use here, and `inputmode` keeps typing for the terminal. -->
+    <input type="text" class="paste-input" inputmode="none" placeholder="or tap & paste here" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false}
       onpaste={(e) => {
         const value = e.clipboardData?.getData('text/plain') ?? '';
         e.preventDefault();

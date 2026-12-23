@@ -16,6 +16,7 @@
   import { releaseStickyViewports } from './live-screen';
   import { cubeEase } from './swipe-motion';
   import { attachQuotaAlignment, attachViewportFit } from './viewport';
+  import { watchFields, type FieldTyping } from './field-typing';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
   import MachineStats from './MachineStats.svelte';
   import QuotaBar from './QuotaBar.svelte';
@@ -267,11 +268,13 @@
   }
   const releaseAllSticky = (): void => { for (const h of hosts) if (isHostOnline(h)) releaseStickyViewports(h.url); };
   const touch = isCoarsePointer();
-  let vkbOpen = $state(true), vkbSuppressed = $state(false), vkbControl = $state(false);
+  let vkbOpen = $state(true), vkbControl = $state(false);
+  // A field of the page that has focus: the keyboard is there for it on every screen, and types into it.
+  let field = $state.raw<FieldTyping | null>(null);
   let vkb = $state<VirtualKeyboard | undefined>(undefined);
   type VkbCtor = typeof VirtualKeyboard;
   let VkbComponent = $state.raw<VkbCtor | null>(null);
-  const vkbVisible = $derived(touch && vkbOpen && !vkbSuppressed && selected !== null);
+  const vkbVisible = $derived(touch && (field !== null || (vkbOpen && selected !== null)));
   $effect(() => {
     if (vkbVisible && !VkbComponent) {
       void import('./VirtualKeyboard.svelte')
@@ -286,6 +289,10 @@
   }
   const activeVkb = (): VkbHandler | undefined => (selected ? vkbHandlers.get(selected.host.url + '|' + selected.pane) : undefined);
   const flushVkb = (): void => { vkb?.flush(); };
+  const vkbTarget = (): FieldTyping | VoiceComposer | VkbHandler | undefined => field ?? (voiceOpen && voiceRef ? voiceRef : activeVkb());
+  const releaseControl = (): void => { if (field) vkbControl = false; };
+  $effect(() => touch ? watchFields({ flush: flushVkb, change: (next) => { field = next; vkbControl = false; } }) : undefined);
+  $effect(() => { if (field && VkbComponent) void tick().then(() => { field?.reveal(); }); });
   function markSeen(host: Host, pane: string): void {
     const target = hostData[host.name]?.sessions.find((s) => s.pane === pane);
     if (target && target.unseen) {
@@ -301,7 +308,6 @@
     if (selected?.host.url === next?.host.url && selected?.pane === next?.pane) return;
     vkb?.flush();
     vkbControl = false;
-    vkbSuppressed = false;
     cancelTurn();
     const switching = next !== null;
     if (selected) detailClosers.get(selected.host.url + '|' + selected.pane)?.(switching);
@@ -555,31 +561,31 @@
     onswipe={(offset,width,dragging) => { previewSwipe(target,offset,width,dragging); }} onarrived={() => { arrived(target); }}
     canPrevious={isCurrent && navigationIndex >= 0 && navigation.length > 1} canNext={isCurrent && navigationIndex >= 0 && navigation.length > 1} {registerClose}
     vkbOpen={vkbVisible && VkbComponent !== null} {vkbControl}
-    onvkbcontrol={(next) => { vkbControl = next; }} onvkbopen={() => { vkbOpen = true; }} onvkbsuppress={(suppressed) => { vkbSuppressed = suppressed; }} onvkbflush={flushVkb} {registerVkb}
+    onvkbcontrol={(next) => { vkbControl = next; }} onvkbopen={() => { vkbOpen = true; }} onvkbflush={flushVkb} {registerVkb}
     termFontSize={typo.termFontSize} termLineHeight={typo.termLineHeight}
     routeFile={isCurrent ? routeFile : null} routeDrawer={isCurrent ? routeDrawer : null} onfilechange={(file, replace) => { updateFileUrl(target, file, replace); }} ondrawerchange={(drawer, replace) => { updateDrawerUrl(target, drawer, replace); }} />
 {/each}
 </div>
 </div>
 </div>
-{#if vkbVisible && VkbComponent && selected}
+{#if vkbVisible && VkbComponent}
   <div class="vkb-dock">
-    {#if voiceOpen}
+    {#if voiceOpen && selected}
       <VoiceComposer bind:this={voiceRef} hosts={hostSummaries} voiceHosts={settings.voiceHosts} language={settings.voiceLanguage} keywords={settings.voiceKeywords}
         recentSent={voiceLastSent[selected.host.name + '|' + selected.pane] ?? ''}
         session={hostData[selected.host.name]?.sessions.find((s) => s.pane === selected?.pane) ?? null}
         onflush={() => { vkb?.flush(); }} onsend={sendVoice} onclose={() => { voiceOpen = false; }} />
     {/if}
     <VkbComponent bind:this={vkb}
-      disabled={!isHostOnline(selected.host) || !hostData[selected.host.name]?.sessions.some((s) => s.pane === selected?.pane)}
+      disabled={field === null && (!selected || !isHostOnline(selected.host) || !hostData[selected.host.name]?.sessions.some((s) => s.pane === selected?.pane))}
       control={vkbControl}
       oncontrol={() => { vkb?.flush(); vkbControl = !vkbControl; }}
-      oncopy={() => { activeVkb()?.copy(); }}
-      onpaste={() => { (voiceOpen && voiceRef ? voiceRef : activeVkb())?.paste(); }}
-      onhide={() => { vkb?.flush(); voiceOpen = false; vkbOpen = false; }}
-      ontext={(value, ime) => { if (voiceOpen && voiceRef) voiceRef.text(value); else activeVkb()?.text(value, ime); }}
-      onkey={(k) => { (voiceOpen && voiceRef ? voiceRef : activeVkb())?.key(k); }}
-      oncompose={(text) => { (voiceOpen && voiceRef ? voiceRef : activeVkb())?.compose(text); }}
+      oncopy={() => { void (field ?? activeVkb())?.copy(); }}
+      onpaste={() => { void vkbTarget()?.paste(); }}
+      onhide={() => { vkb?.flush(); if (field) field.node.blur(); else { voiceOpen = false; vkbOpen = false; } }}
+      ontext={(value, ime) => { releaseControl(); vkbTarget()?.text(value, ime); }}
+      onkey={(k) => { releaseControl(); vkbTarget()?.key(k); }}
+      oncompose={(text) => { vkbTarget()?.compose(text); }}
       onmenu={(id) => { vkb?.flush(); if (id === 'voice') voiceOpen = true; else if (id === 'settings') settingsOpen = true; else if (id === 'files') activeVkb()?.files(); else location.reload(); }} />
   </div>
 {/if}

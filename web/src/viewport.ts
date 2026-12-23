@@ -56,22 +56,24 @@ export function attachViewportFit(opts: { onFit?: () => void } = {}): () => void
     opts.onFit?.();
     if (vv) applyVisualViewport(vv);
   };
+  const ctrl = new AbortController();
+  const { signal } = ctrl;
   let focusTimers: ReturnType<typeof setTimeout>[] = [];
   const focusFit = (): void => {
+    if (signal.aborted) return;
     focusTimers.forEach(clearTimeout);
     fit();
     // iOS focus scrolling can finish after its initial focus/resize events.
     focusTimers = [50, 150, 300, 500].map((delay) => setTimeout(fit, delay));
   };
-  const ctrl = new AbortController();
-  const { signal } = ctrl;
-  window.addEventListener('scroll', fit, { signal });
-  window.addEventListener('pageshow', fit, { signal });
-  window.addEventListener('resize', fit, { signal });
-  vv?.addEventListener('resize', fit, { signal });
-  vv?.addEventListener('scroll', fit, { signal });
+  // Removing a focused field reports this in the middle of the page's own update.
+  const left = (): void => {
+    queueMicrotask(focusFit);
+  };
+  for (const name of ['scroll', 'pageshow', 'resize']) window.addEventListener(name, fit, { signal });
+  for (const name of ['scroll', 'resize']) vv?.addEventListener(name, fit, { signal });
   document.addEventListener('focusin', focusFit, { signal });
-  document.addEventListener('focusout', focusFit, { signal });
+  document.addEventListener('focusout', left, { signal });
   fit();
   return () => {
     ctrl.abort();
