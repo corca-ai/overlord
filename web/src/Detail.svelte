@@ -3,10 +3,8 @@
   import { fade, fly } from 'svelte/transition';
   import { visibleFraction, cubeTransform, cubeEase, clippedFraction, MOVE_MS } from './swipe-motion';
   import { terminalSwipe } from './terminal-swipe';
-  import { watchScreen } from './live-screen';
-  import type { ScreenWatch } from './live-screen';
-  import type { Session, Snapshot, StreamStatus } from './protocol';
-  import { api, errorMessage, headers, isTransientError, parseSnapshot } from './protocol';
+  import { watchScreen, type ScreenWatch } from './live-screen';
+  import { api, errorMessage, headers, isTransientError, parseSnapshot, type Session, type Snapshot, type StreamStatus } from './protocol';
   import { base } from './format';
   import { gestures } from './gestures';
   import DetailOverlays, { type LinkMenu } from './DetailOverlays.svelte';
@@ -14,15 +12,14 @@
   import RecentLinksRail from './RecentLinksRail.svelte';
   import { terminalInput, type SendResult, type TerminalCommand } from './terminal-input';
   import { awaitingEcho } from './ansi';
-  import { sameLink } from './links';
-  import type { Link } from './links';
-  import { baseName, fileQuery, fileSize, opensInTab, parseFileInfo, shownType, viewOf, viewUrl } from './files';
-  import type { FileInfo, SaveResult, Shown } from './files';
+  import { sameLink, type Link } from './links';
+  import { baseName, fileQuery, fileSize, opensInTab, parseFileInfo, shownType, viewOf, viewUrl, type FileInfo, type SaveResult, type Shown } from './files';
   import Preview from './Preview.svelte';
   import FileDrawer from './FileDrawer.svelte';
   import type { EditorHandle } from './cm-editor';
   import type { DrawerRoute, FileRoute } from './route';
   import type { SnapshotView } from './terminal';
+  import { TerminalCopy, type CopyNote, type Mark } from './terminal-copy';
   import { buildPaintFrame, computeLinkMenuPosition, detailNotice, fetchFileText, findGitDiffPath, holdTouchSelection, httpFileError, isViewportSettled, postFileSave, samePaintFrame, shouldWaitForResize, type PaintFrame } from './detail-logic';
   import { attachRightSplitHandle, DEFAULT_RIGHT_PCT, loadRightPct, saveRightPct } from './split-pane';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
@@ -67,7 +64,8 @@
   // Web links on the screen: the one under the mouse is underlined; a click or tap
   // on one offers to open or copy it instead of reaching the pane.
   // `note`: for a file path, what became of asking the host about it.
-  let hovered = $state.raw<Link | null>(null), linkMenu = $state.raw<LinkMenu | null>(null);
+  let hovered = $state.raw<Link | null>(null), linkMenu = $state.raw<LinkMenu | null>(null), marks = $state.raw<readonly Mark[]>([]), copyNote = $state.raw<CopyNote | null>(null);
+  const copier = new TerminalCopy({ screen: () => view, mark: (next) => { marks = next; }, note: (next) => { copyNote = next; } });
   let mouse: { x: number; y: number } | null = null, face = $state<HTMLDivElement>(), termCol = $state<HTMLDivElement>(), linkTimer: ReturnType<typeof setTimeout> | undefined;
   // Paths of images and documents on the screen open a preview, if the file exists
   // on the host. The host is asked about one path, only when the pointer rests on
@@ -112,6 +110,7 @@
       onViewportError(error) { if (active()) { resize = false; promoting = false; updateStability(); setMessage(error); } },
       // A new stream gets a new viewer token; try the phone size again.
       onViewer() { if (active() && fitToPane && !preview) { if (!resize) setMessage(''); resize = true; } },
+      onCopy(text) { if (active()) copier.receive(text); },
     });
     void import('./terminal').then((module) => {
       if (!active() || !box || !root || !canvas) return;
@@ -384,7 +383,7 @@
   });
   // Each frame can move, change or remove what the pointer and the menu refer to.
   $effect(() => {
-    void painted; void remote;
+    void painted; void remote; untrack(copier.refresh);
     const shown = untrack(() => linkMenu);
     if (!mouse && !shown) return;
     scheduleHover();
@@ -474,7 +473,7 @@
       rowHeight: () => view?.rowHeight() ?? 12, enabled: () => remote, snapshot: () => snapshot, cellAt: (x, y) => view?.cellAt(x, y) ?? null,
       // A gesture that went through supersedes the error an earlier one left on screen.
       send: async (gesture) => { if (!watcher) throw new Error('not connected'); await watcher.pointer(gesture); if (message) setMessage(''); },
-      error: (error) => { setMessage(error); },
+      error: (error) => { setMessage(error); }, released: copier.released, select: copier,
       link: (cell, touch) => {
         // A path the host has just said is not a file is ordinary text.
         const link = view?.linkAt(cell, touch ? 1 : 0, (link) => link.kind === 'file' && fileKnown(link.url) === null) ?? null;
@@ -498,6 +497,7 @@
   async function send(body: TerminalCommand, id: string): Promise<SendResult> {
     if (!present) return false;
     if (!online) return 'retry';
+    copier.typed();
     try {
       if (snapshot?.mode === 'copy-mode' && watcher) {
         await watcher.pointer({ action:'follow', x:0, y:0, delta:0, width:snapshot.width, height:snapshot.height });
@@ -551,7 +551,7 @@
     window.addEventListener('resize', layoutChanged);
     const observer = new ResizeObserver(layoutChanged); if (box) observer.observe(box);
     return () => {
-      flushLayout = null; cancelAnimationFrame(layoutFrame); unregisterClose(); unregisterVkb?.(); clearTimeout(contextTimer); mounted = false; stop(true); viewport?.removeEventListener('resize', layoutChanged); viewport?.removeEventListener('scroll', layoutChanged); window.removeEventListener('resize', layoutChanged); view?.dispose(); view = null; observer.disconnect();
+      flushLayout = null; cancelAnimationFrame(layoutFrame); unregisterClose(); unregisterVkb?.(); clearTimeout(contextTimer); mounted = false; copier.dispose(); stop(true); viewport?.removeEventListener('resize', layoutChanged); viewport?.removeEventListener('scroll', layoutChanged); window.removeEventListener('resize', layoutChanged); view?.dispose(); view = null; observer.disconnect();
       document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', pageshow); window.removeEventListener('online', onOnline);
     };
   });
@@ -573,7 +573,7 @@
   <div class="sbar"></div>
   <div class="terminal-surface" class:remote class:on-link={hovered !== null} use:bindNavigation use:bindGestures>
   <div id="screen" bind:this={box} class:remote class:preparing={!revealed} aria-busy={!revealed}>
-    <div id="term" bind:this={root} hidden={!view}><canvas bind:this={canvas} aria-hidden="true"></canvas>{#each (hovered && view?.linkBoxes(hovered)) || [] as box}<div class="link-underline" style:left={box.left + 'px'} style:top={box.top + 'px'} style:width={box.width + 'px'} style:height={box.height + 'px'}></div>{/each}</div>
+    <div id="term" bind:this={root} hidden={!view}><canvas bind:this={canvas} aria-hidden="true"></canvas>{#each (hovered && view?.linkBoxes(hovered)) || [] as box}<div class="link-underline" style:left={box.left + 'px'} style:top={box.top + 'px'} style:width={box.width + 'px'} style:height={box.height + 'px'}></div>{/each}{#each marks as mark}<div class="selected-text" style:left={mark.left + 'px'} style:top={mark.top + 'px'} style:width={mark.width + 'px'} style:height={mark.height + 'px'}></div>{/each}</div>
     {#if !view}<pre id="plain" style:white-space={wrap ? 'pre-wrap' : 'pre'}>{snapshot?.text.replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, '') ?? ''}</pre>{/if}
   </div>
   <textarea id="terminal-input" aria-label="Terminal input" bind:this={textarea} use:bindKeyboard rows="1" inputmode={virtualKeyboard ? 'none' : undefined} enterkeyhint="enter" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false} disabled={!enabled || preview} onclick={() => { if (virtualKeyboard && !vkbOpen && enabled && !preview) onvkbopen?.(); }}></textarea>
@@ -587,7 +587,7 @@
   {#if !virtualKeyboard}
     <DetailToolbar {enabled} {preview} copyMode={snapshot?.mode === 'copy-mode'} live={status === 'live'} {control} {textarea} shifted={() => keyboard?.shifted() ?? false} {onback} onfollow={() => { controller?.follow(); }} ontext={showScreenText} onpaste={() => { void pasteClipboard(); }} ontogglecontrol={() => { control = !control; }} onkey={(k) => keyboard?.key(k) ?? Promise.resolve(false)} {onvkbflush} />
   {/if}
-  <DetailOverlays {linkMenu} {pasteSheet} showActions={remote && (wide || (!filePreview && !fileDrawerOpen))} oncloselinkmenu={closeLinkMenu} onclosepaste={() => { pasteSheet = false; }} onpasteclipboard={() => { void pasteClipboard(true); }} onpastetext={(value) => { keyboard?.text(value); }} onshowtext={showScreenText} onfiles={() => { if (filePreview && !filePreview.path) closeFilePreview(false); ondrawerchange?.({ tab: 'changes', dir: '', diff: '' }); }} />
+  <DetailOverlays {linkMenu} {copyNote} oncopy={copier.accept} {pasteSheet} showActions={remote && (wide || (!filePreview && !fileDrawerOpen))} oncloselinkmenu={closeLinkMenu} onclosepaste={() => { pasteSheet = false; }} onpasteclipboard={() => { void pasteClipboard(true); }} onpastetext={(value) => { keyboard?.text(value); }} onfiles={() => { if (filePreview && !filePreview.path) closeFilePreview(false); ondrawerchange?.({ tab: 'changes', dir: '', diff: '' }); }} />
   </div>
   {#if sidePanelOpen}<button type="button" class="right-split-handle" aria-label="Resize side panel" title="Drag to resize, double-click to reset" use:bindRightSplit ondblclick={resetRightSplit}></button>{/if}
   {#if hasSideContent}

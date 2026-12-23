@@ -7,6 +7,8 @@ interface Options {
   onStatus: (status: StreamStatus) => void;
   onViewportError?: (error: string) => void;
   onViewer?: () => void;
+  /** A program in the pane, or in tmux, just copied this. */
+  onCopy?: (text: string) => void;
 }
 export interface ScreenWatch {
   close: (keepSize?: boolean) => void;
@@ -36,6 +38,7 @@ class ScreenWatcher {
   private readonly onStatus: (status: StreamStatus) => void;
   private readonly onViewportError: (error: string) => void;
   private readonly onViewer: () => void;
+  private readonly onCopy: (text: string) => void;
   private stopped = false;
   private keepOnClose = false;
   private source: EventSource | null = null;
@@ -66,6 +69,7 @@ class ScreenWatcher {
     this.onStatus = opts.onStatus;
     this.onViewportError = opts.onViewportError ?? (() => {});
     this.onViewer = opts.onViewer ?? (() => {});
+    this.onCopy = opts.onCopy ?? (() => {});
     if (typeof window !== 'undefined') window.addEventListener('online', this.onOnline);
     this.connect();
   }
@@ -315,12 +319,25 @@ class ScreenWatcher {
     }
   }
 
+  private handleCopyEvent(current: EventSource, event: MessageEvent<string>): void {
+    if (this.source !== current || this.stopped) return;
+    try {
+      const text = record(JSON.parse(event.data))['text'];
+      if (typeof text === 'string') this.onCopy(text);
+    } catch {
+      /* the screen itself is unaffected */
+    }
+  }
+
   private attachSource(current: EventSource): void {
     current.addEventListener('viewer', (event: MessageEvent<string>) => {
       this.handleViewerEvent(current, event);
     });
     current.addEventListener('screen', (event: MessageEvent<string>) => {
       this.handleScreenEvent(current, event);
+    });
+    current.addEventListener('copy', (event: MessageEvent<string>) => {
+      this.handleCopyEvent(current, event);
     });
     current.addEventListener('ping', () => {
       if (this.source === current) this.arm(LIVE_TIMEOUT, current);

@@ -72,11 +72,13 @@ test('push, fallback, recovery, watchdog and late viewport/pointer cleanup', asy
     return Response.json(screen('fallback'));
   };
   const frames: string[] = [],
+    copies: string[] = [],
     statuses: string[] = [];
   const create = (): ReturnType<typeof watchScreen> =>
     watchScreen({
       url: 'https://host',
       pane: '%1',
+      onCopy: (text) => copies.push(text),
       onScreen: (s) => {
         frames.push(s.text);
       },
@@ -108,6 +110,11 @@ test('push, fallback, recovery, watchdog and late viewport/pointer cleanup', asy
     const n = fetches;
     first.emit('screen', screen('late stale response'));
     assert.equal(frames.at(-1), 'reconnected');
+    second.emit('copy', { text: 'copied' });
+    second.emit('copy', { text: 7 });
+    first.emit('copy', { text: 'stale' });
+    assert.deepEqual(copies, ['copied']);
+    assert(!second.closed, 'a malformed copy does not cost the screen');
     await tick(5000);
     second.emit('ping');
     assert.equal(fetches, n);

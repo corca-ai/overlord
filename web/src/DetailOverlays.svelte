@@ -2,6 +2,7 @@
   import CloseIcon from './CloseIcon.svelte';
   import type { Link } from './links';
   import { onEscapeCapture } from './dom-guards';
+  import { copyLabel, type CopyNote } from './terminal-copy';
 
   export interface LinkMenu {
     link: Link;
@@ -13,25 +14,27 @@
 
   interface Props {
     linkMenu: LinkMenu | null;
+    copyNote: CopyNote | null;
     pasteSheet: boolean;
     showActions: boolean;
+    oncopy: () => void;
     oncloselinkmenu: () => void;
     onclosepaste: () => void;
     onpasteclipboard: () => void;
     onpastetext: (text: string) => void;
-    onshowtext: () => void;
     onfiles: () => void;
   }
 
   let {
     linkMenu,
+    copyNote,
     pasteSheet,
     showActions,
+    oncopy,
     oncloselinkmenu,
     onclosepaste,
     onpasteclipboard,
     onpastetext,
-    onshowtext,
     onfiles,
   }: Props = $props();
 
@@ -115,6 +118,12 @@
     <button type="button" onclick={() => copyText(linkMenu?.link.url, oncloselinkmenu)}>{copied === 'done' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy'}</button>
   </div>
 {/if}
+{#if copyNote}
+  <div class="link-menu below copy-note" class:refused={copyNote.refused} role="status" onpointerdown={(e) => { e.preventDefault(); }}>
+    {#if copyNote.refused}<button type="button" onclick={oncopy}>Copy {copyLabel(copyNote.text)}</button>
+    {:else}<span class="link-note">Copied {copyLabel(copyNote.text)}</span>{/if}
+  </div>
+{/if}
 {#if showActions}
   <div class="term-menu-wrap" class:open={menuOpen}>
     <button
@@ -139,10 +148,6 @@
         <button type="button" role="menuitem" onclick={() => { menuOpen = false; onfiles(); }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
           <span>Files</span>
-        </button>
-        <button type="button" role="menuitem" onclick={() => { menuOpen = false; onshowtext(); }}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
-          <span>Copy screen text</span>
         </button>
       </div>
     {/if}

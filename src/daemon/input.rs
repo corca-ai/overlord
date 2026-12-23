@@ -164,6 +164,7 @@ impl Http {
             return Ok(());
         }
         self.check_expectations(k)?;
+        crate::live::expect_copy(&k.pane);
         let (mutated, res) = self.send(k);
         if mutated {
             crate::live::invalidate(&k.pane);

@@ -6,7 +6,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::Target;
 use crate::fs_util::lock;
@@ -15,6 +15,8 @@ use crate::tmux;
 const MAX_BUFFER: usize = 2 * 1024 * 1024;
 const REDRAW: u8 = 1;
 const CLOSE: u8 = 2;
+/// How long after input for a pane its program may still copy to its viewers' clipboards.
+const ASKED: Duration = Duration::from_secs(4);
 
 // Wake only on actual input: copy-mode scrolling emits no %output event.
 // A nonblocking self-pipe joins the tmux fd in poll(), without idle polling.
@@ -22,6 +24,7 @@ struct Wake {
     pane: String,
     viewer: String,
     stream: UnixStream,
+    input: Option<Instant>,
 }
 
 fn signals() -> &'static Mutex<HashMap<i32, Wake>> {
@@ -34,6 +37,14 @@ pub fn invalidate(pane: &str) {
         if wake.pane == pane {
             let _ = wake.stream.write(&[REDRAW]);
         }
+    }
+}
+
+/// Input for the pane is about to be sent. What its program copies next is taken for the
+/// answer to it, and passed on to the viewers.
+pub fn expect_copy(pane: &str) {
+    for wake in lock(signals()).values_mut().filter(|wake| wake.pane == pane) {
+        wake.input = Some(Instant::now());
     }
 }
 
@@ -89,6 +100,7 @@ impl Control {
                 pane: target.pane.clone(),
                 viewer: viewer.into(),
                 stream: signal,
+                input: None,
             },
         );
         let mut c = Self {
@@ -104,6 +116,13 @@ impl Control {
         }
         c.input.flush()?;
         Ok(c)
+    }
+
+    pub(super) fn copy_expected(&self) -> bool {
+        lock(signals())
+            .get(&self.wake.as_raw_fd())
+            .and_then(|wake| wake.input)
+            .is_some_and(|at| at.elapsed() < ASKED)
     }
 
     pub(super) fn capture(&mut self, pane: &str) -> io::Result<()> {
@@ -247,10 +266,13 @@ impl Parser {
     }
 }
 
+pub(super) fn output_of<'a>(line: &'a str, pane: &str) -> Option<&'a str> {
+    let (from, data) = line.strip_prefix("%output ")?.split_once(' ')?;
+    (from == pane).then_some(data)
+}
+
 pub(super) fn dirty_event(line: &str, pane: &str) -> bool {
-    line.strip_prefix("%output ")
-        .and_then(|s| s.split_once(' '))
-        .is_some_and(|(p, _)| p == pane)
+    output_of(line, pane).is_some()
         || line.starts_with("%layout-change ")
         || line.starts_with("%window-pane-changed ")
         || line.starts_with("%pane-mode-changed ")

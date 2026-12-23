@@ -3,6 +3,7 @@
 //! worker/control client per viewer; only changed snapshots, at most 20 fps.
 
 mod control;
+mod copied;
 
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -14,9 +15,10 @@ use serde_json::json;
 use tiny_http::Request;
 
 use crate::{gzip, procs, tmux};
-use control::{Control, Kind, Parser, dirty_event};
+use control::{Control, Kind, Parser, dirty_event, output_of};
+use copied::{Osc52, changed_buffer, read_buffer};
 
-pub use control::{close, invalidate};
+pub use control::{close, expect_copy, invalidate};
 
 const FRAME: Duration = Duration::from_millis(50);
 const SETTLE: Duration = Duration::from_millis(8);
@@ -218,6 +220,7 @@ struct FrameState {
     parser: Parser,
     info: tmux::ScreenInfo,
     previous: Option<FrameSnapshot>,
+    osc52: Osc52,
 }
 
 impl FrameState {
@@ -226,6 +229,7 @@ impl FrameState {
             parser: Parser::new(),
             info: tmux::ScreenInfo::default(),
             previous: None,
+            osc52: Osc52::default(),
         }
     }
 
@@ -243,12 +247,22 @@ impl FrameState {
                     return Err(io::Error::other("tmux session ended"));
                 }
                 became_dirty |= dirty_event(&line, &target.pane);
+                if let Some(text) = self.copied(c, target, &line) {
+                    out.event("copy", &json!({ "text": text }))?;
+                }
             }
             if let Some(response) = self.parser.line(&line)? {
                 self.handle_response(c, target, out, response)?;
             }
         }
         Ok(became_dirty)
+    }
+
+    fn copied(&mut self, c: &Control, target: &Target, line: &str) -> Option<String> {
+        if let Some(data) = output_of(line, &target.pane) {
+            return self.osc52.feed(data).filter(|_| c.copy_expected());
+        }
+        changed_buffer(line).filter(|_| c.copy_expected()).and_then(read_buffer)
     }
 
     fn emit_screen(&mut self, target: &Target, out: &mut Sse, body: String) -> io::Result<()> {

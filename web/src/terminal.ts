@@ -5,6 +5,7 @@ import type { GhosttyCell, GhosttyTerminal } from 'ghostty-web';
 import type { Cell, Size, Snapshot } from './protocol';
 import { findLinks, hyperlinkRows, hyperlinkSpans, linkAt } from './links';
 import type { Link, LinkSpan, ScreenRow } from './links';
+import type { Grid } from './selection';
 import {
   FONT,
   FONT_STACK,
@@ -39,6 +40,7 @@ const fontReady = Promise.all(
   ),
 );
 const [engine] = await Promise.all([Ghostty.load(), fontReady]);
+const within = (n: number, count: number): number => Math.max(0, Math.min(count - 1, n));
 interface ViewInit {
   fontSize?: number;
   lineHeight?: number;
@@ -187,19 +189,29 @@ export class SnapshotView {
     return { cols, rows, scale: 1 };
   }
   rowHeight(): number {
-    return this.renderer.getMetrics().height * this.scale;
+    return this.cellSize().height;
   }
   isPhysical(): boolean {
     return this.physical !== null && this.cols === this.physical.width;
   }
-  cellAt(clientX: number, clientY: number): Cell | null {
+  cellSize(): { width: number; height: number } {
+    const m = this.renderer.getMetrics();
+    return { width: m.width * this.scale, height: m.height * this.scale };
+  }
+  /** The rendered frame's cells, to read text from. Like `cellAt`, only on the pane's own grid. */
+  grid(): Grid | null {
+    return this.isPhysical() ? { cells: this.cells, graphemes: this.graphemes, cols: this.cols } : null;
+  }
+  /** `nearest`: a point outside the terminal counts as the closest cell in it. */
+  cellAt(clientX: number, clientY: number, nearest = false): Cell | null {
     // Wrapped local rows cannot be mapped safely to actual PTY mouse coordinates.
     if (!this.physical || this.cols !== this.physical.width) return null;
     const rect = this.root.getBoundingClientRect(),
-      m = this.renderer.getMetrics();
-    const x = Math.floor((clientX - rect.left) / (m.width * this.scale));
-    const y = Math.floor((clientY - rect.top) / (m.height * this.scale));
-    return x >= 0 && y >= 0 && x < this.physical.width && y < this.physical.height ? { x, y } : null;
+      size = this.cellSize();
+    const x = Math.floor((clientX - rect.left) / size.width);
+    const y = Math.floor((clientY - rect.top) / size.height);
+    const inside = { x: within(x, this.physical.width), y: within(y, this.physical.height) };
+    return nearest || (inside.x === x && inside.y === y) ? inside : null;
   }
   private ensureBuffer(cols: number, targetRows: number): GhosttyTerminal {
     // Reuse the WASM GhosttyTerminal whenever dimensions match to avoid 20-30 alloc/free cycles per second.
@@ -310,9 +322,7 @@ export class SnapshotView {
   }
   /** Where a link's cells are, in CSS pixels from the terminal's top left corner. */
   linkBoxes(link: Link): { left: number; top: number; width: number; height: number }[] {
-    const metrics = this.renderer.getMetrics(),
-      width = metrics.width * this.scale,
-      height = metrics.height * this.scale;
+    const { width, height } = this.cellSize();
     return link.spans.map((span) => ({
       left: span.from * width,
       top: span.row * height,

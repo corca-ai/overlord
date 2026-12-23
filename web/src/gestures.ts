@@ -14,12 +14,24 @@ interface Options {
    *  tap activates it and is not passed on to the pane; a `hold` link is activated
    *  only by a long press, and a tap on it is an ordinary tap. */
   link?: (cell: Cell, touch: boolean) => LinkAction | null;
+  /** The pane was sent the release of a button. Called inside the browser's own event. */
+  released?: () => void;
+  /** Selects text on this page, by a mouse drag that the pane has no use for, or by one
+   *  with Shift held, which takes it from the pane as in any terminal. */
+  select?: {
+    begin: (clientX: number, clientY: number) => void;
+    extend: (clientX: number, clientY: number) => void;
+    finish: () => void;
+    clear: () => void;
+  };
 }
 interface LinkAction {
   hold: boolean;
   act: (clientX: number, modifier: boolean) => void;
 }
 const LONG_PRESS = 500;
+/** How far the mouse moves, in pixels, before a press becomes a selection. */
+const SELECT_AFTER = 4;
 interface Contact {
   width: number;
   height: number;
@@ -38,6 +50,9 @@ interface Contact {
   nativeInput: boolean;
   link: LinkAction | null;
   held: boolean;
+  /** Not for the pane: moving selects text. */
+  local: boolean;
+  selecting: boolean;
 }
 function canCoalesce(last: Gesture | undefined, gesture: Gesture): last is Gesture {
   return (
@@ -161,6 +176,7 @@ class GesturesController {
   readonly cancel = (): void => {
     clearTimeout(this.hold);
     if (this.contact?.dragging) this.emit('up', this.contact.cell);
+    if (this.contact?.selecting) this.options.select?.clear();
     this.contact = null;
   };
 
@@ -186,9 +202,18 @@ class GesturesController {
     }
   }
 
+  private reportsMouse(): boolean {
+    const screen = this.options.snapshot();
+    return !!screen?.mouse && !screen.mode;
+  }
+
+  private selects(e: PointerEvent): boolean {
+    return !!this.options.select && e.pointerType === 'mouse' && (e.shiftKey || !this.reportsMouse());
+  }
+
   private armDownAction(e: PointerEvent, cell: Cell, link: LinkAction | null): void {
     // A link is tapped, not pressed: the pane sees neither the button nor a hold. A
-    // contact that moves still scrolls.
+    // touch that moves still scrolls, and a mouse that moves drags after all.
     if (link?.hold) {
       const x = e.clientX;
       // Still down and still in place after a while: the press is for the link.
@@ -201,7 +226,7 @@ class GesturesController {
       }, LONG_PRESS);
       return;
     }
-    if (link || !this.options.snapshot()?.mouse || this.options.snapshot()?.mode) return;
+    if (link || this.contact?.local || !this.reportsMouse()) return;
     if (e.pointerType === 'mouse') {
       if (this.contact) this.contact.dragging = true;
       this.emit('down', cell);
@@ -216,16 +241,13 @@ class GesturesController {
     }, 350);
   }
 
-  private makeContact(init: {
-    e: PointerEvent;
-    screen: Snapshot;
-    cell: Cell;
-    browserEdge: boolean;
-    nativeInput: boolean;
-    link: LinkAction | null;
-  }): Contact {
-    const { e, screen, cell, browserEdge, nativeInput, link } = init;
+  private makeContact(
+    e: PointerEvent,
+    screen: Snapshot,
+    press: Pick<Contact, 'cell' | 'browserEdge' | 'nativeInput' | 'link' | 'local'>,
+  ): Contact {
     return {
+      ...press,
       width: screen.width,
       height: screen.height,
       id: e.pointerId,
@@ -234,16 +256,32 @@ class GesturesController {
       x: e.clientX,
       y: e.clientY,
       lastY: e.clientY,
-      cell,
       dragging: false,
       swiping: false,
       axis: 'pending',
       rowHeight: Math.max(1, this.options.rowHeight?.() ?? 12),
-      browserEdge,
-      nativeInput,
-      link,
       held: false,
+      selecting: false,
     };
+  }
+
+  /** Decides what of a press is left to the browser. */
+  private claimPress(e: PointerEvent, press: Pick<Contact, 'browserEdge' | 'nativeInput' | 'link' | 'local'>): void {
+    if (press.browserEdge) return;
+    if (!press.nativeInput) {
+      e.preventDefault();
+      this.capture(e.pointerId);
+    }
+    // A press on a link must not move focus into the editor (and raise a phone's
+    // keyboard). At the screen edge the press stays Safari's, for its back swipe;
+    // a tap there is still kept from focusing by its touchend.
+    else if (press.link && !press.link.hold) e.preventDefault();
+    else if (press.local) {
+      // The browser would select the editor's own hidden text along with the drag, and
+      // the next key would replace it. Focus is all the press should have done.
+      e.preventDefault();
+      (e.target as HTMLElement).focus?.({ preventScroll: true });
+    }
   }
 
   private readonly down = (e: PointerEvent): void => {
@@ -254,20 +292,15 @@ class GesturesController {
     } // second finger never becomes an accidental tap
     const cell = this.options.cellAt(e.clientX, e.clientY);
     if (!cell) return;
+    this.options.select?.clear();
     const browserEdge = historyEdge(this.node, e);
     const nativeInput = (e.target as { tagName?: string } | null)?.tagName === 'TEXTAREA';
-    const link = this.options.link?.(cell, e.pointerType !== 'mouse') ?? null;
-    if (!browserEdge && !nativeInput) {
-      e.preventDefault();
-      this.capture(e.pointerId);
-    }
-    // A press on a link must not move focus into the editor (and raise a phone's
-    // keyboard). At the screen edge the press stays Safari's, for its back swipe;
-    // a tap there is still kept from focusing by its touchend.
-    else if (link && !link.hold && !browserEdge) e.preventDefault();
+    const local = this.selects(e);
+    const link = local && e.shiftKey ? null : (this.options.link?.(cell, e.pointerType !== 'mouse') ?? null);
+    this.claimPress(e, { browserEdge, nativeInput, local, link });
     const screen = this.options.snapshot();
     if (!screen) return;
-    this.contact = this.makeContact({ e, screen, cell, browserEdge, nativeInput, link });
+    this.contact = this.makeContact(e, screen, { cell, browserEdge, nativeInput, link, local });
     this.armDownAction(e, cell, link);
   };
 
@@ -284,6 +317,30 @@ class GesturesController {
     return false; // Safari owns horizontal edge gestures and their defaults.
   }
 
+  private dragSelection(c: Contact, distance: number): void {
+    if (!c.selecting) {
+      if (distance < SELECT_AFTER) return;
+      c.selecting = true;
+      this.capture(c.id);
+      this.options.select?.begin(c.startX, c.startY);
+    }
+    this.options.select?.extend(c.x, c.y);
+  }
+
+  /** The pane has not seen the button yet if the mouse was pressed on a link. */
+  private dragFromLink(c: Contact, distance: number): boolean {
+    if (distance < SELECT_AFTER) return false;
+    c.dragging = true;
+    this.capture(c.id);
+    this.emit('down', c.cell);
+    return true;
+  }
+
+  private startMoving(e: PointerEvent, c: Contact, dx: number, dy: number): boolean {
+    const distance = Math.hypot(dx, dy);
+    return e.pointerType === 'mouse' ? this.dragFromLink(c, distance) : this.advanceSwipe(c, dx, dy, distance);
+  }
+
   private readonly move = (e: PointerEvent): void => {
     const c = this.contact;
     if (!c || c.id !== e.pointerId) return;
@@ -296,7 +353,11 @@ class GesturesController {
     const dx = e.clientX - c.startX,
       dy = e.clientY - c.startY,
       distance = Math.hypot(dx, dy);
-    if (!c.dragging && !this.advanceSwipe(c, dx, dy, distance)) return;
+    if (c.local) {
+      this.dragSelection(c, distance);
+      return;
+    }
+    if (!c.dragging && !this.startMoving(e, c, dx, dy)) return;
     if (c.nativeInput && distance >= 8) this.capture(c.id);
     e.preventDefault();
     c.cell = this.options.cellAt(e.clientX, e.clientY) ?? c.cell;
@@ -309,13 +370,24 @@ class GesturesController {
     this.scrollTo(c, e.clientY);
   };
 
+  private release(action: 'up' | 'tap', cell: Cell): void {
+    this.emit(action, cell);
+    this.options.released?.();
+  }
+
+  private endDrag(c: Contact): boolean {
+    if (c.selecting) this.options.select?.finish();
+    else if (c.dragging) this.release('up', c.cell);
+    return c.selecting || c.dragging;
+  }
+
   private finishTap(c: Contact, x: number, tapped: boolean, modifier: boolean): void {
     // The release of a long press that opened its link is nothing more.
     if (c.held) this.linkTapAt = performance.now();
     else if (tapped) {
       this.linkTapAt = performance.now();
       c.link?.act(x, modifier);
-    } else if (this.options.snapshot()?.mouse && !this.options.snapshot()?.mode) this.emit('tap', c.cell);
+    } else if (!c.local && this.reportsMouse()) this.release('tap', c.cell);
   }
 
   private readonly up = (e: PointerEvent): void => {
@@ -331,9 +403,10 @@ class GesturesController {
     // Preserve native focus/click for taps on the terminal editor.
     const tapped = c.link !== null && !c.link.hold;
     if (!c.nativeInput || tapped || c.held || c.swiping || moved) e.preventDefault();
-    if (c.dragging) this.emit('up', c.cell);
-    else if (c.axis === 'vertical') this.scrollTo(c, y);
-    else if (!c.swiping && !moved && this.options.enabled()) this.finishTap(c, x, tapped, e.metaKey || e.ctrlKey);
+    const dragged = this.endDrag(c);
+    if (!dragged && c.axis === 'vertical') this.scrollTo(c, y);
+    else if (!dragged && !c.swiping && !moved && this.options.enabled())
+      this.finishTap(c, x, tapped, e.metaKey || e.ctrlKey);
     this.contact = null;
   };
 

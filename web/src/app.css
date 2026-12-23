@@ -588,6 +588,11 @@ body.split-resizing iframe {
   box-sizing: border-box;
   border-bottom: 1px solid var(--work);
 }
+.selected-text {
+  position: absolute;
+  background: oklch(from var(--work) l c h / 0.35);
+  pointer-events: none;
+}
 .terminal-surface.on-link #terminal-input {
   cursor: pointer;
 }
@@ -611,6 +616,14 @@ body.split-resizing iframe {
 }
 .link-menu.below {
   transform: translate(-50%, 0);
+}
+.copy-note {
+  top: calc(var(--st) + 8px);
+  left: 50%;
+}
+.copy-note:not(.refused) {
+  padding: 9px;
+  pointer-events: none;
 }
 .link-url {
   flex: 0 1 auto;

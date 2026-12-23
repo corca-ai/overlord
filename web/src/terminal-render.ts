@@ -127,7 +127,7 @@ export function snapshotCells(
   }
   return { cells, graphemes };
 }
-function cellChar(cell: GhosttyCell | undefined): string {
+export function cellChar(cell: GhosttyCell | undefined): string {
   const point = cell?.codepoint ?? 0;
   if (point <= 32) return ' ';
   return point < 0xd800 || (point >= 0xe000 && point <= 0x10ffff) ? String.fromCodePoint(point) : '\ufffd';

@@ -693,3 +693,111 @@ test('a touch that WebKit ends without a position is judged by where the finger 
     controller.destroy();
   }
 });
+
+test('a mouse drag selects text here with Shift held, or when the pane has no use for the mouse', async () => {
+  const node = new EventTarget(),
+    log: string[] = [];
+  const snapshot: Snapshot = { pane: '%1', width: 95, height: 40, text: '', mouse: true, mode: '' };
+  const controller = gestures(node as unknown as HTMLElement, {
+    enabled: () => true,
+    snapshot: () => snapshot,
+    cellAt: () => ({ x: 1, y: 1 }),
+    send: async (gesture) => {
+      log.push(gesture.action);
+    },
+    error: assert.fail,
+    link: () => ({ hold: false, act: () => log.push('link') }),
+    released: () => log.push('released'),
+    select: {
+      begin: (x, y) => log.push(`begin ${x},${y}`),
+      extend: (x, y) => log.push(`extend ${x},${y}`),
+      finish: () => log.push('finish'),
+      clear: () => log.push('clear'),
+    },
+  });
+  const pointer = (type: string, x: number, y: number, more: object = {}): boolean => {
+    const event = new Event(type, { cancelable: true });
+    Object.assign(event, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: x, clientY: y, ...more });
+    node.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const drag = async (more: object = {}): Promise<string[]> => {
+    log.length = 0;
+    assert(pointer('pointerdown', 10, 10, more), 'the browser must not select its own text');
+    pointer('pointermove', 12, 11, more);
+    pointer('pointermove', 60, 50, more);
+    pointer('pointerup', 60, 50, more);
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    return [...log];
+  };
+  const selection = ['clear', 'begin 10,10', 'extend 60,50', 'finish'];
+  try {
+    assert.deepEqual(await drag({ shiftKey: true }), selection, 'even from a link');
+    snapshot.mouse = false;
+    assert.deepEqual(await drag(), selection, 'a plain shell');
+    snapshot.mouse = true;
+    snapshot.mode = 'copy-mode';
+    assert.deepEqual(await drag(), selection, 'scrolled back');
+    snapshot.mode = '';
+    assert.deepEqual(await drag(), ['clear', 'released', 'down'], 'the pane gets a drag that began on a link');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.deepEqual(log.slice(2), ['down', 'move', 'up']);
+    snapshot.mode = 'copy-mode';
+
+    log.length = 0;
+    pointer('pointerdown', 10, 10);
+    pointer('pointerup', 10, 10);
+    assert.deepEqual(log, ['clear', 'link'], 'a click still opens a link');
+    snapshot.mode = '';
+    log.length = 0;
+    pointer('pointerdown', 10, 10, { shiftKey: true });
+    pointer('pointerup', 10, 10, { shiftKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    assert.deepEqual(log, ['clear'], 'a click with Shift reaches neither the link nor the pane');
+
+    log.length = 0;
+    pointer('pointerdown', 10, 10, { shiftKey: true });
+    pointer('pointermove', 60, 50, { shiftKey: true });
+    pointer('pointercancel', 60, 50);
+    assert.deepEqual(log, ['clear', 'begin 10,10', 'extend 60,50', 'clear']);
+  } finally {
+    controller.destroy();
+  }
+});
+
+test('a release sent to the pane is reported inside its own event; touch never selects', async () => {
+  const node = new EventTarget(),
+    log: string[] = [];
+  const snapshot: Snapshot = { pane: '%1', width: 95, height: 40, text: '', mouse: true, mode: '' };
+  const controller = gestures(node as unknown as HTMLElement, {
+    enabled: () => true,
+    snapshot: () => snapshot,
+    cellAt: () => ({ x: 1, y: 1 }),
+    send: async () => undefined,
+    error: assert.fail,
+    released: () => log.push('released'),
+    select: { begin: assert.fail, extend: assert.fail, finish: assert.fail, clear: () => undefined },
+  });
+  const pointer = (type: string, pointerType: string, x: number): void => {
+    const event = new Event(type, { cancelable: true });
+    Object.assign(event, { pointerId: 1, pointerType, button: 0, clientX: x, clientY: 10, shiftKey: false });
+    node.dispatchEvent(event);
+  };
+  try {
+    pointer('pointerdown', 'mouse', 10);
+    pointer('pointermove', 'mouse', 60);
+    assert.deepEqual(log, []);
+    pointer('pointerup', 'mouse', 60);
+    assert.deepEqual(log, ['released']);
+    pointer('pointerdown', 'touch', 10);
+    pointer('pointerup', 'touch', 10);
+    assert.deepEqual(log, ['released', 'released'], 'a tap presses and releases');
+    snapshot.mouse = false;
+    pointer('pointerdown', 'touch', 10);
+    pointer('pointermove', 'touch', 60);
+    pointer('pointerup', 'touch', 60);
+    assert.equal(log.length, 2);
+  } finally {
+    controller.destroy();
+  }
+});

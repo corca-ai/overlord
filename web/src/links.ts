@@ -211,6 +211,12 @@ function isRawWrap(row: ScreenRow, next: ScreenRow | undefined, width: number): 
   const last = trimmed.length - 1;
   return row.cols[last]! + widthAt(trimmed, last) === width - 1 && widthAt(next.text, 0) === 2;
 }
+// The end of a rule or a box: it fills its row, but the text does not go on below it.
+const DRAWN = /[\u2500-\u259f]$|([^\p{L}\p{N}\s])\1\1$/u;
+/** Did the terminal wrap this row's line into the next row? Only the look of the two rows can tell. */
+export function wrapsInto(row: ScreenRow, next: ScreenRow, width: number): boolean {
+  return isRawWrap(row, next, width) && !DRAWN.test(row.text.trimEnd());
+}
 function trimBounds(text: string): { first: number; last: number } {
   let first = 0,
     last = text.length - 1;

@@ -150,6 +150,7 @@ pub fn send(g: Gesture) -> Result<(), String> {
     if !viewport::is_active(&g.viewer) {
         return Err("viewer expired".into());
     }
+    live::expect_copy(&target.pane);
     let state = states.entry(g.viewer.clone()).or_default();
     if matches!(g.action, Action::Follow) {
         send_follow(&target.pane, &info, state)?;
