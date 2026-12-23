@@ -7,7 +7,7 @@
 #   scripts/install.sh --hooks          # legacy alias; hooks are no longer needed
 #   scripts/install.sh --uninstall
 #
-# Env: OVERLORD_HOSTS (default: current host, or from ~/.config/overlord/hosts.env),
+# Env: OVERLORD_HOSTS (Tailscale names; default: this host, or from ~/.config/overlord/hosts.env),
 #      OVERLORD_PORT (public, default 7377), OVERLORD_LOCAL_PORT (default 7378),
 #      OVERLORD_LABEL (LaunchAgent label / systemd unit name, default dev.overlord.daemon),
 #      OVERLORD_SKIP_BUILD=1 (use existing target/release/overlord),
@@ -44,7 +44,6 @@ done
 tailscale() { "$TS" "$@"; }
 
 cd "$(dirname "$0")/.."
-HOSTS=${OVERLORD_HOSTS:-"$(hostname -s)"}
 PORT=${OVERLORD_PORT:-7377}
 LOCAL_PORT=${OVERLORD_LOCAL_PORT:-7378}
 BIN="$HOME/.local/bin/overlord"
@@ -76,7 +75,7 @@ install_systemd_unit() {
 Description=Overlord dashboard daemon
 
 [Service]
-ExecStart="$BIN" daemon --listen 127.0.0.1:$LOCAL_PORT$1
+ExecStart="$BIN" daemon --name $NAME --listen 127.0.0.1:$LOCAL_PORT$1
 Environment="PATH=$(printf %s "$PATH" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"$UNIT_ENV
 Restart=always
 RestartSec=1
@@ -136,8 +135,20 @@ if [ "$NO_STATUSLINE" != 1 ]; then
   "$BIN" install-quota-statusline
 fi
 
-SUFFIX=$(tailscale status --json 2>/dev/null | sed -n 's/.*"MagicDNSSuffix": *"\([^"]*\)".*/\1/p' | head -1)
+STATUS=$(tailscale status --json --peers=false 2>/dev/null || true)
+SUFFIX=$(printf '%s\n' "$STATUS" | sed -n 's/.*"MagicDNSSuffix": *"\([^"]*\)".*/\1/p' | head -1)
 [ -n "$SUFFIX" ] || { echo "cannot determine tailnet MagicDNS suffix" >&2; exit 1; }
+
+# Peers know this host by its Tailscale name, which need not be the computer's own name. The daemon must
+# go by the name in the list, or it takes its own entry for another host.
+COMPUTER=$(hostname -s)
+SELF=$(printf '%s\n' "$STATUS" | sed -n 's/.*"DNSName": *"\([^".]*\)\..*/\1/p' | head -1)
+SELF=${SELF:-$COMPUTER}
+HOSTS=${OVERLORD_HOSTS:-$SELF}
+case " $HOSTS " in
+  *" $COMPUTER "*) NAME=$COMPUTER ;;
+  *) NAME=$SELF ;;
+esac
 
 # Access limits reach the daemon through its environment.
 UNIT_ENV=""
@@ -171,6 +182,7 @@ else
   <key>ProgramArguments</key>
   <array>
     <string>$BIN</string><string>daemon</string>
+    <string>--name</string><string>$NAME</string>
     <string>--listen</string><string>127.0.0.1:$LOCAL_PORT</string>$PEER_ARGS
   </array>
   <key>RunAtLoad</key><true/>
@@ -197,4 +209,4 @@ tailscale serve --bg --https="$PORT" "http://127.0.0.1:$LOCAL_PORT" || {
 "$BIN" install-hooks --uninstall
 "$BIN" install-pi-link
 
-echo "overlord: https://$(hostname -s).$SUFFIX:$PORT"
+echo "overlord: https://$SELF.$SUFFIX:$PORT"
