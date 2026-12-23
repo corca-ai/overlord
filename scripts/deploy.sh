@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fast parallel build + deploy to all hosts (from args, OVERLORD_HOSTS, or ~/.config/overlord/hosts.env; default: current host).
-# Streams compressed binary over a single SSH connection and restarts the user service (LaunchAgent via
-# kickstart, or systemd user unit). Every host must share the build host's OS and architecture, except that
+# Streams compressed binary over a single SSH connection and restarts the user service (LaunchAgent
+# or systemd user unit). Every host must share the build host's OS and architecture, except that
 # a Mac also builds for Macs with the other chip (once: rustup target add x86_64-apple-darwin).
 #
 #   scripts/deploy.sh                 # build UI + release binary, then deploy in parallel
@@ -88,9 +88,22 @@ for t in $TARGETS; do
   [ -x "$(binary_for "$t")" ] || { echo "missing $(binary_for "$t")" >&2; exit 1; }
 done
 
-# Defined once and sent to remote hosts as text, so both ends restart the same way.
+# Defined once and sent to remote hosts as text, so both ends restart the same way (no single quotes in it).
+# macOS ties a service it started at login to the binary of that moment, and refuses the first start of
+# another one. Loading the service again, rather than `kickstart`, lets go of that. What it leaves running
+# (tmux) stays, by AbandonProcessGroup. Unloading may still be under way when loading is first tried.
 # shellcheck disable=SC2016
-RESTART_FN='restart_service() { if command -v launchctl >/dev/null 2>&1; then launchctl kickstart -k "gui/$(id -u)/$1"; else systemctl --user restart "$1.service"; fi; }'
+RESTART_FN='restart_service() {
+  if ! command -v launchctl >/dev/null 2>&1; then systemctl --user restart "$1.service"; return; fi
+  domain="gui/$(id -u)"; plist="$HOME/Library/LaunchAgents/$1.plist"; tries=0
+  [ -f "$plist" ] || { echo "$plist not found: run scripts/install.sh there first" >&2; return 1; }
+  launchctl bootout "$domain/$1" 2>/dev/null || true
+  until launchctl bootstrap "$domain" "$plist" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 40 ] || { echo "cannot load $plist" >&2; return 1; }
+    sleep 0.25
+  done
+}'
 eval "$RESTART_FN"
 
 deploy_one() {
@@ -98,10 +111,7 @@ deploy_one() {
   bin=$2
   if [ "$host" = "$LOCAL_HOST" ]; then
     mkdir -p "$HOME/.local/bin"
-    # A new file, never the running one written over: macOS refuses to start a binary whose file
-    # changed under a signature it has already checked.
-    tmp=$(mktemp "$HOME/.local/bin/overlord.XXXXXX")
-    { cp "$bin" "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$HOME/.local/bin/overlord"; } || { rm -f "$tmp"; return 1; }
+    install -m 755 "$bin" "$HOME/.local/bin/overlord"
     restart_service "$LABEL"
     echo "[$host] deployed (local)"
   else

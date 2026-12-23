@@ -20,7 +20,9 @@ const STUBS: Record<string, string> = {
   hostname: 'echo "$FAKE_HOSTNAME"',
   uname: 'if [ "$1" = -s ]; then echo Darwin; else echo "Darwin arm64"; fi',
   tailscale: `[ "$1" != status ] || printf '%s\\n' '{' '  "Self": {' '    "HostName": "Some MacBook Pro",' '    "DNSName": "laptop.tail.ts.net."' '  },' '  "MagicDNSSuffix": "tail.ts.net"' '}'`,
-  launchctl: ':',
+  // Unloading takes a moment, during which loading is refused.
+  launchctl: `echo "$*" >> "$HOME/launchctl.log"
+[ "$1" != bootstrap ] || [ -n "$EASY" ] || [ "$(grep -c bootstrap "$HOME/launchctl.log")" -gt 2 ]`,
   npm: ':',
   cargo: 'echo "$*" >> "$HOME/cargo.log"',
   // A host is a file holding its \`uname -sm\`; without one it is offline. What it receives is kept beside it.
@@ -64,7 +66,7 @@ function installedArgs(t: TestContext, computer: string, hosts: string): string[
   const box = new Sandbox(t, 'install.sh');
   put(box.path('app/overlord'), '#!/bin/sh\n', 0o755);
   mkdirSync(box.path('home'));
-  const done = box.run('install.sh', { FAKE_HOSTNAME: computer, OVERLORD_HOSTS: hosts });
+  const done = box.run('install.sh', { FAKE_HOSTNAME: computer, OVERLORD_HOSTS: hosts, EASY: '1' });
   assert.equal(done.status, 0, done.stderr);
   assert.match(done.stdout, /https:\/\/laptop\.tail\.ts\.net:7377/);
   const plist = box.read('home/Library/LaunchAgents/dev.overlord.daemon.plist') ?? '';
@@ -106,6 +108,7 @@ function deployBox(t: TestContext, hosts: Record<string, string>): Sandbox {
   put(box.path('app/target/release/overlord'), 'arm build', 0o755);
   put(box.path('app/target/x86_64-apple-darwin/release/overlord'), 'intel build', 0o755);
   mkdirSync(box.path('home/hosts'), { recursive: true });
+  put(box.path('home/Library/LaunchAgents/dev.overlord.daemon.plist'), 'a plist');
   for (const [name, platform] of Object.entries(hosts)) put(box.path('home/hosts', name), `${platform}\n`);
   return box;
 }
@@ -138,4 +141,23 @@ test('deploy.sh sends nothing when a binary is missing', (t) => {
   assert.equal(done.status, 1);
   assert.match(done.stderr, /missing target\/x86_64-apple-darwin\/release\/overlord/);
   assert.equal(box.read('home/hosts/arm.received'), null);
+});
+
+test('deploy.sh loads the service again, so macOS accepts the new binary', (t) => {
+  const box = deployBox(t, {});
+  const env = { FAKE_HOSTNAME: 'here', OVERLORD_HOSTS: 'here' };
+  const plist = box.path('home/Library/LaunchAgents/dev.overlord.daemon.plist');
+  assert.equal(box.run('deploy.sh', env).status, 0);
+  const calls = (box.read('home/launchctl.log') ?? '').trim().split('\n');
+  const domain = `gui/${process.getuid?.()}`;
+  assert.deepEqual(calls, [
+    `bootout ${domain}/dev.overlord.daemon`,
+    ...Array.from({ length: 3 }, () => `bootstrap ${domain} ${plist}`),
+  ]);
+  // A service that could not be loaded again must not be unloaded.
+  rmSync(plist);
+  const refused = box.run('deploy.sh', env);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /run scripts\/install\.sh/);
+  assert.equal((box.read('home/launchctl.log') ?? '').trim().split('\n').length, calls.length);
 });
