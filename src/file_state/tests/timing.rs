@@ -219,7 +219,7 @@ fn claude_answer(second: &str, block: &str) -> Value {
 /// The kind a busy session status is reported as, given its transcript.
 fn busy_with(log: &Log, start: u64) -> (&'static str, u64, &'static str) {
     let mut state = Some(claude_state("working", start));
-    claude_between_turns(&mut state, Some(log));
+    claude_between_turns(&mut state, Some(log), || false);
     state.map_or(("", 0, ""), |s| (s.kind, s.since, s.source))
 }
 
@@ -257,7 +257,7 @@ fn a_claude_turn_that_ended_is_idle_though_its_status_stays_busy() {
     let mut log = Log::default();
     feed_json(&mut log, claude_user_event("00", "request"));
     assert_eq!(busy_with(&log, start), ("working", start, "claude_session"));
-    // The status went busy with the request and stays so while a background agent runs.
+    // The status went busy with the request and stays so while a teammate is there.
     feed_json(&mut log, claude_answer("05", "text"));
     assert_eq!(busy_with(&log, start), ("idle", start + 5_000, "claude_turn_ended"));
     // A status written after the answer belongs to a turn the transcript does not show yet.
@@ -272,9 +272,25 @@ fn a_claude_turn_that_ended_is_idle_though_its_status_stays_busy() {
             source,
             ..claude_state(kind, start)
         });
-        claude_between_turns(&mut other, Some(&log));
+        claude_between_turns(&mut other, Some(&log), || false);
         assert_eq!(other.map(|s| s.kind), Some(kind));
     }
+}
+
+#[test]
+fn a_claude_session_works_while_agents_it_started_do() {
+    let start = timestamp("2026-12-02T01:00:00Z").unwrap();
+    let mut log = Log::default();
+    feed_json(&mut log, claude_user_event("00", "request"));
+    feed_json(&mut log, claude_answer("05", "text"));
+    let mut state = Some(claude_state("working", start));
+    assert!(claude_between_turns(&mut state, Some(&log), || true));
+    let state = state.unwrap();
+    assert_eq!((state.kind, state.since), ("working", start));
+    // The time goes on from the request, though the turn it began has ended.
+    log.task.as_mut().unwrap().finish(start + 5_000);
+    let task = claude_task(Some(&log), Some(&state)).unwrap();
+    assert_eq!((task.started_at, task.finished_at), (start, None));
 }
 
 #[test]

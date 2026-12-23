@@ -5,7 +5,7 @@ use super::sessions::{
     PiBridge, active_activity, claude, claude_between_turns, claude_task, collect_codex_daemon_files,
     collect_direct_open_files, find_claude_project_log, home, is_valid_claude_session_id, pi_request, pi_transcript,
 };
-use super::{CHECKPOINT_VERSION, KEEP_UNUSED, Observation, SAVE_EVERY, State};
+use super::{CHECKPOINT_VERSION, KEEP_UNUSED, Observation, SAVE_EVERY, State, subagents};
 use crate::fs_util::write_atomic_private;
 use crate::procs::{self, Agent};
 use serde_json::Value;
@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 struct MatchedLog<'a> {
     path: &'a Path,
@@ -249,10 +250,13 @@ impl Tracker {
             .cloned()
             .flatten()
             .or_else(|| log.and_then(|l| transcript_state(l, "claude_transcript", true)));
-        claude_between_turns(&mut state, log);
+        let delegated = claude_between_turns(&mut state, log, || {
+            path.is_some_and(|p| subagents::at_work(p, SystemTime::now()))
+        });
         let task = claude_task(log, state.as_ref());
         let pending_questions = log.map_or(0, |l| l.questions.count());
-        let activity = active_activity(log, state.as_ref(), pending_questions);
+        let activity = active_activity(log, state.as_ref(), pending_questions)
+            .or_else(|| delegated.then(|| "Waiting for subagent…".into()));
         Observation {
             state,
             task,

@@ -395,7 +395,7 @@ impl ContextNeeds {
 
 /// The record that closes a Claude turn. A thinking block is written as a record of its
 /// own, with the stop reason of the answer that follows it.
-fn is_final_answer(v: &Value) -> bool {
+pub(super) fn is_final_answer(v: &Value) -> bool {
     let answered = |blocks: &Vec<Value>| blocks.iter().any(|b| b["type"] != "thinking");
     is_assistant_turn_stop(v) && v["message"]["content"].as_array().is_none_or(answered)
 }

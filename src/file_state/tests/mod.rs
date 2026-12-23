@@ -2,6 +2,7 @@ mod activity;
 mod links;
 mod parsing;
 mod recovery;
+mod subagents;
 mod timing;
 
 use super::checkpoint::Checkpoint;

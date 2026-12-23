@@ -67,20 +67,29 @@ pub(super) fn claude_task(log: Option<&Log>, state: Option<&State>) -> Option<Ta
     task
 }
 
-/// Claude Code keeps its status busy after a turn while a background agent or a teammate
-/// still runs, though it waits for a new message like an idle one. Its transcript tells:
+/// Claude Code keeps its status busy after a turn while it has a teammate, even one that
+/// waits for a message like the session itself. Its transcript tells:
 /// the main chain ended with the turn's final answer, and the status has not changed
 /// since. A status written later is that of a turn the transcript does not show yet.
-pub(super) fn claude_between_turns(state: &mut Option<State>, log: Option<&Log>) {
+/// The session is still working while agents it started are. Returns whether it is only that.
+pub(super) fn claude_between_turns(
+    state: &mut Option<State>,
+    log: Option<&Log>,
+    agents_at_work: impl FnOnce() -> bool,
+) -> bool {
     if let Some(state) = state
         .as_mut()
         .filter(|s| s.kind == "working" && s.source == "claude_session")
         && let Some(ended) = log.and_then(|l| l.turn_ended).filter(|ended| state.since <= *ended)
     {
+        if agents_at_work() {
+            return true;
+        }
         state.kind = "idle";
         state.since = ended;
         state.source = "claude_turn_ended";
     }
+    false
 }
 
 fn parse_claude_state(v: &Value, start: u64, session_id: &Option<String>) -> Option<State> {

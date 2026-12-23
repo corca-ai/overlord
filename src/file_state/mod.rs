@@ -8,6 +8,7 @@ pub(crate) mod links;
 mod log;
 mod parse;
 mod sessions;
+mod subagents;
 mod tracker;
 mod url_host;
 
