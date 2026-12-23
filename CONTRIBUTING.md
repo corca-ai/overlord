@@ -43,7 +43,7 @@ CI and the pre-commit hook enforce the following limits:
 | :--- | :--- | :--- |
 | TypeScript | `oxlint --type-aware --deny-warnings`, `tsrs --noEmit` | `<= 30` lines/fn, `<= 4` params, `<= 3` depth, complexity `<= 12`, `<= 500` lines/file |
 | Svelte | `svelte-check --fail-on-warnings` | `<= 600` lines/file |
-| CSS | `scripts/check-oklch.sh` | OKLCH colors only (no hex/`rgb`/`hsl`) |
+| CSS | `scripts/check-oklch.sh`, `scripts/check-shape.sh` | OKLCH colors only (no hex/`rgb`/`hsl`); corners and transitions from `shape.css` |
 | Dead code | `npm run deadcode` (`knip`) | 0 unused files/exports |
 | Bundle size | `npm run build` | Main JS bundle `<= 100 KB` gzipped |
 | Rust | `cargo clippy --all-targets -- -D warnings`, `cargo deny` | `<= 30` lines/fn, `<= 5` args, `<= 500` code lines/file (`tokei`), 0 `unwrap`/`expect`/`panic` |
@@ -59,6 +59,7 @@ npm run deadcode
 npm test
 npm run build
 ./scripts/check-oklch.sh
+./scripts/check-shape.sh
 
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings

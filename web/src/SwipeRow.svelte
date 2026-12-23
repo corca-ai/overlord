@@ -80,7 +80,7 @@
 <style>
   .swipe-row,.swipe-content { display:grid; grid-column:1 / -1; grid-template-columns:subgrid; min-width:0; }
   .swipe-row { position:relative; overflow:hidden; touch-action:pan-y; }
-  .swipe-content { position:relative; background:var(--bg); transition:transform .2s ease; }
+  .swipe-content { position:relative; background:var(--bg); transition:transform var(--move) var(--glide); }
   .dragging .swipe-content { transition:none; }
   .swipe-actions { position:absolute; inset:0 0 0 auto; width:160px; display:flex; visibility:hidden; }
   .swipe-actions.visible { visibility:visible; }

@@ -41,7 +41,7 @@
   >
     <span class="peek-main">
       <span class="peek-proj">{base(peek.session.cwd)}</span>
-      <span class="peek-br">{peek.session.branch || '-'}</span>
+      <span class="peek-br">{peek.session.branch}</span>
     </span>
     <span class="peek-msgs">
       <span class="peek-req">{peek.request}</span>
@@ -66,13 +66,13 @@
     box-sizing: border-box;
     border: 1px solid var(--line-strong);
     border-left: 0;
-    border-radius: 0 8px 8px 0;
+    border-radius: 0 var(--r-panel) var(--r-panel) 0;
     background: oklch(from var(--row) l c h / 0.97);
     color: var(--fg);
     font-family: var(--mono);
     box-shadow: 6px 6px 20px var(--shadow);
     transform-origin: left center;
-    animation: rail-peek-in 130ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: rail-peek-in var(--state) var(--glide) both;
   }
   .rail-peek.sel {
     background: oklch(from var(--accent-wash) l c h / 0.98);
@@ -111,6 +111,9 @@
   .peek-req,
   .peek-res {
     color: var(--dim);
+  }
+  .peek-req {
+    color: var(--fg);
   }
   .rail-peek.ind-unseen .peek-proj {
     color: var(--ind-check-fg);

@@ -188,6 +188,9 @@
   /* Shadow, keycap shading and sheen follow the light, so they never flip. A veil is thinned ink. */
   --shadow: oklch(from var(--black) l c h / calc(0.5 * var(--shade)));
   --shadow-soft: oklch(from var(--black) l c h / calc(0.25 * var(--shade)));
+  /* What scrolls under an edge is dimmed at night; on pale ground the same band reads as a smudge. */
+  --cast: oklch(from var(--black) l c h / calc(0.5 - 0.45 * var(--day)));
+  --cast-soft: oklch(from var(--black) l c h / calc(0.25 - 0.23 * var(--day)));
   --scrim: oklch(from var(--black) l c h / 0.5);
   --sheen: oklch(from var(--white) l c h / 0.12);
   --sheen-soft: oklch(from var(--white) l c h / 0.07);

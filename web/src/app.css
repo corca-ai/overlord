@@ -1,4 +1,5 @@
 @import './color.css';
+@import './shape.css';
 @font-face {
   font-family: 'Inconsolata Nerd Font Mono';
   src: url('/vendor/inconsolata-3.5.1/Regular.woff2') format('woff2');
@@ -157,9 +158,9 @@ button:focus-visible {
   left: 0;
   right: 0;
   top: 1px;
-  height: 18px;
+  height: calc(18px - 10px * var(--day));
   pointer-events: none;
-  background: linear-gradient(to bottom, var(--shadow), var(--shadow-soft) 45%, transparent);
+  background: linear-gradient(to bottom, var(--cast), var(--cast-soft) 45%, transparent);
 }
 #rows {
   margin-top: auto;
@@ -445,7 +446,7 @@ button:focus-visible {
   left: 5px;
   width: 2px;
   background: transparent;
-  transition: background 140ms ease;
+  transition: background var(--state) ease;
 }
 @media (hover: hover) {
   .split-handle:hover::after,
@@ -491,13 +492,13 @@ body.split-resizing .right-split-handle::after {
     width: 8px;
     height: 56px;
     transform: translate(-50%, -50%);
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     background: var(--surface-press);
     border: 1px solid var(--line-strong);
     box-shadow: 0 2px 8px var(--shadow);
     transition:
-      background 140ms ease,
-      border-color 140ms ease;
+      background var(--state) ease,
+      border-color var(--state) ease;
   }
   body.split-resizing .split-handle::before,
   body.split-resizing .right-split-handle::before {
@@ -519,7 +520,7 @@ body.split-resizing iframe {
   font-size: 12px;
   color: var(--dim);
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-control);
   background: var(--row);
   box-shadow: var(--raised);
 }
@@ -580,7 +581,7 @@ body.split-resizing iframe {
   max-width: calc(100% - 12px);
   padding: 5px;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--r-panel);
   background: oklch(from var(--row) l c h / 0.97);
   box-shadow: 0 4px 14px var(--shadow);
   font-family: var(--mono);
@@ -609,7 +610,7 @@ body.split-resizing iframe {
   display: inline-flex;
   align-items: center;
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--r-control);
   background: var(--surface);
   box-shadow: var(--raised);
   color: var(--fg);
@@ -653,12 +654,12 @@ body.split-resizing iframe {
   width: fit-content;
   max-width: calc(100% - var(--sl) - var(--sr) - 20px);
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: oklch(from var(--ground) l c h / 0.9);
   box-shadow: var(--raised);
   white-space: nowrap;
   pointer-events: none;
-  transition: opacity 180ms ease;
+  transition: opacity var(--state) ease;
 }
 .file-preview header.hidden {
   opacity: 0;
@@ -757,7 +758,7 @@ body.split-resizing iframe {
 .file-banner button {
   min-height: 28px;
   padding: 0 10px;
-  border-radius: 5px;
+  border-radius: var(--r-control);
   background: var(--surface);
   color: var(--fg);
   font-size: calc(12px * var(--ui-scale, 1));
@@ -771,7 +772,6 @@ body.split-resizing iframe {
   filter: brightness(1.25);
 }
 .file-close {
-  min-width: 34px;
   justify-content: center;
 }
 .ime-fallback {
@@ -780,7 +780,7 @@ body.split-resizing iframe {
   bottom: 8px;
   z-index: 20;
   padding: 4px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-control);
   background: var(--surface-hi);
   border: 1px solid var(--line-strong);
   box-shadow: 0 4px 14px var(--shadow);
@@ -1028,7 +1028,7 @@ body.split-resizing iframe {
   max-width: 100%;
   height: auto;
   margin: 8px 0;
-  border-radius: 6px;
+  border-radius: var(--r-control);
   border: 1px solid var(--veil-soft);
   background: var(--shadow-soft);
 }
@@ -1053,7 +1053,7 @@ body.split-resizing iframe {
 }
 .markdown code {
   padding: 0.12em 0.35em;
-  border-radius: 3px;
+  border-radius: var(--r-mark);
   background: var(--veil-faint);
   color: var(--fg-soft);
   font: 0.86em/1.4 var(--mono);
@@ -1061,7 +1061,7 @@ body.split-resizing iframe {
 .file-body .markdown pre {
   flex: none;
   padding: 14px 16px;
-  border-radius: 6px;
+  border-radius: var(--r-control);
   background: var(--ground);
   white-space: pre;
   overflow-x: auto;
@@ -1189,18 +1189,18 @@ body.split-resizing iframe {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
+  border-radius: var(--r-control);
   background: oklch(from var(--surface) l c h / 0.88);
   color: var(--fg);
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity var(--state) ease;
 }
 .term-menu {
   display: flex;
   flex-direction: column;
   min-width: 164px;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: var(--r-panel);
   border: 1px solid var(--line-strong);
   background: oklch(from var(--bg) l c h / 0.96);
   box-shadow: 0 10px 28px var(--shadow);
@@ -1211,7 +1211,7 @@ body.split-resizing iframe {
   gap: 8px;
   width: 100%;
   padding: 7px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-control);
   color: var(--fg);
   font-family: var(--mono);
   font-size: calc(12px * var(--ui-scale, 1));
@@ -1262,7 +1262,7 @@ body.split-resizing iframe {
   min-width: 36px;
   height: 34px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--r-control);
   background: var(--surface);
   box-shadow: var(--raised);
   font-family: var(--mono);
@@ -1333,7 +1333,7 @@ body.kb #keys {
 #term,
 #plain {
   opacity: 1;
-  transition: opacity 160ms ease-out;
+  transition: opacity var(--state) ease;
 }
 #screen.preparing #term,
 #screen.preparing #plain {
@@ -1389,12 +1389,12 @@ body.kb #keys {
 }
 #detail.swipe-return {
   transition:
-    transform 220ms ease-out,
-    opacity 220ms ease-out,
-    filter 220ms ease-out;
+    transform var(--move) var(--glide),
+    opacity var(--move) var(--glide),
+    filter var(--move) var(--glide);
 }
 #detail.swipe-return::after {
-  transition: opacity 220ms ease-out;
+  transition: opacity var(--move) var(--glide);
 }
 #detail.swiping .terminal-context {
   transition: none;
@@ -1423,7 +1423,7 @@ body.kb #keys {
   left: calc(var(--sl) + 6px);
   right: calc(var(--sr) + 6px);
   padding: 6px 8px;
-  border-radius: 5px;
+  border-radius: var(--r-control);
   background: var(--err-bg);
   color: var(--err-fg);
   box-shadow: 0 2px 8px var(--shadow);
@@ -1495,7 +1495,7 @@ body.kb #keys {
   box-sizing: border-box;
   border: 2px solid var(--ind-check);
   background: oklch(from var(--ind-check) l c h / 0.16);
-  border-radius: 3px;
+  border-radius: var(--r-mark);
 }
 .md-inspect-tip {
   display: none;
@@ -1503,7 +1503,7 @@ body.kb #keys {
   pointer-events: none;
   z-index: 81;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-mark);
   background: oklch(from var(--bg) l c h / 0.96);
   color: var(--fg);
   border: 1px solid var(--ind-check);

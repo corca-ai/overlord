@@ -3,9 +3,10 @@
   import { cubicOut } from 'svelte/easing';
   import type { TransitionConfig } from 'svelte/transition';
   import type { Peer, Session } from './protocol';
-  import { taskTime, base } from './format';
+  import { taskTime, base, plainPreview } from './format';
   import AgentIcon from './AgentIcon.svelte';
   import FlipLine from './FlipLine.svelte';
+  import { MOVE_MS } from './swipe-motion';
   import SwipeRow from './SwipeRow.svelte';
   import SchematicOverlay from './SchematicOverlay.svelte';
   import DragOverlay from './DragOverlay.svelte';
@@ -82,7 +83,7 @@
     node.classList.remove('row-entering');
     node.classList.add('row-leaving');
     return {
-      duration: 240,
+      duration: MOVE_MS,
       easing: cubicOut,
       css: (t) => `height:${(t * h).toFixed(2)}px;opacity:${Math.max(0, (t - 0.15) / 0.85).toFixed(3)};transform:scaleY(${(0.92 + 0.08 * t).toFixed(4)});overflow:hidden;pointer-events:none`,
     };
@@ -208,7 +209,7 @@
     const animation = ghostNode.animate([
       { transform: `translate3d(${rect.left}px,${rect.top}px,0)`, opacity: Number(getComputedStyle(ghostNode).opacity) },
       { transform: `translate3d(${box.left}px,${box.top}px,0)`, opacity: .25 },
-    ], { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
+    ], { duration: MOVE_MS, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
     await animation.finished.catch(() => {});
   }
   async function cancel(): Promise<void> {
@@ -239,7 +240,7 @@
     }
     const msgEl = el.querySelector<HTMLElement>('.messages');
     if (msgEl && el.dataset['machine'] === moving.h.name) {
-      msgEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+      msgEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOVE_MS, easing: 'ease-out' });
     }
   }
   function animateDropResult(moving: Row, before: Map<string | undefined, DOMRect>, ghostRect: DOMRect | undefined): void {
@@ -395,7 +396,7 @@
     else onopen(row.h, row.s.pane);
   }
   function requestPreview(row: Row): string {
-    return row.s.latestRequest || (row.s.agent === 'shell' ? row.s.windowName : '') || (row.s.state === 'needs_you' ? row.s.message || row.s.tool : '') || '-';
+    return plainPreview(row.s.latestRequest) || (row.s.agent === 'shell' ? row.s.windowName : '') || (row.s.state === 'needs_you' ? row.s.message || row.s.tool : '');
   }
   function agentPreview(row: Row): { title: string; text: string } {
     if (row.live && (row.s.state === 'needs_you' || row.s.pendingQuestions > 0)) {
@@ -406,7 +407,7 @@
       return { title: row.s.activity, text: `⋯ ${row.s.activity}` };
     }
     if (row.s.latestResponse) {
-      return { title: row.s.latestResponse, text: `> ${row.s.latestResponse}` };
+      return { title: row.s.latestResponse, text: `> ${plainPreview(row.s.latestResponse)}` };
     }
     return { title: '', text: '' };
   }
@@ -483,8 +484,8 @@
                 onpointerenter={(e) => { hoverPeek(e, row, e.currentTarget); }} onpointerleave={(e) => { leavePeek(e, row); }}
                 onlostpointercapture={() => { if (contact && !contact.touch) void cancel(); }}
                 title={rail ? undefined : 'Swipe left or right-click for actions · Hold to drag · Shift+Enter to select for swap'} draggable="false">
-                <span class="ag {row.s.agent}"><AgentIcon agent={row.s.agent} account={row.s.agent==='codex'?codexAccounts[row.h.name]:undefined} working={row.live && row.s.agent !== 'shell' && row.s.state === 'working' && row.s.pendingQuestions === 0} /><span class="st" title={rail ? undefined : (row.s.task ? (row.s.task.finished_at === null ? 'Elapsed time' : 'Last task duration') : 'Task timing unavailable')}>{row.live ? taskTime(row.s.task,now) : '-'}</span></span>
-                <span class="main"><span class="proj" title={row.s.cwd}>{base(row.s.cwd)}</span><span class="br" title={row.s.branch}>{row.s.branch || '-'}</span></span>
+                <span class="ag {row.s.agent}"><AgentIcon agent={row.s.agent} account={row.s.agent==='codex'?codexAccounts[row.h.name]:undefined} working={row.live && row.s.agent !== 'shell' && row.s.state === 'working' && row.s.pendingQuestions === 0} /><span class="st" title={rail ? undefined : (row.s.task ? (row.s.task.finished_at === null ? 'Elapsed time' : 'Last task duration') : 'Task timing unavailable')}>{row.live ? taskTime(row.s.task,now) : ''}</span></span>
+                <span class="main"><span class="proj" title={row.s.cwd}>{base(row.s.cwd)}</span><span class="br" title={row.s.branch}>{row.s.branch}</span></span>
                 <span class="messages">
                   <FlipLine class="request-preview" title={row.s.latestRequest || row.s.message || row.s.tool} text={requestPreview(row)} />
                   <FlipLine class="response-preview" ticker title={previewLine.title} text={previewLine.text} />
@@ -520,9 +521,9 @@
   .tree-machine > .machine,.tree-session > .tree-label,.empty { grid-column:1 / -1; }
   .empty-host { color:var(--dim); cursor:default; }
   .empty-action { cursor:pointer; } .empty-action:hover,.empty-action:active { color:var(--fg); background:var(--row); }
-  .add-ic { width:20px; height:20px; border-radius:6px; background:var(--surface); box-shadow:var(--raised); color:var(--work); font-size:calc(14px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; justify-content:center; grid-row:1 / 3; }
+  .add-ic { width:20px; height:20px; border-radius:var(--r-control); background:var(--surface); box-shadow:var(--raised); color:var(--work); font-size:calc(14px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; justify-content:center; grid-row:1 / 3; }
   .tree-session > .tree-label { padding-left:8px; }
-  .tree-machine { position:relative; padding-top:var(--host-gap,18px); user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; transition:opacity .2s ease; }
+  .tree-machine { position:relative; padding-top:var(--host-gap,18px); user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; transition:opacity var(--move) var(--glide); }
   .tree-machine:first-child { padding-top:0; }
   .tree-label { display:block; font-family:var(--mono); font-size:calc(10px * var(--ui-scale, 1)); line-height:calc(16px * var(--ui-scale, 1)); color:var(--dim); padding:0 5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left; max-width:100%; }
   .machine { --host-bg:var(--row); display:grid; grid-column:1 / -1; grid-template-columns:subgrid; align-items:center; box-sizing:border-box; min-width:0; height:calc(24px * var(--ui-scale, 1)); margin:0 0 2px; padding:0; background:var(--host-bg); color:var(--fg); font-family:var(--mono); font-weight:700; font-size:calc(12px * var(--ui-scale, 1)); line-height:calc(18px * var(--ui-scale, 1)); letter-spacing:.03em; }
@@ -531,7 +532,7 @@
   .machine h2 { grid-column:1 / 3; grid-row:1; margin:0; padding:0 var(--item-gap) 0 10px; text-align:left; font:inherit; font-size:calc(14px * var(--ui-scale, 1)); line-height:calc(18px * var(--ui-scale, 1)); min-width:0; overflow:hidden; text-overflow:clip; white-space:nowrap; -webkit-mask-image:linear-gradient(to right,var(--black) calc(100% - 12px),transparent); mask-image:linear-gradient(to right,var(--black) calc(100% - 12px),transparent); }
   .machine-stats { grid-column:3 / -1; grid-row:1; min-width:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) min(25%, calc(36px * var(--ui-scale, 1))); align-items:center; gap:var(--item-gap); padding-right:7px; }
   .machine-status { grid-column:1 / 3; grid-row:1; justify-self:end; padding:0 var(--item-gap) 0 6px; background:var(--host-bg,var(--row)); color:var(--dim); font-family:var(--mono); font-weight:400; font-size:calc(10px * var(--ui-scale, 1)); line-height:calc(18px * var(--ui-scale, 1)); letter-spacing:0; z-index:1; }
-  .tree-pane.row { --row-bg:var(--bg); position:relative; grid-template-columns:subgrid; grid-template-rows:calc(14px * var(--ui-scale, 1)) calc(14px * var(--ui-scale, 1)); gap:0; min-width:0; min-height:calc(38px * var(--ui-scale, 1)); padding:6px 7px 6px 0; align-items:center; align-content:center; touch-action:pan-y; cursor:grab; transition:opacity .2s ease; }
+  .tree-pane.row { --row-bg:var(--bg); position:relative; grid-template-columns:subgrid; grid-template-rows:calc(14px * var(--ui-scale, 1)) calc(14px * var(--ui-scale, 1)); gap:0; min-width:0; min-height:calc(38px * var(--ui-scale, 1)); padding:6px 7px 6px 0; align-items:center; align-content:center; touch-action:pan-y; cursor:grab; transition:opacity var(--move) var(--glide); }
   .tree-pane.row.sel { --row-bg:var(--accent-wash); }
   .tree-pane.row.needs_you { --row-bg:var(--need-bg); }
   .tree-pane > * { grid-row:1; }
@@ -543,8 +544,10 @@
   .tree-pane.empty-host .proj,.tree-pane.empty-host .br { -webkit-mask-image:none; mask-image:none; }
   .tree-pane .proj { font-size:calc(10px * var(--ui-scale, 1)); line-height:calc(14px * var(--ui-scale, 1)); height:calc(14px * var(--ui-scale, 1)); }
   .tree-pane .br { font-size:calc(10px * var(--ui-scale, 1)); line-height:calc(14px * var(--ui-scale, 1)); height:calc(14px * var(--ui-scale, 1)); }
-  .messages { grid-column:3 / -1; grid-row:1 / 3; display:grid; grid-template-rows:subgrid; min-width:0; padding-right:1px; align-items:center; transition:opacity 160ms ease-out; }
+  .messages { grid-column:3 / -1; grid-row:1 / 3; display:grid; grid-template-rows:subgrid; min-width:0; padding-right:1px; align-items:center; transition:opacity var(--state) ease; }
   .messages :global(.request-preview),.messages :global(.response-preview) { color:var(--dim); font-family:var(--mono); font-size:calc(10px * var(--ui-scale, 1)); --line-h:calc(14px * var(--ui-scale, 1)); line-height:calc(14px * var(--ui-scale, 1)); }
+  /* What you asked leads; what the agent says follows, one step quieter. */
+  .messages :global(.request-preview) { color:var(--fg); }
   .tree-pane.ind-unseen::before { content:''; position:absolute; left:0; top:calc(6px + 7px * var(--ui-scale, 1)); transform:translateY(-50%); width:7px; height:8px; clip-path:polygon(0 0, 100% 50%, 0 100%); background:var(--ind-check-fg); pointer-events:none; z-index:4; }
   .tree-pane.ind-unseen .proj { color:var(--ind-check-fg); }
   .tree-pane.ind-unseen .br { color:var(--ind-check-dim); }
@@ -552,13 +555,13 @@
   .tree-pane.ind-unseen .messages :global(.response-preview) { color:var(--ind-check-fg); }
   .tree-pane.needs_you:not(.ind-unseen) .messages :global(.response-preview) { color:var(--need); }
   .host-dragging .tree-pane .ag,
-  .host-dragging .tree-pane .main { transition:opacity 160ms ease-out; }
+  .host-dragging .tree-pane .main { transition:opacity var(--state) ease; }
   .host-dragging .tree-pane .messages { opacity:0; pointer-events:none; }
   .host-dragging .tree-pane.drag-source .ag,
   .host-dragging .tree-pane.drag-source .main { opacity:.42; }
   /* Subtle insertion marker on the left (agent + dir/branch) columns during drag */
   .tree-pane.insert-above::after,
-  .tree-pane.insert-below::after { content:''; position:absolute; left:8px; width:calc(var(--msg-left, 100%) - 16px); height:2px; border-radius:1px; background:var(--work); box-shadow:0 0 6px oklch(from var(--work) l c h / 0.55); pointer-events:none; z-index:5; animation:insert-in 120ms ease-out; }
+  .tree-pane.insert-below::after { content:''; position:absolute; left:8px; width:calc(var(--msg-left, 100%) - 16px); height:2px; border-radius:1px; background:var(--work); box-shadow:0 0 6px oklch(from var(--work) l c h / 0.55); pointer-events:none; z-index:5; animation:insert-in var(--state) ease; }
   .tree-pane.insert-above::after { top:-1px; }
   .tree-pane.insert-below::after { bottom:-1px; }
   .session-windows { position:relative; }

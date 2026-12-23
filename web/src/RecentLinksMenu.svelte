@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from './CloseIcon.svelte';
   import { onMount } from 'svelte';
   import type { RecentLink } from './protocol';
   import { isCoarsePointer, onEscapeCapture } from './dom-guards';
@@ -136,7 +137,7 @@
       onkeydown={onSearchKeydown}
     />
     {#if query}
-      <button type="button" class="search-clear" aria-label="Clear search" onclick={() => { query = ''; searchInput?.focus(); }}>✕</button>
+      <button type="button" class="search-clear" aria-label="Clear search" onclick={() => { query = ''; searchInput?.focus(); }}><CloseIcon size={12} /></button>
     {/if}
     <span class="search-count" aria-live="polite">{flatItems.length}</span>
   </div>
@@ -173,7 +174,7 @@
     z-index: 25;
     display: flex;
     flex-direction: column;
-    border-radius: 10px;
+    border-radius: var(--r-panel);
     border: 1px solid var(--veil);
     background: oklch(from var(--bg) l c h / 0.97);
     box-shadow: 0 10px 28px var(--shadow);
@@ -216,7 +217,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 5px;
+    border-radius: var(--r-control);
     background: var(--veil-soft);
     color: var(--dim);
     font-size: 11px;
@@ -224,7 +225,7 @@
   .search-count {
     flex: none;
     padding: 2px 6px;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     background: var(--veil-soft);
     color: var(--dim);
     font-family: var(--mono);
@@ -262,7 +263,7 @@
     align-items: center;
     gap: 8px;
     padding: 6px 8px;
-    border-radius: 6px;
+    border-radius: var(--r-control);
     background: transparent;
     color: var(--fg);
     text-align: left;
@@ -307,7 +308,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 6px;
+    border-radius: var(--r-control);
     background: transparent;
     color: var(--dim);
   }

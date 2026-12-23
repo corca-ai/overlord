@@ -58,6 +58,7 @@ fi
 if [ "$need_css" = 1 ]; then
   echo "pre-commit: checking OKLCH-only CSS colors..." >&2
   ./scripts/check-oklch.sh
+  ./scripts/check-shape.sh
 fi
 
 if [ "$need_rs" = 1 ]; then

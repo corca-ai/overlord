@@ -1,3 +1,5 @@
+/** --move in shape.css, for motion that runs in script. */
+export const MOVE_MS = 200;
 export function visibleFraction(offset: number, width: number): number {
   return width > 0 ? Math.max(0, Math.min(1, 1 - Math.abs(offset) / width)) : 0;
 }

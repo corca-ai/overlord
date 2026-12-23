@@ -70,14 +70,14 @@
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
-    transition: opacity 110ms ease;
+    transition: opacity var(--state) ease;
   }
   .vkb-arc-overlay.cancelled {
     opacity: 0.25;
   }
   .vkb-arc-node-wrap {
     position: fixed;
-    animation: vkb-arc-node-in 190ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 32ms) both;
+    animation: vkb-arc-node-in var(--move) var(--glide) calc(var(--i, 0) * 32ms) both;
   }
   .vkb-arc-node {
     width: 42px;
@@ -93,10 +93,10 @@
       0 4px 14px var(--shadow),
       inset 0 0 0 1px oklch(from var(--line-strong) l c h / 0.7);
     transition:
-      transform 90ms ease,
-      background-color 90ms ease,
-      color 90ms ease,
-      box-shadow 90ms ease;
+      transform var(--press) ease,
+      background-color var(--press) ease,
+      color var(--press) ease,
+      box-shadow var(--press) ease;
   }
   .vkb-arc-node svg {
     transform: rotate(var(--icon-rot, 0deg));
@@ -121,10 +121,10 @@
     line-height: 1.2;
     white-space: nowrap;
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--r-mark);
     background: oklch(from var(--ground) l c h / 0.8);
-    animation: vkb-arc-label-in 190ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 32ms + 30ms) both;
-    transition: color 90ms ease;
+    animation: vkb-arc-label-in var(--move) var(--glide) calc(var(--i, 0) * 32ms + 30ms) both;
+    transition: color var(--press) ease;
   }
   .vkb-arc-label.align-right {
     --label-x: -100%;

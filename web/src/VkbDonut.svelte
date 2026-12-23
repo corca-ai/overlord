@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MOVE_MS } from './swipe-motion';
   import { onDestroy } from 'svelte';
   import type { TransitionConfig } from 'svelte/transition';
   import type { Direction } from './direction-pad';
@@ -32,7 +33,7 @@
   let nubTick: ReturnType<typeof setInterval> | undefined;
   let nubHudTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function nubRingFold(_node: Element, { duration = 185 } = {}): TransitionConfig {
+  function nubRingFold(_node: Element, { duration = MOVE_MS } = {}): TransitionConfig {
     return {
       duration,
       css: (t) => {

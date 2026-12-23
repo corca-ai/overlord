@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from './CloseIcon.svelte';
   import type { Link } from './links';
   import { onEscapeCapture } from './dom-guards';
 
@@ -157,6 +158,6 @@
         onclosepaste();
         if (value) onpastetext(value);
       }} />
-    <button type="button" class="paste-close" aria-label="Close" onclick={onclosepaste}>✕</button>
+    <button type="button" class="paste-close" aria-label="Close" onclick={onclosepaste}><CloseIcon /></button>
   </div>
 {/if}

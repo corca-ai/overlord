@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from './CloseIcon.svelte';
   import { onDestroy } from 'svelte';
   import { disablePush, enablePush, getPushState, type PushState } from './push';
   import {
@@ -246,7 +247,7 @@
   <div class="settings-dialog" class:desktop role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1" use:focusDialog>
     <header class="settings-head">
       <h2>Settings</h2>
-      {#if desktop}<button type="button" class="settings-close" aria-label="Close" onclick={onclose}>✕</button>{/if}
+      {#if desktop}<button type="button" class="settings-close" aria-label="Close" onclick={onclose}><CloseIcon /></button>{/if}
     </header>
 
     <div class="settings-main" class:desktop>
@@ -385,7 +386,7 @@
         onclick={armOrReset}
       >{armedReset ? 'Confirm reset?' : 'Reset'}</button>
       <span class="sync-note">{syncNote || 'Synced across all hosts'}</span>
-      {#if !desktop}<button type="button" class="settings-close" aria-label="Close" onclick={onclose}>✕</button>{/if}
+      {#if !desktop}<button type="button" class="settings-close" aria-label="Close" onclick={onclose}><CloseIcon /></button>{/if}
     </footer>
   </div>
 </div>
@@ -393,43 +394,43 @@
 <style>
   .settings-backdrop { position:fixed; inset:0; z-index:200; display:flex; align-items:center; justify-content:center; padding:16px; background:var(--scrim); }
   .settings-backdrop.mobile { padding:0; background:var(--bg); }
-  .settings-dialog { width:100%; max-width:min(420px, 100%); max-height:calc(100dvh - 32px); display:flex; flex-direction:column; border:1px solid var(--line-strong); border-radius:12px; background:var(--bg); color:var(--fg); font-family:var(--mono); box-shadow:0 16px 40px var(--shadow); overflow:hidden; }
+  .settings-dialog { width:100%; max-width:min(420px, 100%); max-height:calc(100dvh - 32px); display:flex; flex-direction:column; border:1px solid var(--line-strong); border-radius:var(--r-panel); background:var(--bg); color:var(--fg); font-family:var(--mono); box-shadow:0 16px 40px var(--shadow); overflow:hidden; }
   .settings-dialog.desktop { max-width:min(760px, calc(100vw - 48px)); height:min(620px, calc(100dvh - 48px)); max-height:calc(100dvh - 48px); }
   .settings-backdrop.mobile .settings-dialog { height:100%; max-width:none; max-height:none; border:0; border-radius:0; box-shadow:none; }
   .settings-head { flex:none; display:flex; align-items:center; justify-content:space-between; padding:12px 14px; border-bottom:1px solid var(--line); }
   .settings-backdrop.mobile .settings-head { padding:calc(var(--st) + 12px) calc(var(--sr) + 14px) 12px calc(var(--sl) + 14px); }
   .settings-head h2 { margin:0; font-family:var(--mono); font-weight:700; font-size:calc(14px * var(--ui-scale, 1)); line-height:1.2; color:var(--fg); }
-  .settings-close { width:28px; height:28px; border-radius:6px; background:var(--surface); box-shadow:var(--raised); color:var(--fg); font-size:calc(13px * var(--ui-scale, 1)); display:flex; align-items:center; justify-content:center; }
+  .settings-close { width:28px; height:28px; border-radius:var(--r-control); background:var(--surface); box-shadow:var(--raised); color:var(--fg); font-size:calc(13px * var(--ui-scale, 1)); display:flex; align-items:center; justify-content:center; }
   .settings-main { flex:1; min-height:0; display:flex; flex-direction:column; }
   .settings-main.desktop { flex-direction:row; }
   .settings-toc { flex:none; width:168px; display:flex; flex-direction:column; gap:4px; padding:12px 10px; border-right:1px solid var(--line); background:var(--ground); }
-  .toc-item { width:100%; padding:8px 10px; border-radius:7px; background:transparent; color:var(--dim); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); text-align:left; }
+  .toc-item { width:100%; padding:8px 10px; border-radius:var(--r-control); background:transparent; color:var(--dim); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); text-align:left; }
   .toc-item:hover { color:var(--fg); background:var(--surface); }
   .toc-item.active { background:var(--surface); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line-strong); }
   .settings-body { flex:1; min-height:0; display:flex; flex-direction:column; gap:18px; padding:14px; overflow-y:auto; }
   .settings-section { display:flex; flex-direction:column; gap:14px; scroll-margin-top:14px; }
   .settings-main.desktop .settings-body { padding:18px 20px; }
   .settings-backdrop.mobile .settings-body { padding:14px calc(var(--sr) + 14px) 14px calc(var(--sl) + 14px); }
-  .profile-tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:3px; border-radius:8px; background:var(--sunken); border:1px solid var(--line); }
+  .profile-tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:3px; border-radius:var(--r-panel); background:var(--sunken); border:1px solid var(--line); }
   .theme-tabs { flex:none; grid-template-columns:none; grid-auto-flow:column; }
   .theme-tabs button { padding:0 9px; text-transform:capitalize; }
-  .profile-tabs button { min-height:28px; border-radius:6px; background:transparent; color:var(--dim); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+  .profile-tabs button { min-height:28px; border-radius:var(--r-control); background:transparent; color:var(--dim); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
   .profile-tabs button.active { background:var(--surface); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line-strong); }
-  .profile-dot { width:5px; height:5px; border-radius:999px; background:var(--work); }
+  .profile-dot { width:5px; height:5px; border-radius:var(--r-pill); background:var(--work); }
   .setting-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
   .setting-info { display:flex; flex-direction:column; gap:2px; min-width:0; }
   .setting-title { font-family:var(--mono); font-weight:600; font-size:calc(13px * var(--ui-scale, 1)); line-height:1.3; color:var(--fg); }
   .setting-sub { font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1.3; color:var(--dim); }
-  .push-toggle { flex:none; min-height:32px; padding:0 11px; border-radius:7px; background:var(--surface); box-shadow:var(--raised); color:var(--fg-muted); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; gap:6px; }
+  .push-toggle { flex:none; min-height:32px; padding:0 11px; border-radius:var(--r-control); background:var(--surface); box-shadow:var(--raised); color:var(--fg-muted); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; gap:6px; }
   .push-toggle.active { background:var(--accent-bg); color:var(--work); box-shadow:inset 0 0 0 1px oklch(from var(--work) l c h / 0.45); }
   .stepper { flex:none; display:inline-flex; align-items:center; gap:4px; }
-  .stepper button { width:32px; height:32px; border-radius:7px; background:var(--surface); box-shadow:var(--raised); color:var(--fg); font-family:var(--mono); font-weight:700; font-size:calc(15px * var(--ui-scale, 1)); line-height:1; display:flex; align-items:center; justify-content:center; }
+  .stepper button { width:32px; height:32px; border-radius:var(--r-control); background:var(--surface); box-shadow:var(--raised); color:var(--fg); font-family:var(--mono); font-weight:700; font-size:calc(15px * var(--ui-scale, 1)); line-height:1; display:flex; align-items:center; justify-content:center; }
   .stepper button:disabled { opacity:0.35; }
   .stepper-val { min-width:calc(46px * var(--ui-scale, 1)); text-align:center; font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; font-variant-numeric:tabular-nums; color:var(--fg); }
   .settings-foot { flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 14px; border-top:1px solid var(--line); background:var(--ground); }
   .settings-backdrop.mobile .settings-foot { padding:8px calc(var(--sr) + 14px) max(8px, var(--sb)) calc(var(--sl) + 14px); }
   .sync-note { flex:1; min-width:0; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1.2; color:var(--dim); }
-  .reset-btn { flex:none; min-height:28px; padding:0 10px; border-radius:6px; background:var(--surface); box-shadow:var(--raised); color:var(--fg-muted); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1; }
+  .reset-btn { flex:none; min-height:28px; padding:0 10px; border-radius:var(--r-control); background:var(--surface); box-shadow:var(--raised); color:var(--fg-muted); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1; }
   .reset-btn:disabled { opacity:0.35; }
   .danger-armed { background:var(--err-strong); color:var(--on-solid); }
 </style>

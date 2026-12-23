@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from './CloseIcon.svelte';
   import { onMount } from 'svelte';
   import { onEscapeCapture } from './dom-guards';
   import {
@@ -53,7 +54,7 @@
         {#each hosts as h (h)}<span class="qd-host">{h}</span>{/each}
       </span>
     {/if}
-    <button type="button" class="qd-close" aria-label="Close quota details" onclick={onclose}>✕</button>
+    <button type="button" class="qd-close" aria-label="Close quota details" onclick={onclose}><CloseIcon size={12} /></button>
   </div>
 
   {#if !account}
@@ -120,7 +121,7 @@
   .quota-detail {
     margin: 4px 0 6px;
     padding: 8px 10px;
-    border-radius: 8px;
+    border-radius: var(--r-panel);
     border: 1px solid var(--veil);
     background: oklch(from var(--bg) l c h / 0.92);
     color: var(--fg);
@@ -146,7 +147,7 @@
   }
   .qd-host {
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--r-mark);
     background: var(--veil-soft);
     color: var(--dim);
     font-size: calc(10px * var(--ui-scale, 1));
@@ -159,7 +160,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 5px;
+    border-radius: var(--r-control);
     background: transparent;
     color: var(--dim);
     font-size: 11px;
@@ -176,7 +177,7 @@
   .qd-error {
     margin: 0;
     padding: 4px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-control);
     background: oklch(from var(--err-quiet) l c h / 0.45);
     color: var(--err-fg);
     font-size: calc(11px * var(--ui-scale, 1));
@@ -224,14 +225,14 @@
   }
   .qd-bar {
     height: 4px;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     background: var(--veil-soft);
     overflow: hidden;
   }
   .qd-bar-fill {
     height: 100%;
-    border-radius: 999px;
-    transition: width 200ms ease;
+    border-radius: var(--r-pill);
+    transition: width var(--move) var(--glide);
   }
   .qd-win-at {
     color: var(--dim);

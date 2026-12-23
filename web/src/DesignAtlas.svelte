@@ -412,14 +412,14 @@
   .theme-switch:focus-visible {
     outline: 2px solid var(--work);
     outline-offset: 3px;
-    border-radius: 4px;
+    border-radius: var(--r-mark);
   }
   /* Neither theme is "off", so the track stays neutral and only the thumb moves. */
   .track {
     width: 28px;
     height: 16px;
     padding: 2px;
-    border-radius: 8px;
+    border-radius: var(--r-panel);
     background: var(--line-strong);
   }
   .track::before {
@@ -429,7 +429,7 @@
     height: 12px;
     border-radius: 50%;
     background: var(--fg);
-    transition: transform 140ms ease;
+    transition: transform var(--state) ease;
   }
   [aria-checked='true'] .track::before {
     transform: translateX(12px);

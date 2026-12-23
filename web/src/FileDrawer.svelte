@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from './CloseIcon.svelte';
   import { untrack } from 'svelte';
   import { api, errorMessage, record } from './protocol';
   import type { DrawerRoute } from './route';
@@ -250,7 +251,7 @@
         </button>
       </div>
       {#if onfull}<PanelExpand {full} {onfull} />{/if}
-      <button type="button" class="icon-btn file-close" aria-label="Close" title="Close" onclick={onclose}>✕</button>
+      <button type="button" class="icon-btn file-close" aria-label="Close" title="Close" onclick={onclose}><CloseIcon /></button>
     </footer>
   {:else}
     {#if tab === 'changes'}
@@ -328,7 +329,7 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
       </button>
       {#if onfull}<PanelExpand {full} {onfull} />{/if}
-      <button type="button" class="icon-btn file-close drawer-icon" aria-label="Close" onclick={onclose}>✕</button>
+      <button type="button" class="icon-btn file-close drawer-icon" aria-label="Close" onclick={onclose}><CloseIcon /></button>
     </footer>
   {/if}
 </div>
@@ -336,9 +337,9 @@
 <style>
   .drawer-footer { align-items: center; gap: 8px; }
   .drawer-tabs { display: flex; gap: 4px; }
-  .drawer-tabs button { min-height: 28px; padding: 0 10px; border-radius: 6px; background: var(--surface); box-shadow:var(--raised); color: var(--dim); font-family: var(--mono); font-weight: 600; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1; display: inline-flex; align-items: center; gap: 5px; }
+  .drawer-tabs button { min-height: 28px; padding: 0 10px; border-radius: var(--r-control); background: var(--surface); box-shadow:var(--raised); color: var(--dim); font-family: var(--mono); font-weight: 600; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1; display: inline-flex; align-items: center; gap: 5px; }
   .drawer-tabs button.active { background: var(--accent-bg); color: var(--fg); }
-  .badge { padding: 1px 5px; border-radius: 9px; background: var(--accent-solid); color: var(--on-solid); font-size: calc(10px * var(--ui-scale, 1)); }
+  .badge { padding: 1px 5px; border-radius: var(--r-panel); background: var(--accent-solid); color: var(--on-solid); font-size: calc(10px * var(--ui-scale, 1)); }
   .drawer-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: calc(11px * var(--ui-scale, 1)); }
   .drawer-icon { margin-left: auto; }
   .drawer-branch + .drawer-icon,
@@ -353,7 +354,7 @@
   .row-main:active { background: var(--row); }
   .row-main.muted { color: var(--dim); opacity: 0.55; }
   .row-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row-act { flex: none; margin-right: 10px; padding: 4px 10px; border-radius: 5px; background: var(--surface); box-shadow:var(--raised); color: var(--fg); font-family: var(--mono); font-size: calc(11px * var(--ui-scale, 1)); line-height: 1; }
+  .row-act { flex: none; margin-right: 10px; padding: 4px 10px; border-radius: var(--r-control); background: var(--surface); box-shadow:var(--raised); color: var(--fg); font-family: var(--mono); font-size: calc(11px * var(--ui-scale, 1)); line-height: 1; }
   .git-st { flex: none; width: 18px; text-align: center; font-family: var(--mono); font-weight: 700; font-size: calc(11px * var(--ui-scale, 1)); line-height: 1; }
   .st-M { color: var(--need); }
   .st-A, .st-\? { color: var(--ind-work); }
@@ -364,7 +365,7 @@
   /* The way up stays in reach however long the listing below it is. */
   .dir-up { position: sticky; top: 0; z-index: 1; color: var(--dim); background: var(--ground); border-bottom: 1px solid var(--line); }
   .search-bar { flex: none; padding: 8px 10px; border-top: 1px solid var(--line); }
-  .search-bar input { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: max(16px, calc(16px * var(--ui-scale, 1))); line-height: 1.3; outline: none; }
+  .search-bar input { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: var(--r-control); border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: max(16px, calc(16px * var(--ui-scale, 1))); line-height: 1.3; outline: none; }
   .search-bar input:focus { border-color: var(--work); }
   .diff-body { display: block; overflow-x: hidden; overflow-y: auto; }
   .diff-pre { margin: 0; padding: calc(var(--st) + 36px) 0 12px; font-family: var(--mono); font-size: var(--editor-font-size, 12px); line-height: var(--editor-line-height, 1.5); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { fade, fly } from 'svelte/transition';
-  import { visibleFraction, cubeTransform, cubeEase, clippedFraction } from './swipe-motion';
+  import { visibleFraction, cubeTransform, cubeEase, clippedFraction, MOVE_MS } from './swipe-motion';
   import { terminalSwipe } from './terminal-swipe';
   import { watchScreen } from './live-screen';
   import type { ScreenWatch } from './live-screen';
@@ -37,7 +37,7 @@
   let exitDirection = $state<-1 | 0 | 1>(0), page = $state<HTMLElement>();
   let contextTimer: ReturnType<typeof setTimeout> | undefined;
   const pageWidth = (): number => page?.clientWidth ?? window.innerWidth;
-  const motionDuration = (): number => (prefersReducedMotion() ? 0 : 220);
+  const motionDuration = (): number => (prefersReducedMotion() ? 0 : MOVE_MS);
   $effect(() => { if (preview) { dragX = 0; exitDirection = 0; swiping = false; } if (!sidePanelOpen || parked || transforming) panelFull = false; });
   let settled = $state(false), slideReveal = $state(0);
   // `plain`: the terminal module failed to load, so the text fallback is all there will be.
@@ -567,7 +567,7 @@
   inert={preview || parked} data-preview={preview} data-settled={settled} data-reveal={sliding ? slideReveal : 1}
   id="detail" class="open" class:composing aria-label="Agent terminal">
   {#if notice}<div class="connection-notice" role="status" aria-live="polite">{notice}</div>{/if}
-  {#if showContext || swiping || sliding}<div class="terminal-context" style:transform="translateY(-50%)" transition:fade={{duration:swiping || sliding || clickRotating ? 0 : motionDuration()}} role="status"><strong>{host}:{session?.windowIndex ?? ''}.{session?.paneIndex ?? ''} <span class="agent-name {session?.agent ?? ''}">{session?.agent ?? ''}</span></strong><span>{base(session?.cwd ?? '')} {session?.branch || '-'}</span></div>{/if}
+  {#if showContext || swiping || sliding}<div class="terminal-context" style:transform="translateY(-50%)" transition:fade={{duration:swiping || sliding || clickRotating ? 0 : motionDuration()}} role="status"><strong>{host}:{session?.windowIndex ?? ''}.{session?.paneIndex ?? ''} <span class="agent-name {session?.agent ?? ''}">{session?.agent ?? ''}</span></strong><span>{base(session?.cwd ?? '')} {session?.branch ?? ''}</span></div>{/if}
   <div class="terminal-face-content" class:split-wide={sidePanelOpen} bind:this={face} style:opacity={sliding ? slideReveal : 1}>
   <div class="terminal-col" inert={panelFull && sidePanelOpen} bind:this={termCol}>
   <div class="sbar"></div>

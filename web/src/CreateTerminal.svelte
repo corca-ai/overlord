@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from './CloseIcon.svelte';
   import { untrack } from 'svelte';
   import type { Session } from './protocol';
   import { errorMessage } from './protocol';
@@ -48,7 +49,7 @@
     else if (e.key === 'Enter' && !e.isComposing && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); e.currentTarget.querySelector('form')?.requestSubmit(); }
   }}>
   <form onsubmit={submit}>
-    <header><h2 id="create-title">{title}</h2><span>{host}</span><button type="button" aria-label="Close" disabled={pending} onclick={onclose}>✕</button></header>
+    <header><h2 id="create-title">{title}</h2><span>{host}</span><button type="button" aria-label="Close" disabled={pending} onclick={onclose}><CloseIcon /></button></header>
     {#if panes.length}
       <label>{kind === 'window' ? 'Session' : 'Split after'}
         <select bind:value={target} disabled={pending} onchange={() => { cwd = panes.find(p => p.pane === target)?.cwd ?? ''; }}>
@@ -65,19 +66,19 @@
   </form>
 </dialog>
 <style>
-  dialog { position:fixed; top:var(--app-top,0px); bottom:calc(100% - var(--app-top,0px) - var(--app-height,100dvh)); width:min(420px,calc(100% - 24px)); max-height:calc(var(--app-height,100dvh) - 24px); margin:auto; padding:18px; border:1px solid var(--line-strong); border-radius:12px; background:var(--bg); color:var(--fg); font-family:var(--mono); font-size:calc(13px * var(--ui-scale, 1)); line-height:1.5; box-sizing:border-box; }
+  dialog { position:fixed; top:var(--app-top,0px); bottom:calc(100% - var(--app-top,0px) - var(--app-height,100dvh)); width:min(420px,calc(100% - 24px)); max-height:calc(var(--app-height,100dvh) - 24px); margin:auto; padding:18px; border:1px solid var(--line-strong); border-radius:var(--r-panel); background:var(--bg); color:var(--fg); font-family:var(--mono); font-size:calc(13px * var(--ui-scale, 1)); line-height:1.5; box-sizing:border-box; }
   dialog.inline { position:absolute; inset:16px; width:auto; max-height:calc(100% - 32px); margin:auto; }
   dialog::backdrop { background:var(--scrim); }
   header { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
   h2 { font-family:var(--mono); font-weight:500; font-size:calc(17px * var(--ui-scale, 1)); line-height:1.3; margin:0; }
   header span { color:var(--dim); } header button { margin-left:auto; }
   label { display:grid; gap:5px; margin-bottom:14px; }
-  input,select { width:100%; min-width:0; box-sizing:border-box; padding:9px; background:var(--row); border:1px solid var(--line-strong); border-radius:5px; color:var(--fg); font-family:var(--mono); font-size:max(16px, calc(16px * var(--ui-scale, 1))); line-height:1.3; }
+  input,select { width:100%; min-width:0; box-sizing:border-box; padding:9px; background:var(--row); border:1px solid var(--line-strong); border-radius:var(--r-control); color:var(--fg); font-family:var(--mono); font-size:max(16px, calc(16px * var(--ui-scale, 1))); line-height:1.3; }
   p { color:var(--dim); margin:8px 0 16px; font-size:calc(11px * var(--ui-scale, 1)); }
   .error { color:var(--err-fg); white-space:pre-wrap; }
   footer { display:flex; justify-content:flex-end; gap:8px; }
-  button { padding:9px 13px; border:0; border-radius:5px; background:var(--surface-hi); box-shadow:var(--raised); color:var(--fg); font-family:var(--mono); font-size:calc(13px * var(--ui-scale, 1)); line-height:1.2; }
+  button { padding:9px 13px; border:0; border-radius:var(--r-control); background:var(--surface-hi); box-shadow:var(--raised); color:var(--fg); font-family:var(--mono); font-size:calc(13px * var(--ui-scale, 1)); line-height:1.2; }
   .primary { background:var(--accent-bg); color:var(--accent-fg); } button:disabled { opacity:.45; }
-  @media(max-width:600px) { dialog { margin:auto 0 0; width:100%; border-radius:12px 12px 0 0; padding-bottom:max(18px,env(safe-area-inset-bottom)); } }
+  @media(max-width:600px) { dialog { margin:auto 0 0; width:100%; border-radius:var(--r-panel) var(--r-panel) 0 0; padding-bottom:max(18px,env(safe-area-inset-bottom)); } }
   :global(body.kb) dialog { padding-bottom:18px; }
 </style>

@@ -179,7 +179,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    border-radius: 7px;
+    border-radius: var(--r-control);
     background: var(--row); box-shadow:var(--raised);
     color: var(--dim);
   }

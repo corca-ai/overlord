@@ -1,0 +1,19 @@
+/* Corners and motion, in the few steps every component shares. scripts/check-shape.sh keeps other
+   sizes and durations out. Animations that tell a story of their own (spinners, tickers, a chip
+   cooling down) set their own length. */
+:root {
+  /* A mark is a tag or highlight, a control is anything you press or type in, a panel holds
+     controls. A panel's corner is a control's plus the padding between them, so nested corners
+     stay parallel. */
+  --r-control: 6px;
+  --r-mark: calc(var(--r-control) / 2);
+  --r-panel: calc(var(--r-control) + 4px);
+  --r-pill: 999px;
+
+  /* A press answers at once, a state change is seen, and a move can be followed. MOVE_MS in
+     swipe-motion.ts is the same --move for motion that runs in script. */
+  --press: 80ms;
+  --state: 140ms;
+  --move: 200ms;
+  --glide: cubic-bezier(0.22, 1, 0.36, 1);
+}

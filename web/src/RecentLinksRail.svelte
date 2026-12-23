@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MOVE_MS } from './swipe-motion';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
   import { untrack } from 'svelte';
@@ -169,7 +170,7 @@
             class:is-current={item.currentTurn === true}
             class:is-pinned={item.pinned}
             class:is-fresh={freshKeys.has(itemKey(item))}
-            animate:flip={{ duration: 240, easing: cubicOut }}
+            animate:flip={{ duration: MOVE_MS, easing: cubicOut }}
             title={item.target}
             onpointerdown={(e) => {
               if (e.pointerType === 'mouse') e.preventDefault();
@@ -252,7 +253,7 @@
     align-items: center;
     justify-content: center;
     border: 1px solid var(--veil);
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     background: var(--row);
     color: var(--fg-soft);
     cursor: pointer;
@@ -293,7 +294,7 @@
     max-width: 185px;
     padding: 0 8px;
     border: 1px solid var(--veil);
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     background: var(--row);
     color: var(--fg-soft);
     font:
@@ -305,9 +306,9 @@
     user-select: none;
     -webkit-user-select: none;
     transition:
-      background 300ms ease,
-      border-color 300ms ease,
-      color 300ms ease;
+      background var(--state) ease,
+      border-color var(--state) ease,
+      color var(--state) ease;
   }
   .recent-link-chip.is-url {
     max-width: 210px;
@@ -324,12 +325,12 @@
   }
   .recent-link-chip.is-fresh {
     animation:
-      chip-slide-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both,
+      chip-slide-in var(--move) var(--glide) both,
       chip-cool 2.4s ease-out both;
   }
   .recent-link-chip.is-current.is-fresh {
     animation:
-      chip-slide-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both,
+      chip-slide-in var(--move) var(--glide) both,
       chip-cool-current 2.4s ease-out both;
   }
   @keyframes chip-slide-in {
@@ -403,7 +404,7 @@
     gap: 6px;
     max-width: 240px;
     padding: 5px 10px;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     border: 1px solid var(--veil-strong);
     background: oklch(from var(--accent-wash) l c h / 0.94);
     color: var(--fg);
@@ -425,7 +426,7 @@
   .drop-badge {
     flex: none;
     padding: 2px 6px;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     background: var(--accent-solid);
     color: var(--on-solid);
     font-size: 10px;

@@ -28,7 +28,7 @@
     display: grid;
     align-items: center;
     min-width: 0;
-    height: calc(18px * var(--ui-scale, 1));
+    height: calc(22px * var(--ui-scale, 1));
     background: var(--ground);
     font-family: var(--mono);
     text-shadow: 0 1px 2px oklch(from var(--ground) l c h / 0.7);
@@ -42,9 +42,10 @@
     inset: 0;
     box-shadow: inset 1px 1px 2px var(--shadow), inset -1px -1px 0 oklch(from var(--surface-press) l c h / 0.55);
   }
-  .level { position: absolute; inset: 0 auto 0 0; }
-  .label { position: absolute; top: 7%; left: 3px; font-size: min(22cqi, calc(7px * var(--ui-scale, 1))); color: var(--fg-muted); }
-  .value { position: relative; justify-self: end; align-self: end; padding: 0 3px 1px; font-size: min(21cqi, calc(8px * var(--ui-scale, 1))); color: var(--fg); white-space: nowrap; }
+  /* A bar along the foot, so the fill never runs behind the figures. */
+  .level { position: absolute; inset: auto auto 0 0; height: calc(4px * var(--ui-scale, 1)); }
+  .label { position: absolute; top: 2px; left: 3px; font-weight: 600; font-size: min(22cqi, calc(8px * var(--ui-scale, 1))); color: var(--fg-muted); }
+  .value { position: relative; justify-self: end; align-self: end; padding: 0 3px calc(4px * var(--ui-scale, 1)); font-size: min(21cqi, calc(8px * var(--ui-scale, 1))); color: var(--fg); white-space: nowrap; }
   .stale { opacity: .4; }
   @container (width < 29px) {
     .value { display: none; }

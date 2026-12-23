@@ -1,5 +1,14 @@
 import type { Task } from './protocol';
 export const base = (p: string): string => p.split('/').filter(Boolean).at(-1) ?? p;
+/** Agent prose for a one-line preview: Markdown marks and link addresses go, the words stay. The
+ *  text is often cut short, so a link may lack its end. Lone `*` and `_` stay: globs and names. */
+export function plainPreview(text: string): string {
+  return text
+    .replace(/!?\[([^\]]*)\]\([^)\s]*(?:\)|$|…)/g, '$1')
+    .replace(/\*\*(?=\S)|(?<=\S)\*\*/g, '')
+    .replace(/`+/g, '')
+    .replace(/(^|\n)\s*#{1,6}\s+/g, '$1');
+}
 const compact = (s: number): string =>
   s < 60
     ? `${s}s`
@@ -9,7 +18,7 @@ const compact = (s: number): string =>
         ? `${Math.floor(s / 3600)}h`
         : `${Math.floor(s / 86400)}d`;
 export function taskTime(task: Task | null, now: number): string {
-  if (!task) return '-';
+  if (!task) return '';
   const s = Math.max(0, Math.floor(((task.finished_at ?? now) - task.started_at) / 1000));
   return compact(s);
 }

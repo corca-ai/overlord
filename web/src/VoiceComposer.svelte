@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from './CloseIcon.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import { errorMessage, type Session } from './protocol';
   import { isCoarsePointer } from './dom-guards';
@@ -277,7 +278,7 @@
         </button>
       {/if}
       <button type="button" class="voice-btn send" disabled={phase !== 'idle' || !(draft + composing).trim()} onclick={submit}>Send</button>
-      <button type="button" class="voice-btn close" aria-label="Close voice input" onclick={close}>✕</button>
+      <button type="button" class="voice-btn close" aria-label="Close voice input" onclick={close}><CloseIcon /></button>
     </div>
   </div>
   <div class="voice-input-wrap">
@@ -360,7 +361,7 @@
   .voice-btn {
     height: 28px;
     padding: 0 10px;
-    border-radius: 7px;
+    border-radius: var(--r-control);
     border: 1px solid var(--line);
     background: var(--surface);
     color: var(--fg);
@@ -391,7 +392,7 @@
   }
   .voice-input-wrap {
     position: relative;
-    border-radius: 8px;
+    border-radius: var(--r-panel);
     background: var(--surface); box-shadow:var(--raised);
   }
   .voice-mirror {
@@ -413,7 +414,7 @@
   .voice-ime {
     background: var(--accent-bg-press);
     color: var(--accent-fg);
-    border-radius: 2px;
+    border-radius: var(--r-mark);
     text-decoration: underline;
   }
   .voice-caret {
@@ -432,7 +433,7 @@
     min-height: 46px;
     max-height: 110px;
     padding: 7px 9px;
-    border-radius: 8px;
+    border-radius: var(--r-panel);
     border: 1px solid var(--line);
     background: transparent;
     color: transparent;

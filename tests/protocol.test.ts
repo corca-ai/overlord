@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { taskTime } from '../web/src/format';
+import { plainPreview, taskTime } from '../web/src/format';
 import { api, parseSessions, parseSnapshot } from '../web/src/protocol';
 
 const baseRow = { pane: '%1', target: 'main:0.1', agent: 'codex', cwd: '/project', state: 'working' };
@@ -35,7 +35,7 @@ test('working task time advances; completed task duration stays fixed regardless
   const completed = { ...task, finished_at: 31000 };
   assert.equal(taskTime(completed, 91000), '30s');
   assert.equal(taskTime(completed, 86400000), '30s');
-  assert.equal(taskTime(null, 91000), '-');
+  assert.equal(taskTime(null, 91000), '');
   assert.equal(taskTime(task, 0), '0s');
 });
 
@@ -147,4 +147,11 @@ test('api forwards caller AbortSignal and preserves AbortError instead of report
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test('plainPreview keeps the words and drops Markdown marks', () => {
+  assert.equal(plainPreview('**[Open map](https://m4.example/a?b=1)** is `ready`'), 'Open map is ready');
+  assert.equal(plainPreview('See [the log](https://m4.exam'), 'See the log');
+  assert.equal(plainPreview('## Done\nnext'), 'Done\nnext');
+  assert.equal(plainPreview('rm *.ts in snake_case, 2 ** 3, a[0]'), 'rm *.ts in snake_case, 2 ** 3, a[0]');
 });

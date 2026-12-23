@@ -108,7 +108,7 @@
     display: flex;
     flex-direction: column;
     padding: 4px;
-    border-radius: 10px;
+    border-radius: var(--r-panel);
     border: 1px solid var(--veil);
     background: oklch(from var(--bg) l c h / 0.97);
     box-shadow: 0 10px 28px var(--shadow);
@@ -134,7 +134,7 @@
     gap: 8px;
     width: 100%;
     padding: 7px 8px;
-    border-radius: 6px;
+    border-radius: var(--r-control);
     background: transparent;
     color: var(--fg);
     font-family: -apple-system, system-ui, sans-serif;

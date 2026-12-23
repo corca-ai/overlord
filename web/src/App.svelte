@@ -588,7 +588,7 @@
   .list-toolbar { flex:none; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:8px; padding:5px 0; border-top:1px solid var(--line); }
   .list-toolbar.pinned { margin-top:0; padding:5px var(--sr) max(5px, var(--sb)) var(--sl); background:var(--bg); }
   .list-toolbar.rail-stack { flex-direction:column; gap:6px; padding:6px 0; }
-  .list-tool { width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:7px; background:var(--row); box-shadow:var(--raised); color:var(--dim); }
+  .list-tool { width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:var(--r-control); background:var(--row); box-shadow:var(--raised); color:var(--dim); }
   .list-tool.active { background:var(--accent-wash); color:var(--work); }
   .list-tool:active { background:var(--surface-hi); color:var(--fg); }
 </style>

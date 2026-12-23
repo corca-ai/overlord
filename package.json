@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsrs --noEmit",
-    "lint": "oxlint --type-aware --deny-warnings web/src tests vite.config.ts && tsx scripts/check-cognitive-complexity.ts web/src && ./scripts/check-oklch.sh",
+    "lint": "oxlint --type-aware --deny-warnings web/src tests vite.config.ts && tsx scripts/check-cognitive-complexity.ts web/src && ./scripts/check-oklch.sh && ./scripts/check-shape.sh",
     "fmt": "oxfmt --write web/src tests vite.config.ts",
     "fmt:check": "oxfmt --check web/src tests vite.config.ts",
     "check:design": "tsx scripts/check-design.ts",

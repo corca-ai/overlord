@@ -2,6 +2,7 @@
   // The panel over the terminal that shows a file from the host, or the terminal's
   // own text for selecting. Everything is built from data: Markdown from a tree,
   // never from HTML.
+  import CloseIcon from './CloseIcon.svelte';
   import { parseMarkdown } from './markdown';
   import { wikilinkPath } from './markdown-inline';
   import type { Block, Inline, Item } from './markdown';
@@ -522,6 +523,6 @@
       {/if}
     </div>
     {#if onfull}<PanelExpand {full} {onfull} />{/if}
-    <button type="button" class="icon-btn file-close" aria-label="Close" title="Close (Esc)" onclick={requestClose}>✕</button>
+    <button type="button" class="icon-btn file-close" aria-label="Close" title="Close (Esc)" onclick={requestClose}><CloseIcon /></button>
   </footer>
 </div>
