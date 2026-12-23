@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tiny_http::Request;
 
-use crate::{procs, tmux};
+use crate::{gzip, procs, tmux};
 use control::{Control, Kind, Parser, dirty_event};
 
 pub use control::{close, invalidate};
@@ -70,6 +70,7 @@ struct Sse {
     tx: SyncSender<Vec<u8>>,
     closed: Arc<AtomicBool>,
     buf: Vec<u8>,
+    gzip: Option<gzip::Stream>,
 }
 
 impl Sse {
@@ -92,14 +93,15 @@ impl Sse {
             tx,
             closed,
             buf: Vec::with_capacity(4096),
+            gzip: None,
         })
     }
 
-    fn send_buf(&self) -> io::Result<()> {
+    fn send(&self, wire: Vec<u8>) -> io::Result<()> {
         if self.closed.load(Ordering::Acquire) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "sse writer closed"));
         }
-        match self.tx.try_send(self.buf.clone()) {
+        match self.tx.try_send(wire) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => Err(io::Error::new(io::ErrorKind::TimedOut, "sse client stalled")),
             Err(TrySendError::Disconnected(_)) => Err(io::Error::new(io::ErrorKind::BrokenPipe, "sse writer closed")),
@@ -107,41 +109,63 @@ impl Sse {
     }
 
     fn open(req: Request, origin: Option<String>) -> io::Result<Self> {
+        let gzip = gzip::accepted(&req);
         let mut out = Self::from_writer(req.into_writer())?;
+        let mut head = Vec::with_capacity(512);
         write!(
-            out.buf,
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nVary: Origin\r\n"
+            head,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nVary: Origin, Accept-Encoding\r\n"
         )?;
         if let Some(origin) = origin {
-            write!(out.buf, "Access-Control-Allow-Origin: {origin}\r\n")?;
+            write!(head, "Access-Control-Allow-Origin: {origin}\r\n")?;
         }
-        write!(out.buf, "\r\n")?;
-        out.send_buf()?;
+        if gzip {
+            write!(head, "Content-Encoding: gzip\r\n")?;
+            out.gzip = Some(gzip::Stream::new());
+        }
+        write!(head, "\r\n")?;
+        out.send(head)?;
         out.chunk(": connected\n\n")?;
         Ok(out)
     }
 
+    fn send_chunk(&self, data: &[u8]) -> io::Result<()> {
+        let mut wire = Vec::with_capacity(data.len() + 16);
+        write!(wire, "{:x}\r\n", data.len())?;
+        wire.extend_from_slice(data);
+        wire.extend_from_slice(b"\r\n");
+        self.send(wire)
+    }
+
+    fn send_buf(&mut self) -> io::Result<()> {
+        match &mut self.gzip {
+            Some(stream) => {
+                let packed = stream.frame(&self.buf)?;
+                self.send_chunk(&packed)
+            }
+            None => self.send_chunk(&self.buf),
+        }
+    }
+
     fn chunk(&mut self, data: &str) -> io::Result<()> {
         self.buf.clear();
-        write!(self.buf, "{:x}\r\n{}\r\n", data.len(), data)?;
+        self.buf.extend_from_slice(data.as_bytes());
         self.send_buf()
     }
 
     fn event(&mut self, name: &str, data: &impl serde::Serialize) -> io::Result<()> {
-        // Reserve the chunk length so JSON can stream directly into the reusable buffer.
         self.buf.clear();
-        self.buf.extend_from_slice(b"00000000\r\n");
-        let start = self.buf.len();
         write!(self.buf, "event: {name}\ndata: ")?;
         serde_json::to_writer(&mut self.buf, data)?;
         self.buf.extend_from_slice(b"\n\n");
-        let len = u32::try_from(self.buf.len() - start).map_err(io::Error::other)?;
-        write!(&mut self.buf[..8], "{len:08x}")?;
-        self.buf.extend_from_slice(b"\r\n");
         self.send_buf()
     }
 
     fn finish(&mut self) {
+        // A gzip stream without its trailer reads as a broken download.
+        if let Some(rest) = self.gzip.take().and_then(|mut stream| stream.finish().ok()) {
+            let _ = self.send_chunk(&rest);
+        }
         let _ = self.tx.try_send(b"0\r\n\r\n".to_vec());
     }
 }
@@ -361,10 +385,7 @@ mod tests {
 
     fn screen_data(bytes: &[u8]) -> serde_json::Value {
         let wire = std::str::from_utf8(bytes).unwrap();
-        let (size, rest) = wire.split_once("\r\n").unwrap();
-        let chunk = rest.strip_suffix("\r\n").unwrap();
-        assert_eq!(usize::from_str_radix(size, 16).unwrap(), chunk.len());
-        let data = chunk
+        let data = wire
             .strip_prefix("event: screen\ndata: ")
             .unwrap()
             .strip_suffix("\n\n")

@@ -4,6 +4,7 @@ mod ext;
 mod file_state;
 mod files;
 mod fs_util;
+mod gzip;
 mod hook;
 mod install;
 mod live;

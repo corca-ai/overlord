@@ -6,6 +6,7 @@
   font-style: normal;
   font-weight: 400;
   font-display: swap;
+  unicode-range: U+0-DFFF, U+E0A0-E0D7, U+F900-FFFF;
 }
 @font-face {
   font-family: 'Inconsolata Nerd Font Mono';
@@ -13,6 +14,24 @@
   font-style: normal;
   font-weight: 700;
   font-display: swap;
+  unicode-range: U+0-DFFF, U+E0A0-E0D7, U+F900-FFFF;
+}
+/* 10,000 icons, the same in both weights: fetched only once one is on screen. */
+@font-face {
+  font-family: 'Inconsolata Nerd Font Mono';
+  src: url('/vendor/inconsolata-3.5.1/Icons.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+E000-E09F, U+E0D8-F8FF, U+F0000-10FFFF;
+}
+@font-face {
+  font-family: 'Inconsolata Nerd Font Mono';
+  src: url('/vendor/inconsolata-3.5.1/Icons.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+E000-E09F, U+E0D8-F8FF, U+F0000-10FFFF;
 }
 @font-face {
   font-family: 'Noto Sans Symbols 2';

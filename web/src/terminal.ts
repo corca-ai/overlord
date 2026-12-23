@@ -17,6 +17,7 @@ import {
   prepareSnapshotPayload,
   resolvePreeditLayout,
   scanLinkRow,
+  askForIcons,
   snapshotCells,
   strip,
   type Caret,
@@ -154,6 +155,7 @@ export class SnapshotView {
     window.addEventListener('pageshow', this.invalidate);
     dom.canvas.addEventListener('contextlost', this.invalidate);
     dom.canvas.addEventListener('contextrestored', this.restored);
+    document.fonts.addEventListener('loadingdone', this.restored);
   }
   private applyLineHeight(): void {
     if (this.lineHeight <= 1) return;
@@ -223,6 +225,7 @@ export class SnapshotView {
     }
   }
   private writeSnapshot(snapshot: Snapshot, cols: number, reflow: boolean): void {
+    askForIcons(snapshot.text);
     const { rows, payload } = prepareSnapshotPayload(snapshot.text, cols, reflow);
     const targetRows = Math.max(1, rows);
     if (cols > 4096 || cols * targetRows > 2_000_000) throw new Error('Terminal snapshot too large');
@@ -492,6 +495,7 @@ export class SnapshotView {
     window.removeEventListener('pageshow', this.invalidate);
     this.canvas.removeEventListener('contextlost', this.invalidate);
     this.canvas.removeEventListener('contextrestored', this.restored);
+    document.fonts.removeEventListener('loadingdone', this.restored);
     this.buffer?.free();
     this.buffer = null;
     this.bufCols = 0;

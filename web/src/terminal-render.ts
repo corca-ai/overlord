@@ -6,6 +6,17 @@ import type { LinkSpan, ScreenRow } from './links';
 import { hexColor } from './terminal-palette';
 
 export const FONT = 'Inconsolata Nerd Font Mono';
+// The icon face is large, so it is fetched the first time a screen shows an icon (see app.css).
+const ICON = /[\uE000-\uE09F\uE0D8-\uF8FF\u{F0000}-\u{10FFFF}]/u;
+let iconsAsked = false;
+export function askForIcons(text: string): void {
+  if (iconsAsked || !ICON.test(text)) return;
+  iconsAsked = true;
+  for (const weight of ['400', '700'])
+    document.fonts.load(`${weight} 14px "${FONT}"`, '\uF000').catch(() => {
+      iconsAsked = false;
+    });
+}
 export const FONT_STACK = `"${FONT}", "Noto Sans Symbols 2", monospace`;
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]/g;
 export const strip = (s: string): string => s.replace(ANSI, '');

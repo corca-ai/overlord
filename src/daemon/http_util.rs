@@ -71,6 +71,32 @@ pub(super) fn with_headers<R: Read>(mut resp: Response<R>, headers: &[(&str, &st
     resp
 }
 
+/// Gzips text and JSON that is not compressed yet; the caller has checked the client takes it.
+pub(super) fn gzip_text(resp: Resp) -> Resp {
+    let value = |name: &'static str| resp.headers().iter().find(|h| h.field.equiv(name));
+    let text = value("Content-Type").is_some_and(|h| {
+        let mime = h.value.as_str();
+        mime.starts_with("text/") || mime.starts_with("application/json")
+    });
+    if !text || value("Content-Encoding").is_some() {
+        return resp;
+    }
+    let status = resp.status_code();
+    let headers = resp.headers().to_vec();
+    let body = resp.into_reader().into_inner();
+    let packed = crate::gzip::whole(&body);
+    let gzipped = packed.is_some();
+    let mut out = Response::from_data(packed.unwrap_or(body)).with_status_code(status);
+    for h in headers {
+        out.add_header(h);
+    }
+    if gzipped {
+        add_header(&mut out, "Content-Encoding", "gzip");
+    }
+    add_header(&mut out, "Vary", "Accept-Encoding");
+    out
+}
+
 pub(super) fn json_resp(code: u16, v: &Value) -> Resp {
     with_headers(
         Response::from_data(v.to_string().into_bytes()).with_status_code(code),

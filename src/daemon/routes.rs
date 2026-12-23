@@ -9,7 +9,7 @@ use tiny_http::{Method, Request, Response};
 use super::Http;
 use super::assets::{GHOSTTY_EXT, GHOSTTY_JS, serve_static, serve_web_asset};
 use super::http_util::{
-    Resp, add_cors_headers, add_header, add_security_headers, err, header, json_resp, query, with_headers,
+    Resp, add_cors_headers, add_header, add_security_headers, err, gzip_text, header, json_resp, query, with_headers,
     with_mutation,
 };
 use super::scan::{Session, requested_panes, session_json};
@@ -178,6 +178,9 @@ impl Http {
         let mut resp = refusal.unwrap_or_else(|| self.route(&mut req));
         let path = req.url().split('?').next().unwrap_or("");
         Self::finalize_resp(&mut resp, path, allowed_origin.as_deref());
+        if crate::gzip::accepted(&req) {
+            resp = gzip_text(resp);
+        }
         let _ = req.respond(resp);
     }
 

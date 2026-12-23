@@ -2,7 +2,7 @@
 
 use tiny_http::Response;
 
-use super::http_util::{Resp, with_headers};
+use super::http_util::{Resp, add_header, with_headers};
 
 /// ghostty-web (Ghostty VT core as WASM, inlined in the bundle); vendored by scripts/vendor-ghostty.sh.
 /// Versioned paths, so they are served as immutable.
@@ -72,7 +72,7 @@ fn license(bytes: &'static [u8]) -> Resp {
 }
 
 pub(super) fn serve_web_asset(path: &str) -> Option<Resp> {
-    let target = if WEB_ASSETS.iter().any(|(p, _, _)| *p == path) {
+    let target = if WEB_ASSETS.iter().any(|(p, ..)| *p == path) {
         path
     } else if matches!(path, "/design/" | "/design.html") {
         "/design"
@@ -81,11 +81,12 @@ pub(super) fn serve_web_asset(path: &str) -> Option<Resp> {
     } else {
         return None;
     };
-    let (_, bytes, mime) = WEB_ASSETS.iter().find(|(p, _, _)| *p == target)?;
-    Some(with_headers(
-        Response::from_data(bytes.to_vec()),
-        &[("Content-Type", *mime)],
-    ))
+    let (_, bytes, mime, gzipped) = WEB_ASSETS.iter().find(|(p, ..)| *p == target)?;
+    let mut resp = with_headers(Response::from_data(bytes.to_vec()), &[("Content-Type", *mime)]);
+    if *gzipped {
+        add_header(&mut resp, "Content-Encoding", "gzip");
+    }
+    Some(resp)
 }
 
 fn serve_vendor(path: &str) -> Option<Resp> {

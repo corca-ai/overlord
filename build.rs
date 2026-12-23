@@ -1,5 +1,6 @@
 use std::{
     env, fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -16,6 +17,20 @@ fn mime_for(path: &Path) -> &'static str {
         Some("json" | "map") => "application/json",
         _ => "application/octet-stream",
     }
+}
+
+/// Code and styles ship compressed only: every browser takes gzip, and the pages that name
+/// them stay plain. Returns the packed copy to embed, or nothing for formats already packed.
+fn packed(path: &Path, out: &Path) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
+    let text = matches!(path.extension().and_then(|s| s.to_str()), Some("js" | "css" | "svg"));
+    let Some(name) = path.file_name().filter(|_| text) else {
+        return Ok(None);
+    };
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    encoder.write_all(&fs::read(path)?)?;
+    let target = out.join(name);
+    fs::write(&target, encoder.finish()?)?;
+    Ok(Some(target))
 }
 
 fn collect_assets(root: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
@@ -40,7 +55,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !root.join("index.html").exists() {
         return Err("Build the UI first: npm ci && npm run build".into());
     }
-    let mut code = String::from("const WEB_ASSETS: &[(&str, &[u8], &str)] = &[\n");
+    let out = PathBuf::from(env::var("OUT_DIR")?);
+    let gz = out.join("gz");
+    if gz.exists() {
+        fs::remove_dir_all(&gz)?;
+    }
+    fs::create_dir_all(&gz)?;
+    // Route, bytes, MIME type, and whether the bytes are gzipped.
+    let mut code = String::from("const WEB_ASSETS: &[(&str, &[u8], &str, bool)] = &[\n");
     for path in collect_assets(root)? {
         let relative = path.strip_prefix(root)?.to_str().ok_or("non-utf8 asset path")?;
         let route = match relative {
@@ -49,12 +71,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => format!("/{relative}"),
         };
         let mime = mime_for(&path);
+        let small = packed(&path, &gz)?;
+        let gzipped = small.is_some();
         code.push_str(&format!(
-            "({route:?}, include_bytes!({:?}), {mime:?}),\n",
-            fs::canonicalize(path)?
+            "({route:?}, include_bytes!({:?}), {mime:?}, {gzipped}),\n",
+            fs::canonicalize(small.unwrap_or(path))?
         ));
     }
     code.push_str("];\n");
-    fs::write(Path::new(&env::var("OUT_DIR")?).join("web_assets.rs"), code)?;
+    fs::write(out.join("web_assets.rs"), code)?;
     Ok(())
 }
