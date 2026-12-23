@@ -1,9 +1,11 @@
 <script lang="ts">
   import CloseIcon from './CloseIcon.svelte';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
+  import DirPath from './DirPath.svelte';
+  import { drawerMemory } from './drawer-memory';
   import { api, errorMessage, record } from './protocol';
   import type { DrawerRoute } from './route';
-  import { diffLineClass, parentDir, parseFileEntries, parseGitFiles, type FileEntry, type GitFile } from './file-drawer';
+  import { diffLineClass, parseFileEntries, parseGitFiles, type FileEntry, type GitFile } from './file-drawer';
   import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
   import PanelExpand from './PanelExpand.svelte';
   import { baseName, PREVIEW_DOC_EXT } from './files';
@@ -23,6 +25,7 @@
   let { url, pane, route, vkbOpen = false, onroute, onopenfile, full = false, onfull, onclose }: Props = $props();
 
   const tab = $derived(route.tab);
+  const memory = untrack(() => drawerMemory(url, pane));
   let gitLoading = $state(false);
   let gitError = $state('');
   let filesLoading = $state(false);
@@ -54,9 +57,17 @@
     }
   }
 
-  let currentDir = $state('');
-  let search = $state('');
-  let entries = $state<FileEntry[]>([]);
+  let search = $state(memory.search);
+  let entries = $state.raw<FileEntry[]>(memory.entries);
+  let rootName = $state(memory.root);
+  /** What `entries` lists. Until it is what was asked for, there is nothing to show. */
+  let listed = $state(memory.listed);
+  let asked = $state('');
+  let lastDiff = $state(memory.diff);
+  let dirMenu = $state<string | null>(null);
+  let listEl = $state<HTMLElement | null>(null);
+  const listKey = $derived(tab === 'changes' ? 'changes' : asked);
+  const listReady = $derived(tab === 'changes' ? !gitLoading : listed === asked);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let gitSeq = 0, diffSeq = 0, filesSeq = 0;
 
@@ -67,7 +78,9 @@
     gitLoaded = true;
     const match = route.diff ? gitFiles.find((f) => f.path === route.diff) : undefined;
     if (match && diffFile?.path === route.diff) diffFile = match;
-    if (!isRepo && route.tab === 'changes') onroute({ tab: 'files', dir: '', diff: '' }, true);
+    const nothing = memory.resuming && gitFiles.length === 0 && !route.diff;
+    memory.resuming = false;
+    if ((!isRepo || nothing) && route.tab === 'changes') onroute({ tab: 'files', dir: memory.dir, diff: '' }, true);
   }
 
   async function loadGitStatus(): Promise<void> {
@@ -114,14 +127,21 @@
     const seq = ++filesSeq;
     filesLoading = true;
     filesError = '';
+    asked = q.trim() ? `?${q.trim()}` : `/${dir}`;
+    const key = asked;
     try {
       const params = `pane=${encodeURIComponent(pane)}&dir=${encodeURIComponent(dir)}&q=${encodeURIComponent(q)}`;
       const res = record(await api(url, `/api/files?${params}`));
       if (seq !== filesSeq) return;
-      currentDir = String(res['dir'] ?? '');
-      entries = parseFileEntries(res['entries']);
+      memory.resuming = false;
+      memory.entries = entries = parseFileEntries(res['entries']);
+      memory.listed = listed = key;
+      memory.root = rootName = baseName(String(res['root'] ?? ''));
     } catch (e: unknown) {
-      if (seq === filesSeq) filesError = errorMessage(e);
+      if (seq !== filesSeq) return;
+      // The folder it was left at is gone, or the terminal has moved to another project.
+      if (memory.resuming && dir) goTo('', true);
+      else filesError = errorMessage(e);
     } finally {
       if (seq === filesSeq) filesLoading = false;
     }
@@ -130,17 +150,40 @@
   /** On a phone a document is opened to be read: rendered, not in the editor with the keyboard up. */
   const readFirst = (path: string): boolean | undefined => (isCoarsePointer() && PREVIEW_DOC_EXT.test(path) ? true : undefined);
 
-  function onSearchInput(value: string): void {
-    search = value;
+  async function listDir(dir: string): Promise<FileEntry[]> {
+    const params = `pane=${encodeURIComponent(pane)}&dir=${encodeURIComponent(dir)}&q=`;
+    return parseFileEntries(record(await api(url, `/api/files?${params}`))['entries']);
+  }
+
+  function setSearch(value: string): void {
     clearTimeout(searchTimer);
+    memory.search = search = value;
+  }
+
+  function goTo(dir: string, replace = false): void {
+    memory.resuming = false;
+    const searched = search !== '';
+    setSearch('');
+    if (dir !== route.dir) onroute({ tab: 'files', dir, diff: '' }, replace);
+    else if (searched) void loadFiles(dir, '');
+  }
+
+  function openFile(path: string, startPreview?: boolean): void {
+    memory.file = path;
+    onopenfile(path, startPreview);
+  }
+
+  function onSearchInput(value: string): void {
+    setSearch(value);
     searchTimer = setTimeout(() => {
-      void loadFiles(currentDir, search);
+      void loadFiles(route.dir, search);
     }, 180);
   }
 
   function switchTab(next: 'changes' | 'files'): void {
     clearTimeout(searchTimer);
-    onroute({ tab: next, dir: next === 'files' ? currentDir : '', diff: '' });
+    memory.resuming = false;
+    if (next !== tab) onroute({ tab: next, dir: next === 'files' ? memory.dir : '', diff: '' });
   }
 
   function refresh(): void {
@@ -148,7 +191,7 @@
       if (diffFile) void loadDiff(diffFile, route.since);
       else void loadGitStatus();
     } else {
-      void loadFiles(currentDir, search);
+      void loadFiles(route.dir, search);
     }
   }
 
@@ -160,6 +203,7 @@
       diffSinceLoaded = undefined;
       return;
     }
+    memory.diff = lastDiff = diff;
     if (diffFile?.path === diff && diffSinceLoaded === since) return;
     diffSinceLoaded = since;
     const found = gitFiles.find((f) => f.path === diff) ?? { path: diff, abs: '', status: 'M', previewable: false };
@@ -170,15 +214,29 @@
     const { tab: nextTab, dir, diff, since } = route;
     untrack(() => {
       clearTimeout(searchTimer);
+      dirMenu = null;
+      // A diff can be opened from outside the browser, and is then not where it was left.
+      if (!diff) memory.tab = nextTab;
       if (nextTab === 'changes') {
         syncChangesRoute(diff, since);
         return;
       }
       diffFile = null;
-      if (dir !== currentDir) search = '';
+      if (dir !== memory.dir) setSearch('');
+      memory.dir = dir;
       void loadFiles(dir, search);
     });
   });
+
+  // A list comes back at the height it was left at.
+  $effect(() => {
+    const list = listEl, key = listKey;
+    if (!list || !listReady) return;
+    void tick().then(() => { list.scrollTop = memory.scrolls.get(key) ?? 0; });
+  });
+  function keepScroll(): void {
+    if (listEl && listReady) memory.scrolls.set(listKey, listEl.scrollTop);
+  }
 
   $effect(() => {
     const stopEsc = onEscapeCapture((e) => {
@@ -186,7 +244,8 @@
       if (document.activeElement?.id === 'terminal-input') return;
       e.preventDefault();
       e.stopPropagation();
-      if (full) onfull?.(false);
+      if (dirMenu !== null) dirMenu = null;
+      else if (full) onfull?.(false);
       else if (diffFile) onroute({ tab: 'changes', dir: '', diff: '' });
       else onclose();
     });
@@ -255,7 +314,7 @@
     </footer>
   {:else}
     {#if tab === 'changes'}
-      <div class="file-body drawer-list">
+      <div class="file-body drawer-list" bind:this={listEl} onscroll={keepScroll}>
         <div class="drawer-items">
           {#if gitLoading}<p class="drawer-empty">Loading…</p>
           {:else if gitError}<p class="drawer-empty err">{gitError}</p>
@@ -263,13 +322,13 @@
           {:else if gitFiles.length === 0}<p class="drawer-empty">Working tree clean.</p>
           {:else}
             {#each gitFiles as file (file.path)}
-              <div class="drawer-row">
+              <div class="drawer-row" class:last={file.path === lastDiff}>
                 <button type="button" class="row-main" onclick={() => { onroute({ tab: 'changes', dir: '', diff: file.path }); }}>
                   <span class="git-st st-{file.status}">{file.status}</span>
                   <span class="row-path" title={file.path}>{file.path}</span>
                 </button>
                 {#if file.previewable}
-                  <button type="button" class="row-act" onclick={() => { onopenfile(file.abs); }}>Edit</button>
+                  <button type="button" class="row-act" onclick={() => { memory.diff = file.path; onopenfile(file.abs); }}>Edit</button>
                 {/if}
               </div>
             {/each}
@@ -277,26 +336,20 @@
         </div>
       </div>
     {:else}
-      <div class="file-body drawer-list">
+      <div class="file-body drawer-list" bind:this={listEl} onscroll={keepScroll}>
         <div class="drawer-items">
-          {#if !search && currentDir}
-            <button type="button" class="drawer-row row-main dir-up" onclick={() => { onroute({ tab: 'files', dir: parentDir(currentDir), diff: '' }); }}>
-              <span class="dir-ic">↩</span>
-              <span class="row-path">.. ({currentDir})</span>
-            </button>
-          {/if}
-          {#if filesLoading}<p class="drawer-empty">Loading…</p>
+          {#if filesLoading && listed !== asked}<p class="drawer-empty">Loading…</p>
           {:else if filesError}<p class="drawer-empty err">{filesError}</p>
           {:else if entries.length === 0}<p class="drawer-empty">No files found.</p>
           {:else}
             {#each entries as entry (entry.path)}
               {#if entry.is_dir}
-                <button type="button" class="drawer-row row-main" onclick={() => { clearTimeout(searchTimer); search = ''; onroute({ tab: 'files', dir: entry.rel, diff: '' }); }}>
+                <button type="button" class="drawer-row row-main" onclick={() => { goTo(entry.rel); }}>
                   <span class="dir-ic">▸</span>
                   <span class="row-path">{entry.name}/</span>
                 </button>
               {:else}
-                <button type="button" class="drawer-row row-main" class:muted={!entry.previewable} disabled={!entry.previewable} onclick={() => { onopenfile(entry.path, readFirst(entry.path)); }}>
+                <button type="button" class="drawer-row row-main" class:last={entry.path === memory.file} class:muted={!entry.previewable} disabled={!entry.previewable} onclick={() => { openFile(entry.path, readFirst(entry.path)); }}>
                   <span class="file-ic">·</span>
                   <span class="row-path" title={entry.rel}>{search ? entry.rel : entry.name}</span>
                 </button>
@@ -305,6 +358,7 @@
           {/if}
         </div>
       </div>
+      <DirPath root={rootName || 'Project'} dir={route.dir} bind:menu={dirMenu} load={listDir} ongo={goTo} onopen={(path) => { openFile(path, readFirst(path)); }} />
       <div class="search-bar">
         <input
           type="search"
@@ -351,6 +405,7 @@
   .drawer-row { flex: none; display: flex; align-items: center; min-height: calc(38px * var(--ui-scale, 1)); border-top: 1px solid oklch(from var(--surface) l c h / 0.6); }
   .row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 12px; text-align: left; color: var(--fg); background: none; font-family: var(--mono); font-size: calc(13px * var(--ui-scale, 1)); line-height: 1.3; }
   .drawer-row.row-main { flex: none; width: 100%; }
+  .drawer-row.last { background: var(--accent-wash); }
   .row-main:active { background: var(--row); }
   .row-main.muted { color: var(--dim); opacity: 0.55; }
   .row-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -362,9 +417,7 @@
   .st-R, .st-U { color: var(--work); }
   .dir-ic { flex: none; width: 14px; color: var(--work); }
   .file-ic { flex: none; width: 14px; color: var(--dim); text-align: center; }
-  /* The way up stays in reach however long the listing below it is. */
-  .dir-up { position: sticky; top: 0; z-index: 1; color: var(--dim); background: var(--ground); border-bottom: 1px solid var(--line); }
-  .search-bar { flex: none; padding: 8px 10px; border-top: 1px solid var(--line); }
+  .search-bar { flex: none; padding: 0 10px 8px; }
   .search-bar input { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: var(--r-control); border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: max(16px, calc(16px * var(--ui-scale, 1))); line-height: 1.3; outline: none; }
   .search-bar input:focus { border-color: var(--work); }
   .diff-body { display: block; overflow-x: hidden; overflow-y: auto; }

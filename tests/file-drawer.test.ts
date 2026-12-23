@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diffLineClass, parentDir, parseFileEntries, parseGitFiles } from '../web/src/file-drawer';
+import { diffLineClass, parentDir, parseFileEntries, parseGitFiles, pathParts } from '../web/src/file-drawer';
+import { drawerMemory, resumeRoute } from '../web/src/drawer-memory';
 
 test('parseGitFiles handles non-arrays, defaults, and valid records', () => {
   assert.deepEqual(parseGitFiles(null), []);
@@ -49,4 +50,24 @@ test('diffLineClass classifies hunk, meta, add, del, and context lines', () => {
   assert.equal(diffLineClass('-removed line'), 'del');
   assert.equal(diffLineClass(' unchanged'), '');
   assert.equal(diffLineClass(''), '');
+});
+
+test('pathParts names every folder down to the one shown', () => {
+  assert.deepEqual(pathParts(''), []);
+  assert.deepEqual(pathParts('web/src/lib'), [
+    { name: 'web', dir: 'web' },
+    { name: 'src', dir: 'web/src' },
+    { name: 'lib', dir: 'web/src/lib' },
+  ]);
+});
+
+test('the browser opens where each terminal left it', () => {
+  assert.deepEqual(resumeRoute('h', '%1'), { tab: 'changes', dir: '', diff: '' });
+  const memory = drawerMemory('h', '%1');
+  assert.equal(memory.resuming, true);
+  Object.assign(memory, { tab: 'files', dir: 'web/src' });
+  assert.deepEqual(resumeRoute('h', '%1'), { tab: 'files', dir: 'web/src', diff: '' });
+  assert.deepEqual(resumeRoute('h', '%2'), { tab: 'changes', dir: '', diff: '' });
+  memory.tab = 'changes';
+  assert.equal(resumeRoute('h', '%1').dir, '', 'the changes list has no folder');
 });

@@ -17,7 +17,7 @@
   import Preview from './Preview.svelte';
   import FileDrawer from './FileDrawer.svelte';
   import type { EditorHandle } from './cm-editor';
-  import type { DrawerRoute, FileRoute } from './route';
+  import type { DrawerRoute, FileRoute } from './route'; import { resumeRoute } from './drawer-memory';
   import type { SnapshotView } from './terminal';
   import { TerminalCopy, type CopyNote, type Mark } from './terminal-copy';
   import { buildPaintFrame, computeLinkMenuPosition, detailNotice, fetchFileText, findGitDiffPath, holdTouchSelection, httpFileError, isViewportSettled, postFileSave, samePaintFrame, shouldWaitForResize, type PaintFrame } from './detail-logic';
@@ -341,7 +341,7 @@
     }).catch((e: unknown) => { if (filePreview === opened) filePreview = { ...opened, status: 'failed', note: errorMessage(e) }; });
   }
   function openFiles(): void {
-    onvkbflush?.(); if (filePreview && !filePreview.path) closeFilePreview(false); ondrawerchange?.({ tab: 'changes', dir: '', diff: '' });
+    onvkbflush?.(); if (filePreview && !filePreview.path) closeFilePreview(false); ondrawerchange?.(resumeRoute(url, pane));
   }
   let openFileSeq = 0;
   /** Resolves `false` when the host has no such file to show. */

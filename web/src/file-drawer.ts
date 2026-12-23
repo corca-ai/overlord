@@ -51,6 +51,13 @@ export function parentDir(dir: string): string {
   return idx < 0 ? '' : dir.slice(0, idx);
 }
 
+/** Every folder from the first inside the project down to `dir`. */
+export function pathParts(dir: string): { name: string; dir: string }[] {
+  if (!dir) return [];
+  const names = dir.split('/');
+  return names.map((name, i) => ({ name, dir: names.slice(0, i + 1).join('/') }));
+}
+
 export function diffLineClass(line: string): string {
   if (line.startsWith('@@')) return 'hunk';
   if (line.startsWith('+++') || line.startsWith('---')) return 'meta';
