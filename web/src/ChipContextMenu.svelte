@@ -109,15 +109,15 @@
     flex-direction: column;
     padding: 4px;
     border-radius: 10px;
-    border: 1px solid oklch(1 0 0 / 0.15);
-    background: oklch(0.18 0.012 250 / 0.97);
-    box-shadow: 0 10px 28px oklch(0 0 0 / 0.55);
+    border: 1px solid var(--veil);
+    background: oklch(from var(--bg) l c h / 0.97);
+    box-shadow: 0 10px 28px var(--shadow);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
   }
   .chip-ctx-path {
     padding: 5px 8px 6px;
-    border-bottom: 1px solid oklch(1 0 0 / 0.08);
+    border-bottom: 1px solid var(--veil-soft);
     margin-bottom: 3px;
     color: var(--dim);
     font-family: var(--mono);
@@ -143,7 +143,7 @@
   }
   .chip-ctx-menu button:hover,
   .chip-ctx-menu button:active {
-    background: oklch(0.66 0.24 256 / 0.16);
+    background: oklch(from var(--ind-check) l c h / 0.16);
   }
   .chip-ctx-menu svg {
     flex: none;

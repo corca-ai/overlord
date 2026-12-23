@@ -67,15 +67,15 @@
     border: 1px solid var(--line-strong);
     border-left: 0;
     border-radius: 0 8px 8px 0;
-    background: oklch(0.2 0.012 250 / 0.97);
+    background: oklch(from var(--row) l c h / 0.97);
     color: var(--fg);
     font-family: var(--mono);
-    box-shadow: 6px 6px 20px oklch(0 0 0 / 0.55);
+    box-shadow: 6px 6px 20px var(--shadow);
     transform-origin: left center;
     animation: rail-peek-in 130ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .rail-peek.sel {
-    background: oklch(0.24 0.025 250 / 0.98);
+    background: oklch(from var(--accent-wash) l c h / 0.98);
   }
   .rail-peek.needs_you {
     background: var(--need-bg);
@@ -113,14 +113,14 @@
     color: var(--dim);
   }
   .rail-peek.ind-unseen .peek-proj {
-    color: oklch(0.84 0.16 254);
+    color: var(--ind-check-fg);
   }
   .rail-peek.ind-unseen .peek-br,
   .rail-peek.ind-unseen .peek-req {
-    color: oklch(0.62 0.12 254);
+    color: var(--ind-check-dim);
   }
   .rail-peek.ind-unseen .peek-res {
-    color: oklch(0.78 0.17 254);
+    color: var(--ind-check-fg);
   }
   .rail-peek.needs_you:not(.ind-unseen) .peek-res {
     color: var(--need);

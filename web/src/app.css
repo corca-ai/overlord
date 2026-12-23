@@ -1,3 +1,4 @@
+@import './color.css';
 @font-face {
   font-family: 'Inconsolata Nerd Font Mono';
   src: url('/vendor/inconsolata-3.5.1/Regular.woff2') format('woff2');
@@ -21,36 +22,6 @@
   unicode-range: U+23F4-23FA;
 }
 :root {
-  /* Neutral surface & ink ladder (cool slate H=250) */
-  --termbg: oklch(0.155 0.008 250);
-  --bg: oklch(0.175 0.009 250);
-  --row: oklch(0.205 0.011 250);
-  --surface: oklch(0.24 0.013 250);
-  --surface-hi: oklch(0.285 0.015 250);
-  --surface-press: oklch(0.365 0.018 250);
-  --line: oklch(0.265 0.013 250);
-  --line-strong: oklch(0.355 0.017 250);
-  --fg: oklch(0.925 0.008 250);
-  --fg-muted: oklch(0.79 0.01 250);
-  --dim: oklch(0.62 0.013 250);
-  /* Semantic accents (equal perceptual weight for peer intents) */
-  --work: oklch(0.7 0.16 250);
-  --need: oklch(0.79 0.16 75);
-  --need-bg: oklch(0.22 0.028 75);
-  --err: oklch(0.7 0.17 25);
-  --err-bg: oklch(0.24 0.035 25 / 0.95);
-  --err-fg: oklch(0.8 0.075 25);
-  /* Left-edge pane indicators: check (vivid electric blue, highest prominence), working (green) */
-  --ind-check: oklch(0.66 0.24 256);
-  --ind-work: oklch(0.68 0.17 150);
-  /* Action surfaces: primary blue (H=250) & shortcut green (H=158) share identical L/C */
-  --accent-bg: oklch(0.32 0.075 250);
-  --accent-bg-press: oklch(0.39 0.09 250);
-  --accent-strong: oklch(0.48 0.14 250);
-  --accent-fg: oklch(0.95 0.025 250);
-  --shortcut-bg: oklch(0.32 0.075 158);
-  --shortcut-bg-press: oklch(0.39 0.09 158);
-  --shortcut-fg: oklch(0.92 0.035 158);
   /* Safe-area insets & typography */
   --st: env(safe-area-inset-top, 0px);
   --sb: env(safe-area-inset-bottom, 0px);
@@ -102,7 +73,7 @@ button:focus-visible {
   background-color: var(--surface-press);
 }
 #screen:focus-visible {
-  background-color: oklch(0.19 0.012 250);
+  background-color: var(--bg);
 }
 /* A fixed root clips the standalone WebKit surface at its underreported viewport.
    Keep the shell in document flow; only its scrollable children own scrolling. */
@@ -132,14 +103,23 @@ button:focus-visible {
   flex: 0 0 var(--st);
   background: var(--bg);
 }
+/* An installed iPhone app always gets white status bar text, so by day the bar stays dark. */
+@media (display-mode: standalone) {
+  :root[data-theme='light'] body::before {
+    content: '';
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 300;
+    height: var(--st);
+    background: var(--black);
+    pointer-events: none;
+  }
+}
 #listpane {
   --host-gap: 18px;
-  --fg: oklch(0.75 0.008 250);
-  --dim: oklch(0.57 0.01 250);
-  --agent-claude: oklch(0.66 0.06 45);
-  --agent-codex: oklch(0.66 0.06 168);
-  --agent-pi: oklch(0.66 0.06 300);
-  --agent-agy: oklch(0.66 0.06 245);
+  /* The list is quieter than the terminal beside it: both inks recede. */
+  --fg: var(--fg-muted);
+  --dim: var(--dim-quiet);
   color: var(--fg);
   font-family: var(--mono);
   flex: 1;
@@ -179,7 +159,7 @@ button:focus-visible {
   top: 1px;
   height: 18px;
   pointer-events: none;
-  background: linear-gradient(to bottom, oklch(0 0 0 / 0.42), oklch(0 0 0 / 0.14) 45%, transparent);
+  background: linear-gradient(to bottom, var(--shadow), var(--shadow-soft) 45%, transparent);
 }
 #rows {
   margin-top: auto;
@@ -198,7 +178,7 @@ button:focus-visible {
   background: var(--row);
 }
 .row.sel {
-  background: oklch(0.24 0.025 250);
+  background: var(--accent-wash);
 }
 .row.needs_you {
   background: var(--need-bg);
@@ -214,19 +194,19 @@ button:focus-visible {
 }
 .ag.claude,
 .agent-name.claude {
-  color: oklch(0.78 0.11 45);
+  color: var(--agent-claude-loud);
 }
 .ag.codex,
 .agent-name.codex {
-  color: oklch(0.78 0.11 168);
+  color: var(--agent-codex-loud);
 }
 .ag.pi,
 .agent-name.pi {
-  color: oklch(0.78 0.11 300);
+  color: var(--agent-pi-loud);
 }
 .ag.agy,
 .agent-name.agy {
-  color: oklch(0.78 0.11 245);
+  color: var(--agent-agy-loud);
 }
 #listpane .ag.claude {
   color: var(--agent-claude);
@@ -300,9 +280,12 @@ button:focus-visible {
   padding: 40px 0;
   font-size: 13px;
 }
+/* The stage is dark in every theme, because agents pick their colors for a dark terminal. Its
+   background shows between the faces while one terminal turns into the next. */
 #terminal-stage {
   position: absolute;
   inset: 0;
+  background: var(--bg);
   z-index: 10;
   overflow: hidden;
   pointer-events: none;
@@ -334,7 +317,7 @@ button:focus-visible {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  background: var(--termbg);
+  background: var(--ground);
   pointer-events: auto;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
@@ -361,6 +344,7 @@ button:focus-visible {
 }
 .terminal-col {
   position: relative;
+  background: var(--ground);
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -379,7 +363,7 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--line);
-  background: var(--termbg);
+  background: var(--ground);
   overflow: hidden;
 }
 .side-panel:not(.overlay) .file-preview {
@@ -388,6 +372,21 @@ button:focus-visible {
   flex: 1;
   min-height: 0;
   z-index: auto;
+}
+/* Full screen covers the list and the terminal. The panel keeps its place in the row and only its
+   content grows, so the terminal behind never changes size and the agent never redraws. */
+#terminal-stage:has(.side-panel.full) {
+  z-index: 40;
+  overflow: visible;
+}
+.side-panel.full:not(.overlay) {
+  position: static;
+  overflow: visible;
+}
+.side-panel.full:not(.overlay) .file-preview {
+  position: absolute;
+  inset: 0 0 0 calc(-1 * var(--stage-left));
+  z-index: 40;
 }
 .right-split-handle {
   position: relative;
@@ -405,9 +404,9 @@ button:focus-visible {
   inset: 0;
   z-index: 25;
   pointer-events: none;
-  background: linear-gradient(90deg, oklch(0 0 0 / 0), oklch(0 0 0 / 0.53));
+  background: linear-gradient(90deg, transparent, var(--shadow));
   opacity: var(--cube-shade, 0);
-  box-shadow: inset 0 0 0 1px oklch(0.7 0.03 250 / 0.33);
+  box-shadow: inset 0 0 0 1px oklch(from var(--fg-muted) l c h / 0.33);
 }
 #listpane.mobile-rail {
   flex: 0 0 calc(40px + var(--sl));
@@ -422,7 +421,8 @@ button:focus-visible {
     border-right: 1px solid var(--line);
   }
   #terminal-stage {
-    left: var(--side-w, 440px);
+    --stage-left: var(--side-w, 440px);
+    left: var(--stage-left);
   }
 }
 .split-handle {
@@ -467,7 +467,7 @@ body.split-resizing .right-split-handle::after {
     flex: 0 0 var(--side-w, var(--side));
   }
   #terminal-stage {
-    left: var(--side-w, var(--side));
+    --stage-left: var(--side-w, var(--side));
   }
   .split-handle {
     left: calc(var(--side-w, var(--side)) - 12px);
@@ -494,7 +494,7 @@ body.split-resizing .right-split-handle::after {
     border-radius: 999px;
     background: var(--surface-press);
     border: 1px solid var(--line-strong);
-    box-shadow: 0 2px 8px oklch(0 0 0 / 0.45);
+    box-shadow: 0 2px 8px var(--shadow);
     transition:
       background 140ms ease,
       border-color 140ms ease;
@@ -521,6 +521,7 @@ body.split-resizing iframe {
   padding: 6px 8px;
   border-radius: 6px;
   background: var(--row);
+  box-shadow: var(--raised);
 }
 .ib.on {
   color: var(--fg);
@@ -543,7 +544,7 @@ body.split-resizing iframe {
   overscroll-behavior: contain;
   overflow-anchor: none;
   padding: 6px calc(var(--sr) + 6px) 6px calc(var(--sl) + 6px);
-  background: var(--termbg);
+  background: var(--ground);
   touch-action: pan-y;
 }
 #screen.remote {
@@ -580,8 +581,8 @@ body.split-resizing iframe {
   padding: 5px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: oklch(0.21 0.015 250 / 0.97);
-  box-shadow: 0 4px 14px oklch(0 0 0 / 0.6);
+  background: oklch(from var(--row) l c h / 0.97);
+  box-shadow: 0 4px 14px var(--shadow);
   font-family: var(--mono);
   font-size: calc(12px * var(--ui-scale, 1));
   line-height: 1;
@@ -610,6 +611,7 @@ body.split-resizing iframe {
   padding: 0 10px;
   border-radius: 6px;
   background: var(--surface);
+  box-shadow: var(--raised);
   color: var(--fg);
   text-decoration: none;
 }
@@ -632,7 +634,7 @@ body.split-resizing iframe {
   z-index: 40;
   display: flex;
   flex-direction: column;
-  background: var(--termbg);
+  background: var(--ground);
   color: var(--fg);
   font-family: var(--mono);
   font-size: calc(12px * var(--ui-scale, 1));
@@ -652,7 +654,8 @@ body.split-resizing iframe {
   max-width: calc(100% - var(--sl) - var(--sr) - 20px);
   padding: 4px 10px;
   border-radius: 999px;
-  background: oklch(0.16 0.01 250 / 0.9);
+  background: oklch(from var(--ground) l c h / 0.9);
+  box-shadow: var(--raised);
   white-space: nowrap;
   pointer-events: none;
   transition: opacity 180ms ease;
@@ -696,8 +699,8 @@ body.split-resizing iframe {
   min-height: 28px;
 }
 .file-preview footer button.primary {
-  background: oklch(0.56 0.16 250);
-  color: oklch(0.98 0.005 250);
+  background: var(--accent-solid);
+  color: var(--on-solid);
   font-weight: 600;
 }
 .file-preview footer .icon-btn {
@@ -721,9 +724,9 @@ body.split-resizing iframe {
   }
 }
 .file-preview footer button.active {
-  background: oklch(0.32 0.06 250);
+  background: var(--accent-bg);
   color: var(--work);
-  box-shadow: inset 0 0 0 1px oklch(0.66 0.16 250 / 0.6);
+  box-shadow: inset 0 0 0 1px oklch(from var(--work) l c h / 0.6);
 }
 .file-preview footer button:disabled {
   opacity: 0.42;
@@ -780,7 +783,7 @@ body.split-resizing iframe {
   border-radius: 7px;
   background: var(--surface-hi);
   border: 1px solid var(--line-strong);
-  box-shadow: 0 4px 14px oklch(0 0 0 / 0.45);
+  box-shadow: 0 4px 14px var(--shadow);
   color: var(--fg);
   font-family: var(--mono);
   font-weight: 500;
@@ -826,7 +829,7 @@ body.split-resizing iframe {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  background: repeating-conic-gradient(oklch(0.31 0.013 250) 0 25%, oklch(0.27 0.012 250) 0 50%) 0 0/20px 20px;
+  background: repeating-conic-gradient(var(--surface-hi) 0 25%, var(--line) 0 50%) 0 0/20px 20px;
 }
 .file-body.image.zoomed {
   cursor: grab;
@@ -843,7 +846,7 @@ body.split-resizing iframe {
   flex: 1;
   width: 100%;
   border: 0;
-  background: oklch(1 0 0);
+  background: var(--white);
 }
 .file-body pre {
   flex: 1;
@@ -880,7 +883,7 @@ body.split-resizing iframe {
   padding-right: 10px;
   text-align: right;
   color: var(--dim);
-  background: var(--termbg);
+  background: var(--ground);
   border-right: 1px solid var(--line);
   user-select: none;
   -webkit-user-select: none;
@@ -894,7 +897,7 @@ body.split-resizing iframe {
   left: 0;
   right: 0;
   height: 18px;
-  background: oklch(0.7 0.16 250 / 0.18);
+  background: oklch(from var(--work) l c h / 0.18);
   box-shadow: inset 2px 0 0 var(--work);
   pointer-events: none;
 }
@@ -910,7 +913,7 @@ body.split-resizing iframe {
   font-size: calc(clamp(14.5px, 1.5vw, 15.5px) * var(--ui-scale, 1));
   line-height: 1.8;
   letter-spacing: -0.005em;
-  color: oklch(0.85 0.006 250);
+  color: var(--fg-soft);
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   overflow-wrap: anywhere;
@@ -932,7 +935,7 @@ body.split-resizing iframe {
   line-height: 1.3;
   letter-spacing: -0.02em;
   text-wrap: balance;
-  color: oklch(0.95 0.004 250);
+  color: var(--fg);
 }
 .markdown h1 {
   margin: 0 0 1.4em;
@@ -949,7 +952,7 @@ body.split-resizing iframe {
 .markdown h3 {
   margin: 1.9em 0 0.55em;
   font-size: 1.04em;
-  color: oklch(0.91 0.006 250);
+  color: var(--fg);
 }
 .markdown h4,
 .markdown h5,
@@ -982,7 +985,7 @@ body.split-resizing iframe {
   margin: 0.35em 0;
 }
 .markdown li::marker {
-  color: oklch(0.5 0.008 250);
+  color: var(--faint);
 }
 .markdown li > p {
   margin: 0 0 0.4em;
@@ -1009,9 +1012,9 @@ body.split-resizing iframe {
   display: inline;
 }
 .markdown a {
-  color: oklch(0.84 0.06 250);
+  color: var(--accent-ink);
   text-decoration: underline;
-  text-decoration-color: oklch(0.7 0.06 250 / 0.32);
+  text-decoration-color: oklch(from var(--accent-ink) l c h / 0.32);
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
 }
@@ -1026,40 +1029,40 @@ body.split-resizing iframe {
   height: auto;
   margin: 8px 0;
   border-radius: 6px;
-  border: 1px solid oklch(1 0 0 / 0.08);
-  background: oklch(0 0 0 / 0.2);
+  border: 1px solid var(--veil-soft);
+  background: var(--shadow-soft);
 }
 .markdown hr {
   width: 100%;
   height: 0;
   border: 0;
-  border-top: 1px solid oklch(0.45 0.012 250 / 0.7);
+  border-top: 1px solid oklch(from var(--faint) l c h / 0.7);
   margin: 1.8em 0;
 }
 .markdown blockquote {
   padding: 0.1em 0 0.1em 1.2em;
-  border-left: 1.5px solid oklch(0.34 0.008 250);
-  color: oklch(0.7 0.008 250);
+  border-left: 1.5px solid var(--surface-press);
+  color: var(--fg-muted);
 }
 .markdown blockquote > :last-child {
   margin-bottom: 0;
 }
 .markdown strong {
   font-weight: 600;
-  color: oklch(0.93 0.005 250);
+  color: var(--fg);
 }
 .markdown code {
   padding: 0.12em 0.35em;
   border-radius: 3px;
-  background: oklch(0.22 0.008 250 / 0.65);
-  color: oklch(0.89 0.008 250);
+  background: var(--veil-faint);
+  color: var(--fg-soft);
   font: 0.86em/1.4 var(--mono);
 }
 .file-body .markdown pre {
   flex: none;
   padding: 14px 16px;
   border-radius: 6px;
-  background: oklch(0.165 0.008 250);
+  background: var(--ground);
   white-space: pre;
   overflow-x: auto;
   overflow-wrap: normal;
@@ -1078,13 +1081,13 @@ body.split-resizing iframe {
   padding: 8px 0;
   background: transparent;
   overflow-x: auto;
-  --pele-bg: var(--termbg);
-  --pele-fg: oklch(0.88 0.006 250);
+  --pele-bg: var(--ground);
+  --pele-fg: var(--fg-soft);
   --pele-muted: var(--dim);
-  --pele-line: oklch(0.52 0.008 250);
-  --pele-surface: oklch(0.2 0.009 250);
-  --pele-surface-alt: oklch(0.175 0.008 250);
-  --pele-border: oklch(0.32 0.009 250);
+  --pele-line: var(--faint);
+  --pele-surface: var(--row);
+  --pele-surface-alt: var(--bg);
+  --pele-border: var(--surface-press);
   --pele-accent: var(--work);
   --pele-font: -apple-system, system-ui, sans-serif;
   --pele-radius: 4px;
@@ -1100,7 +1103,7 @@ body.split-resizing iframe {
   padding: 10px 4px;
   overflow-x: auto;
   text-align: center;
-  color: oklch(0.92 0.005 250);
+  color: var(--fg);
 }
 .md-math-inline.block {
   display: block;
@@ -1127,14 +1130,14 @@ body.split-resizing iframe {
 .markdown td {
   padding: 9px 12px;
   border: 0;
-  border-bottom: 1px solid oklch(0.26 0.008 250 / 0.5);
+  border-bottom: 1px solid oklch(from var(--line) l c h / 0.5);
   text-align: left;
   vertical-align: top;
 }
 .markdown th {
   padding-top: 8px;
   padding-bottom: 9px;
-  border-bottom: 1px solid oklch(0.34 0.008 250 / 0.7);
+  border-bottom: 1px solid oklch(from var(--surface-press) l c h / 0.7);
   background: transparent;
   font-size: 0.82em;
   font-weight: 600;
@@ -1187,7 +1190,7 @@ body.split-resizing iframe {
   align-items: center;
   justify-content: center;
   border-radius: 6px;
-  background: oklch(0.24 0.013 250 / 0.88);
+  background: oklch(from var(--surface) l c h / 0.88);
   color: var(--fg);
   opacity: 0;
   transition: opacity 0.15s ease;
@@ -1199,8 +1202,8 @@ body.split-resizing iframe {
   padding: 4px;
   border-radius: 8px;
   border: 1px solid var(--line-strong);
-  background: oklch(0.19 0.01 250 / 0.96);
-  box-shadow: 0 10px 28px oklch(0 0 0 / 0.45);
+  background: oklch(from var(--bg) l c h / 0.96);
+  box-shadow: 0 10px 28px var(--shadow);
 }
 .term-menu button {
   display: flex;
@@ -1239,7 +1242,7 @@ body.split-resizing iframe {
 #plain {
   margin: 0;
   font: 10px/1.3 var(--mono);
-  color: oklch(0.87 0.008 250);
+  color: var(--fg-soft);
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -1261,6 +1264,7 @@ body.split-resizing iframe {
   padding: 0 8px;
   border-radius: 7px;
   background: var(--surface);
+  box-shadow: var(--raised);
   font-family: var(--mono);
   font-weight: 400;
   font-size: calc(13px * var(--ui-scale, 1));
@@ -1278,7 +1282,7 @@ body.split-resizing iframe {
   background: var(--surface-press);
 }
 #keys button.ctrl-on {
-  color: var(--accent-fg);
+  color: var(--on-solid);
   background: var(--accent-strong);
   box-shadow: inset 0 0 0 1px var(--work);
 }
@@ -1350,7 +1354,7 @@ body.kb #keys {
   right: 0;
   padding: 22px 14px;
   text-align: left;
-  background: oklch(0.18 0.02 250 / 0.82);
+  background: oklch(from var(--bg) l c h / 0.82);
   border-radius: 0;
   font-family: var(--mono);
   font-size: calc(24px * var(--ui-scale, 1));
@@ -1358,7 +1362,7 @@ body.kb #keys {
   color: var(--fg);
   overflow: hidden;
   pointer-events: none;
-  box-shadow: 0 4px 16px oklch(0 0 0 / 0.45);
+  box-shadow: 0 4px 16px var(--shadow);
   animation: context-fade-in 220ms ease-out;
 }
 @keyframes context-fade-in {
@@ -1422,7 +1426,7 @@ body.kb #keys {
   border-radius: 5px;
   background: var(--err-bg);
   color: var(--err-fg);
-  box-shadow: 0 2px 8px oklch(0 0 0 / 0.4);
+  box-shadow: 0 2px 8px var(--shadow);
   font-family: var(--mono);
   font-size: calc(11px * var(--ui-scale, 1));
   line-height: 1.3;
@@ -1478,7 +1482,7 @@ body.kb #keys {
 .vkb-dock[data-chip-drop='true'],
 .terminal-surface[data-chip-drop='true'],
 #toolbar[data-chip-drop='true'] {
-  box-shadow: inset 0 0 0 2px oklch(0.68 0.2 256 / 0.85);
+  box-shadow: inset 0 0 0 2px oklch(from var(--ind-check) l c h / 0.85);
 }
 .markdown.md-inspecting {
   cursor: crosshair;
@@ -1489,8 +1493,8 @@ body.kb #keys {
   pointer-events: none;
   z-index: 80;
   box-sizing: border-box;
-  border: 2px solid oklch(0.68 0.18 256);
-  background: oklch(0.68 0.18 256 / 0.16);
+  border: 2px solid var(--ind-check);
+  background: oklch(from var(--ind-check) l c h / 0.16);
   border-radius: 3px;
 }
 .md-inspect-tip {
@@ -1500,9 +1504,9 @@ body.kb #keys {
   z-index: 81;
   padding: 2px 6px;
   border-radius: 4px;
-  background: oklch(0.18 0.015 250 / 0.96);
-  color: oklch(0.93 0.01 250);
-  border: 1px solid oklch(0.68 0.18 256);
+  background: oklch(from var(--bg) l c h / 0.96);
+  color: var(--fg);
+  border: 1px solid var(--ind-check);
   font: 600 11px / 1.3 var(--mono);
   white-space: nowrap;
   max-width: 80vw;

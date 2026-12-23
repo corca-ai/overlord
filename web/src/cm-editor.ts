@@ -78,89 +78,86 @@ export interface EditorHandle {
   destroy: () => void;
 }
 
-const overlordTheme = EditorView.theme(
-  {
-    '&': {
-      height: '100%',
-      backgroundColor: 'var(--termbg)',
-      color: 'var(--fg)',
-      fontFamily: 'var(--mono)',
-      fontSize: 'var(--editor-font-size, 12px)',
-    },
-    '.cm-scroller': {
-      overflowX: 'hidden',
-      overflowY: 'auto',
-      fontFamily: 'var(--mono)',
-      lineHeight: 'var(--editor-line-height, 1.5)',
-      overscrollBehavior: 'contain',
-      WebkitOverflowScrolling: 'touch',
-    },
-    '.cm-content': {
-      caretColor: 'var(--work)',
-      padding: '10px 0',
-    },
-    '.cm-line': {
-      padding: '0 12px',
-    },
-    '.cm-cursor, .cm-dropCursor': {
-      borderLeftColor: 'var(--work)',
-      borderLeftWidth: '2px',
-    },
-    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-      backgroundColor: 'oklch(0.68 0.16 250 / 0.28)',
-    },
-    '.cm-activeLine': {
-      backgroundColor: 'oklch(0.24 0.015 250 / 0.45)',
-    },
-    '.cm-gutters': {
-      backgroundColor: 'var(--bg)',
-      color: 'var(--dim)',
-      borderRight: '1px solid var(--line)',
-      userSelect: 'none',
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: 'oklch(0.24 0.015 250 / 0.6)',
-      color: 'var(--fg)',
-    },
-    '.cm-lineNumbers .cm-gutterElement': {
-      padding: '0 8px 0 10px',
-      minWidth: '2.5em',
-    },
-    '.cm-matchingBracket': {
-      backgroundColor: 'oklch(0.68 0.16 250 / 0.24)',
-      outline: '1px solid oklch(0.70 0.16 250 / 0.5)',
-    },
-    '.cm-searchMatch': {
-      backgroundColor: 'oklch(0.79 0.16 75 / 0.25)',
-    },
-    '.cm-panels': {
-      backgroundColor: 'var(--bg)',
-      color: 'var(--fg)',
-      borderTop: '1px solid var(--line)',
-    },
-    '.cm-button': {
-      backgroundImage: 'none',
-      backgroundColor: 'var(--surface)',
-      color: 'var(--fg)',
-      border: '1px solid var(--line-strong)',
-      borderRadius: '4px',
-    },
-    '.cm-textfield': {
-      backgroundColor: 'var(--termbg)',
-      color: 'var(--fg)',
-      border: '1px solid var(--line-strong)',
-      borderRadius: '4px',
-      fontSize: '16px',
-    },
-    '.cm-wikilink': {
-      color: 'oklch(0.74 0.15 245)',
-      textDecoration: 'underline',
-      textDecorationColor: 'oklch(0.74 0.15 245 / 0.45)',
-      textUnderlineOffset: '2px',
-    },
+const overlordTheme = EditorView.theme({
+  '&': {
+    height: '100%',
+    backgroundColor: 'var(--ground)',
+    color: 'var(--fg)',
+    fontFamily: 'var(--mono)',
+    fontSize: 'var(--editor-font-size, 12px)',
   },
-  { dark: true },
-);
+  '.cm-scroller': {
+    overflowX: 'hidden',
+    overflowY: 'auto',
+    fontFamily: 'var(--mono)',
+    lineHeight: 'var(--editor-line-height, 1.5)',
+    overscrollBehavior: 'contain',
+    WebkitOverflowScrolling: 'touch',
+  },
+  '.cm-content': {
+    caretColor: 'var(--work)',
+    padding: '10px 0',
+  },
+  '.cm-line': {
+    padding: '0 12px',
+  },
+  '.cm-cursor, .cm-dropCursor': {
+    borderLeftColor: 'var(--work)',
+    borderLeftWidth: '2px',
+  },
+  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+    backgroundColor: 'oklch(from var(--work) l c h / 0.28)',
+  },
+  '.cm-activeLine': {
+    backgroundColor: 'var(--veil-faint)',
+  },
+  '.cm-gutters': {
+    backgroundColor: 'var(--bg)',
+    color: 'var(--dim)',
+    borderRight: '1px solid var(--line)',
+    userSelect: 'none',
+  },
+  '.cm-activeLineGutter': {
+    backgroundColor: 'var(--veil-faint)',
+    color: 'var(--fg)',
+  },
+  '.cm-lineNumbers .cm-gutterElement': {
+    padding: '0 8px 0 10px',
+    minWidth: '2.5em',
+  },
+  '.cm-matchingBracket': {
+    backgroundColor: 'oklch(from var(--work) l c h / 0.24)',
+    outline: '1px solid oklch(from var(--work) l c h / 0.5)',
+  },
+  '.cm-searchMatch': {
+    backgroundColor: 'oklch(from var(--need) l c h / 0.25)',
+  },
+  '.cm-panels': {
+    backgroundColor: 'var(--bg)',
+    color: 'var(--fg)',
+    borderTop: '1px solid var(--line)',
+  },
+  '.cm-button': {
+    backgroundImage: 'none',
+    backgroundColor: 'var(--surface)',
+    color: 'var(--fg)',
+    border: '1px solid var(--line-strong)',
+    borderRadius: '4px',
+  },
+  '.cm-textfield': {
+    backgroundColor: 'var(--ground)',
+    color: 'var(--fg)',
+    border: '1px solid var(--line-strong)',
+    borderRadius: '4px',
+    fontSize: '16px',
+  },
+  '.cm-wikilink': {
+    color: 'var(--work)',
+    textDecoration: 'underline',
+    textDecorationColor: 'oklch(from var(--work) l c h / 0.45)',
+    textUnderlineOffset: '2px',
+  },
+});
 
 const WIKILINK_RE = /\[\[([^\]\n|]+?)(?:\|([^\]\n]+?))?\]\]/g;
 const wikilinkDecorator = new MatchDecorator({
@@ -216,30 +213,30 @@ const touchCursorTheme = EditorView.theme({
     display: 'block',
   },
   '& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
-    backgroundColor: 'oklch(0.68 0.16 250 / 0.28)',
+    backgroundColor: 'oklch(from var(--work) l c h / 0.28)',
   },
 });
 
 const overlordHighlight = HighlightStyle.define([
-  { tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.moduleKeyword], color: 'oklch(0.75 0.14 300)' },
-  { tag: [t.string, t.special(t.string)], color: 'oklch(0.78 0.12 145)' },
-  { tag: [t.number, t.bool, t.null, t.atom], color: 'oklch(0.80 0.13 65)' },
-  { tag: [t.comment, t.lineComment, t.blockComment], color: 'oklch(0.56 0.015 250)', fontStyle: 'italic' },
-  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'oklch(0.78 0.14 235)' },
-  { tag: [t.typeName, t.className, t.namespace], color: 'oklch(0.81 0.11 85)' },
-  { tag: [t.propertyName, t.attributeName], color: 'oklch(0.80 0.09 210)' },
-  { tag: [t.special(t.variableName), t.definition(t.variableName)], color: 'oklch(0.80 0.11 195)' },
-  { tag: [t.meta], color: 'oklch(0.72 0.10 275)' },
-  { tag: [t.inserted], color: 'oklch(0.78 0.13 145)' },
-  { tag: [t.deleted], color: 'oklch(0.74 0.14 25)' },
-  { tag: [t.tagName], color: 'oklch(0.74 0.14 25)' },
-  { tag: [t.heading], color: 'oklch(0.88 0.11 250)', fontWeight: '700' },
-  { tag: [t.link, t.url], color: 'oklch(0.74 0.15 245)', textDecoration: 'underline' },
+  { tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.moduleKeyword], color: 'var(--syntax-keyword)' },
+  { tag: [t.string, t.special(t.string)], color: 'var(--syntax-string)' },
+  { tag: [t.number, t.bool, t.null, t.atom], color: 'var(--syntax-number)' },
+  { tag: [t.comment, t.lineComment, t.blockComment], color: 'var(--dim)', fontStyle: 'italic' },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'var(--syntax-function)' },
+  { tag: [t.typeName, t.className, t.namespace], color: 'var(--syntax-type)' },
+  { tag: [t.propertyName, t.attributeName], color: 'var(--syntax-property)' },
+  { tag: [t.special(t.variableName), t.definition(t.variableName)], color: 'var(--syntax-property)' },
+  { tag: [t.meta], color: 'var(--syntax-meta)' },
+  { tag: [t.inserted], color: 'var(--ok-ink)' },
+  { tag: [t.deleted], color: 'var(--err-fg)' },
+  { tag: [t.tagName], color: 'var(--syntax-tag)' },
+  { tag: [t.heading], color: 'var(--accent-ink)', fontWeight: '700' },
+  { tag: [t.link, t.url], color: 'var(--work)', textDecoration: 'underline' },
   { tag: [t.emphasis], fontStyle: 'italic' },
   { tag: [t.strong], fontWeight: '700' },
   { tag: [t.strikethrough], textDecoration: 'line-through' },
-  { tag: [t.monospace], color: 'oklch(0.82 0.09 195)' },
-  { tag: [t.operator, t.punctuation], color: 'oklch(0.72 0.02 250)' },
+  { tag: [t.monospace], color: 'var(--syntax-property)' },
+  { tag: [t.operator, t.punctuation], color: 'var(--fg-muted)' },
 ]);
 
 const VKB_COMMANDS: Readonly<Record<string, Command>> = {
@@ -347,6 +344,7 @@ function buildExtensions(opts: EditorOptions, lang: Extension[], onUpdate: Exten
     bracketMatching(),
     highlightSelectionMatches(),
     overlordTheme,
+    EditorView.darkTheme.of(document.documentElement.dataset['theme'] !== 'light'),
     syntaxHighlighting(overlordHighlight),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
     buildKeymap(opts.onSave, opts.readOnly),

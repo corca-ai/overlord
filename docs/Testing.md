@@ -14,7 +14,9 @@ Verification combines fast Rust and TypeScript unit tests, an inert Design Atlas
 ## Visual verification (Design Atlas)
 
 - Open `/design` on a running daemon or `http://127.0.0.1:5173/design.html` under `npm run dev` to inspect production Svelte components rendered with privacy-safe fixtures from [`web/src/design-fixtures.ts`](../web/src/design-fixtures.ts).
-- Pass `?only=<panel>` (e.g. `dashboard`, `keyboard-arc`, `markdown-preview`, `settings`) to isolate a panel and `&capture=1` for clean screenshot framing.
+- Pass `?only=<panel>` (e.g. `dashboard-mobile`, `keyboard-arc`, `markdown-preview`, `settings-modal`) to isolate a panel, `theme=light` for the light theme, and `&capture=1` for clean screenshot framing.
+- Run `npm run check:design` after changing the Atlas or a component it shows. [`scripts/check-design.ts`](../scripts/check-design.ts) opens the page in headless Chrome (`CHROME_PATH` overrides the browser) at 1600, 1440, 900, and 390px in both themes and fails on uncaught errors or any rule in [`web/src/design-checks.ts`](../web/src/design-checks.ts): missing specimens, a `--ground` that drifts from the terminal canvas, colors too close in OKLab, undersized text, deeper headings that outsize shallower ones, figures off the module grid, and content that overflows. Each token group sets its own `minDistance` in [`web/src/design-fixtures.ts`](../web/src/design-fixtures.ts). It does not check accessibility, and hooks and CI do not run it.
+- Lay out new panels on the module grid in [`web/src/design.css`](../web/src/design.css): one module is a 390px phone frame, and the page shows three, two, or one. Register the panel in [`web/src/design-manifest.ts`](../web/src/design-manifest.ts), keeping chapters to whole rows.
 
 ## Git hooks and CI
 

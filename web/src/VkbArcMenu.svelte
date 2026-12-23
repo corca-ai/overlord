@@ -10,7 +10,8 @@
   let { geo, activeIndex, outOfTrack }: Props = $props();
 </script>
 
-<div class="vkb-arc-overlay" class:cancelled={outOfTrack} aria-hidden="true">
+<!-- Labels float over the terminal, so the menu keeps the terminal's theme. -->
+<div data-theme="dark" class="vkb-arc-overlay" class:cancelled={outOfTrack} aria-hidden="true">
   {#each geo.items as entry (entry.item.id)}
     {@const selected = !outOfTrack && activeIndex === entry.index}
     <div
@@ -86,11 +87,11 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: oklch(0.26 0.014 250 / 0.94);
-    color: oklch(0.78 0.012 250);
+    background: oklch(from var(--line) l c h / 0.94);
+    color: var(--fg-muted);
     box-shadow:
-      0 4px 14px oklch(0 0 0 / 0.45),
-      inset 0 0 0 1px oklch(0.4 0.015 250 / 0.7);
+      0 4px 14px var(--shadow),
+      inset 0 0 0 1px oklch(from var(--line-strong) l c h / 0.7);
     transition:
       transform 90ms ease,
       background-color 90ms ease,
@@ -102,24 +103,26 @@
   }
   .vkb-arc-node.selected {
     transform: translate(-50%, -50%) scale(1.18);
-    background: oklch(0.54 0.14 250);
-    color: var(--accent-fg);
+    background: var(--accent-solid);
+    color: var(--on-solid);
     box-shadow:
-      0 6px 18px oklch(0 0 0 / 0.5),
-      inset 0 0 0 1px oklch(0.78 0.15 250);
+      0 6px 18px var(--shadow),
+      inset 0 0 0 1px var(--accent-ink);
   }
   .vkb-arc-label {
     position: fixed;
     --label-x: 0%;
     transform-origin: left center;
     transform: translate(var(--label-x), -50%) rotate(var(--label-rot, 0deg));
-    color: oklch(0.78 0.012 250);
+    color: var(--fg-muted);
     font-family: var(--mono);
     font-weight: 600;
     font-size: calc(12px * var(--ui-scale, 1));
     line-height: 1.2;
     white-space: nowrap;
-    text-shadow: 0 1px 6px oklch(0 0 0 / 0.85);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: oklch(from var(--ground) l c h / 0.8);
     animation: vkb-arc-label-in 190ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 32ms + 30ms) both;
     transition: color 90ms ease;
   }

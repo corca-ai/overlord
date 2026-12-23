@@ -251,19 +251,19 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid oklch(1 0 0 / 0.12);
+    border: 1px solid var(--veil);
     border-radius: 999px;
-    background: oklch(0.23 0.01 250);
-    color: oklch(0.84 0.01 250);
+    background: var(--row);
+    color: var(--fg-soft);
     cursor: pointer;
     user-select: none;
     -webkit-user-select: none;
   }
   .rail-menu-btn:active,
   .rail-menu-btn.open {
-    background: oklch(0.66 0.24 256 / 0.2);
-    border-color: oklch(0.66 0.24 256 / 0.5);
-    color: oklch(0.92 0.04 256);
+    background: oklch(from var(--ind-check) l c h / 0.2);
+    border-color: oklch(from var(--ind-check) l c h / 0.5);
+    color: var(--accent-fg);
   }
   .rail-menu-btn svg {
     width: 12px;
@@ -292,10 +292,10 @@
     height: 22px;
     max-width: 185px;
     padding: 0 8px;
-    border: 1px solid oklch(1 0 0 / 0.11);
+    border: 1px solid var(--veil);
     border-radius: 999px;
-    background: oklch(0.23 0.01 250);
-    color: oklch(0.84 0.01 250);
+    background: var(--row);
+    color: var(--fg-soft);
     font:
       500 11.5px / 1 -apple-system,
       system-ui,
@@ -313,14 +313,14 @@
     max-width: 210px;
   }
   .recent-link-chip.is-pinned {
-    border-color: oklch(0.72 0.14 256 / 0.36);
-    background: oklch(0.27 0.025 256);
-    color: oklch(0.92 0.02 256);
+    border-color: oklch(from var(--ind-check) l c h / 0.36);
+    background: var(--accent-wash);
+    color: var(--accent-fg);
   }
   .recent-link-chip.is-current {
-    background: oklch(0.66 0.24 256 / 0.14);
-    border-color: oklch(0.66 0.24 256 / 0.42);
-    color: oklch(0.9 0.04 256);
+    background: oklch(from var(--ind-check) l c h / 0.14);
+    border-color: oklch(from var(--ind-check) l c h / 0.42);
+    color: var(--accent-fg);
   }
   .recent-link-chip.is-fresh {
     animation:
@@ -345,27 +345,27 @@
   @keyframes chip-cool {
     0%,
     18% {
-      background: oklch(0.66 0.24 256 / 0.42);
+      background: oklch(from var(--ind-check) l c h / 0.42);
       border-color: var(--ind-check);
-      color: oklch(0.97 0.015 256);
+      color: var(--accent-fg);
     }
     100% {
-      background: oklch(0.23 0.01 250);
-      border-color: oklch(1 0 0 / 0.11);
-      color: oklch(0.84 0.01 250);
+      background: var(--row);
+      border-color: var(--veil);
+      color: var(--fg-soft);
     }
   }
   @keyframes chip-cool-current {
     0%,
     18% {
-      background: oklch(0.66 0.24 256 / 0.42);
+      background: oklch(from var(--ind-check) l c h / 0.42);
       border-color: var(--ind-check);
-      color: oklch(0.97 0.015 256);
+      color: var(--accent-fg);
     }
     100% {
-      background: oklch(0.66 0.24 256 / 0.14);
-      border-color: oklch(0.66 0.24 256 / 0.42);
-      color: oklch(0.9 0.04 256);
+      background: oklch(from var(--ind-check) l c h / 0.14);
+      border-color: oklch(from var(--ind-check) l c h / 0.42);
+      color: var(--accent-fg);
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -375,7 +375,7 @@
     }
   }
   .recent-link-chip:active {
-    background: oklch(0.29 0.015 250);
+    background: var(--surface-hi);
   }
   .recent-link-chip svg {
     flex: none;
@@ -387,7 +387,7 @@
     width: 11px;
     height: 11px;
     opacity: 0.92;
-    color: oklch(0.78 0.15 256);
+    color: var(--ind-check-fg);
   }
   .recent-link-chip span {
     overflow: hidden;
@@ -404,30 +404,30 @@
     max-width: 240px;
     padding: 5px 10px;
     border-radius: 999px;
-    border: 1px solid oklch(1 0 0 / 0.22);
-    background: oklch(0.22 0.02 250 / 0.94);
-    color: oklch(0.95 0.01 250);
+    border: 1px solid var(--veil-strong);
+    background: oklch(from var(--accent-wash) l c h / 0.94);
+    color: var(--fg);
     font:
       500 12px / 1.1 -apple-system,
       system-ui,
       sans-serif;
     white-space: nowrap;
-    box-shadow: 0 8px 22px oklch(0 0 0 / 0.5);
+    box-shadow: 0 8px 22px var(--shadow);
   }
   .chip-drag-ghost > span:first-child {
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .chip-drag-ghost.over-drop {
-    border-color: oklch(0.72 0.18 256);
-    background: oklch(0.28 0.06 256 / 0.96);
+    border-color: var(--ind-check);
+    background: oklch(from var(--accent-bg) l c h / 0.96);
   }
   .drop-badge {
     flex: none;
     padding: 2px 6px;
     border-radius: 999px;
-    background: oklch(0.58 0.18 256);
-    color: oklch(0.98 0.005 256);
+    background: var(--accent-solid);
+    color: var(--on-solid);
     font-size: 10px;
     font-weight: 600;
   }

@@ -149,8 +149,8 @@
   .ext-head { display:flex; align-items:center; justify-content:space-between; }
   .ext-title { font-weight:700; font-size:calc(12px * var(--ui-scale, 1)); color:var(--fg-muted); }
   .ext-scope { font-weight:400; font-size:calc(10px * var(--ui-scale, 1)); color:var(--dim); }
-  .ext-reload, .ext-clear { min-height:26px; padding:0 9px; border-radius:6px; background:var(--surface); color:var(--fg-muted); font-size:calc(11px * var(--ui-scale, 1)); }
-  .ext-card { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border-radius:8px; background:var(--row); }
+  .ext-reload, .ext-clear { min-height:26px; padding:0 9px; border-radius:6px; background:var(--surface); box-shadow:var(--raised); color:var(--fg-muted); font-size:calc(11px * var(--ui-scale, 1)); }
+  .ext-card { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border-radius:8px; background:var(--row); box-shadow:var(--raised); }
   .ext-row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
   .ext-meta { display:flex; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; }
   .ext-name { font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); color:var(--fg); display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
@@ -158,9 +158,9 @@
   .ext-desc, .ext-cmd { font-size:calc(11px * var(--ui-scale, 1)); color:var(--dim); }
   .ext-cmd { color:var(--fg-muted); }
   .ext-err { font-size:calc(11px * var(--ui-scale, 1)); color:var(--err-fg); overflow-wrap:anywhere; }
-  .ext-toggle { flex:none; min-height:28px; padding:0 10px; border-radius:6px; background:var(--surface); color:var(--fg-muted); font-weight:600; font-size:calc(11px * var(--ui-scale, 1)); }
-  .ext-toggle.active { background:oklch(0.32 0.06 250); color:var(--work); box-shadow:inset 0 0 0 1px oklch(0.70 0.16 250 / 0.45); }
+  .ext-toggle { flex:none; min-height:28px; padding:0 10px; border-radius:6px; background:var(--surface); box-shadow:var(--raised); color:var(--fg-muted); font-weight:600; font-size:calc(11px * var(--ui-scale, 1)); }
+  .ext-toggle.active { background:var(--accent-bg); color:var(--work); box-shadow:inset 0 0 0 1px oklch(from var(--work) l c h / 0.45); }
   .ext-field { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:calc(11px * var(--ui-scale, 1)); color:var(--fg-muted); }
   .ext-input-wrap { display:inline-flex; align-items:center; gap:6px; min-width:0; }
-  .ext-field input[type='text'], .ext-field input[type='password'], .ext-field input[type='number'] { width:148px; min-height:26px; padding:2px 6px; border:1px solid var(--line); border-radius:5px; background:var(--termbg); color:var(--fg); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); }
+  .ext-field input[type='text'], .ext-field input[type='password'], .ext-field input[type='number'] { width:148px; min-height:26px; padding:2px 6px; border:1px solid var(--line); border-radius:5px; background:var(--ground); color:var(--fg); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); }
 </style>

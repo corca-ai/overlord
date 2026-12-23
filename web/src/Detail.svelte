@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import { visibleFraction, cubeTransform, cubeEase, clippedFraction } from './swipe-motion';
   import { terminalSwipe } from './terminal-swipe';
@@ -38,7 +38,7 @@
   let contextTimer: ReturnType<typeof setTimeout> | undefined;
   const pageWidth = (): number => page?.clientWidth ?? window.innerWidth;
   const motionDuration = (): number => (prefersReducedMotion() ? 0 : 220);
-  $effect(() => { if (preview) { dragX = 0; exitDirection = 0; swiping = false; } });
+  $effect(() => { if (preview) { dragX = 0; exitDirection = 0; swiping = false; } if (!sidePanelOpen || parked || transforming) panelFull = false; });
   let settled = $state(false), slideReveal = $state(0);
   // `plain`: the terminal module failed to load, so the text fallback is all there will be.
   let renderReady = $state(false), promoting = $state(false), plain = $state(false), wasPreview = false;
@@ -81,7 +81,7 @@
   const fileDrawerOpen = $derived(!preview && routeDrawer !== null);
   const sidePanelOpen = $derived(wide && !preview && (filePreview !== null || routeDrawer !== null));
   const hasSideContent = $derived((routeDrawer !== null && !preview && !filePreview) || filePreview !== null);
-  let rightPct = $state(loadRightPct());
+  let rightPct = $state(loadRightPct()), panelFull = $state(false); const setPanelFull = (full: boolean): void => { panelFull = full; };
   let initialFilePreview = $state<boolean | undefined>(undefined), syncedRoutePath = '';
   const notice = $derived(detailNotice(connectionNotice, host, queued, message));
   let box = $state<HTMLDivElement>(), root = $state<HTMLDivElement>(), canvas = $state<HTMLCanvasElement>(), textarea = $state<HTMLTextAreaElement>();
@@ -278,12 +278,12 @@
   }
   function closeFilePreview(notify = true): void {
     const shown = filePreview; if (!shown) return;
-    loading?.abort(); loading = null;
-    editorHandle = null; previewEditing = false; syncedRoutePath = '';
-    if (shown.src) URL.revokeObjectURL(shown.src);
-    filePreview = null;
+    loading?.abort(); loading = null; editorHandle = null; previewEditing = false; syncedRoutePath = '';
+    if (shown.src) URL.revokeObjectURL(shown.src); filePreview = null;
     if (notify && shown.path) onfilechange?.(null);
-    if (refocus && mounted && !preview) textarea?.focus({ preventScroll: true });
+    const focusBack = (): void => { if (refocus && mounted && !preview) textarea?.focus({ preventScroll: true }); }; if (!panelFull) { focusBack(); return; }
+    // Covered, the terminal is inert until the panel is gone. Let go of the editor before it is removed.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); void tick().then(focusBack);
   }
   async function saveFile(path: string, content: string, expectedEtag?: string, force = false): Promise<SaveResult> {
     const { result, size } = await postFileSave(url, { pane, path, content, expectedEtag, force });
@@ -569,7 +569,7 @@
   {#if notice}<div class="connection-notice" role="status" aria-live="polite">{notice}</div>{/if}
   {#if showContext || swiping || sliding}<div class="terminal-context" style:transform="translateY(-50%)" transition:fade={{duration:swiping || sliding || clickRotating ? 0 : motionDuration()}} role="status"><strong>{host}:{session?.windowIndex ?? ''}.{session?.paneIndex ?? ''} <span class="agent-name {session?.agent ?? ''}">{session?.agent ?? ''}</span></strong><span>{base(session?.cwd ?? '')} {session?.branch || '-'}</span></div>{/if}
   <div class="terminal-face-content" class:split-wide={sidePanelOpen} bind:this={face} style:opacity={sliding ? slideReveal : 1}>
-  <div class="terminal-col" bind:this={termCol}>
+  <div class="terminal-col" inert={panelFull && sidePanelOpen} bind:this={termCol}>
   <div class="sbar"></div>
   <div class="terminal-surface" class:remote class:on-link={hovered !== null} use:bindNavigation use:bindGestures>
   <div id="screen" bind:this={box} class:remote class:preparing={!revealed} aria-busy={!revealed}>
@@ -591,9 +591,9 @@
   </div>
   {#if sidePanelOpen}<button type="button" class="right-split-handle" aria-label="Resize side panel" title="Drag to resize, double-click to reset" use:bindRightSplit ondblclick={resetRightSplit}></button>{/if}
   {#if hasSideContent}
-    <aside class="side-panel" class:overlay={!wide} style:--right-w={wide ? `${rightPct}%` : undefined}>
-      {#if routeDrawer && !preview && !filePreview}<FileDrawer {url} {pane} route={routeDrawer} {vkbOpen} onroute={(next, replace) => { ondrawerchange?.(next, replace); }} onopenfile={openProjectFile} onclose={() => { ondrawerchange?.(null); }} />{/if}
-      {#if filePreview}<Preview shown={filePreview} hostUrl={url} {pane} cwd={session?.cwd ?? ''} active={!parked && !preview} {vkbOpen} initialPreview={initialFilePreview} onclose={() => { closeFilePreview(); }} onsave={saveFile} onreload={reloadFile} onopenfile={openProjectFile} oneditor={(h) => { editorHandle = h; }} oneditmode={(active) => { previewEditing = active; }} onpreviewchange={(p) => { initialFilePreview = p; if (filePreview?.path) onfilechange?.({ path: filePreview.path, line: filePreview.line, preview: p }, true); }} {onvkbopen} onrefocus={() => { textarea?.focus({ preventScroll: true }); }} />{/if}
+    <aside data-theme="app" class="side-panel" class:overlay={!wide} class:full={panelFull && sidePanelOpen} style:--right-w={wide ? `${rightPct}%` : undefined}>
+      {#if routeDrawer && !preview && !filePreview}<FileDrawer full={panelFull} onfull={wide ? setPanelFull : undefined} {url} {pane} route={routeDrawer} {vkbOpen} onroute={(next, replace) => { ondrawerchange?.(next, replace); }} onopenfile={openProjectFile} onclose={() => { ondrawerchange?.(null); }} />{/if}
+      {#if filePreview}<Preview full={panelFull} onfull={wide ? setPanelFull : undefined} shown={filePreview} hostUrl={url} {pane} cwd={session?.cwd ?? ''} active={!parked && !preview} {vkbOpen} initialPreview={initialFilePreview} onclose={() => { closeFilePreview(); }} onsave={saveFile} onreload={reloadFile} onopenfile={openProjectFile} oneditor={(h) => { editorHandle = h; }} oneditmode={(active) => { previewEditing = active; }} onpreviewchange={(p) => { initialFilePreview = p; if (filePreview?.path) onfilechange?.({ path: filePreview.path, line: filePreview.line, preview: p }, true); }} {onvkbopen} onrefocus={() => { textarea?.focus({ preventScroll: true }); }} />{/if}
     </aside>
   {/if}
   </div>

@@ -8,6 +8,7 @@
     type AppSettings,
     type TypographySettings,
   } from './settings';
+  import { THEME_CHOICES, type ThemeChoice } from './theme';
   import { errorMessage } from './protocol';
   import { onEscapeCapture } from './dom-guards';
   import ExtensionsPanel from './ExtensionsPanel.svelte';
@@ -21,13 +22,16 @@
 
   interface Props {
     settings: AppSettings;
+    /** The choice in force when the dialog opened. */
+    theme?: ThemeChoice;
+    onthemechange?: (next: ThemeChoice) => void;
     syncNote: string;
     hosts?: readonly HostEntry[];
     desktop?: boolean;
     onchange: (next: AppSettings) => void;
     onclose: () => void;
   }
-  let { settings, syncNote, hosts = [], desktop = false, onchange, onclose }: Props = $props();
+  let { settings, theme = 'system', onthemechange, syncNote, hosts = [], desktop = false, onchange, onclose }: Props = $props();
 
   type SectionId = 'general' | 'voice' | 'extensions';
   const SECTIONS: readonly { id: SectionId; label: string }[] = [
@@ -85,6 +89,13 @@
       cur.editorLineHeight === DEFAULT_TYPOGRAPHY.editorLineHeight &&
       (editingDesktop || settings.mobileRail),
   );
+
+  let pickedTheme = $state<ThemeChoice | null>(null);
+  const currentTheme = $derived(pickedTheme ?? theme);
+  function pickTheme(next: ThemeChoice): void {
+    pickedTheme = next;
+    onthemechange?.(next);
+  }
 
   let pushState = $state<PushState>('unsubscribed');
   let pushBusy = $state(false);
@@ -267,6 +278,18 @@
             </button>
           </div>
 
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-title">Appearance</span>
+              <span class="setting-sub">This device only</span>
+            </div>
+            <div class="profile-tabs theme-tabs" role="radiogroup" aria-label="Appearance">
+              {#each THEME_CHOICES as choice (choice)}
+                <button type="button" role="radio" aria-checked={currentTheme === choice} class:active={currentTheme === choice} onclick={() => { pickTheme(choice); }}>{choice}</button>
+              {/each}
+            </div>
+          </div>
+
           <div class="profile-tabs" role="tablist" aria-label="Device typography profile">
             <button
               type="button"
@@ -347,18 +370,18 @@
 </div>
 
 <style>
-  .settings-backdrop { position:fixed; inset:0; z-index:200; display:flex; align-items:center; justify-content:center; padding:16px; background:oklch(0 0 0 / 0.55); }
+  .settings-backdrop { position:fixed; inset:0; z-index:200; display:flex; align-items:center; justify-content:center; padding:16px; background:var(--scrim); }
   .settings-backdrop.mobile { padding:0; background:var(--bg); }
-  .settings-dialog { width:100%; max-width:min(420px, 100%); max-height:calc(100dvh - 32px); display:flex; flex-direction:column; border:1px solid var(--line-strong); border-radius:12px; background:var(--bg); color:var(--fg); font-family:var(--mono); box-shadow:0 16px 40px oklch(0 0 0 / 0.55); overflow:hidden; }
+  .settings-dialog { width:100%; max-width:min(420px, 100%); max-height:calc(100dvh - 32px); display:flex; flex-direction:column; border:1px solid var(--line-strong); border-radius:12px; background:var(--bg); color:var(--fg); font-family:var(--mono); box-shadow:0 16px 40px var(--shadow); overflow:hidden; }
   .settings-dialog.desktop { max-width:min(760px, calc(100vw - 48px)); height:min(620px, calc(100dvh - 48px)); max-height:calc(100dvh - 48px); }
   .settings-backdrop.mobile .settings-dialog { height:100%; max-width:none; max-height:none; border:0; border-radius:0; box-shadow:none; }
   .settings-head { flex:none; display:flex; align-items:center; justify-content:space-between; padding:12px 14px; border-bottom:1px solid var(--line); }
   .settings-backdrop.mobile .settings-head { padding:calc(var(--st) + 12px) calc(var(--sr) + 14px) 12px calc(var(--sl) + 14px); }
   .settings-head h2 { margin:0; font-family:var(--mono); font-weight:700; font-size:calc(14px * var(--ui-scale, 1)); line-height:1.2; color:var(--fg); }
-  .settings-close { width:28px; height:28px; border-radius:6px; background:var(--surface); color:var(--fg); font-size:calc(13px * var(--ui-scale, 1)); display:flex; align-items:center; justify-content:center; }
+  .settings-close { width:28px; height:28px; border-radius:6px; background:var(--surface); box-shadow:var(--raised); color:var(--fg); font-size:calc(13px * var(--ui-scale, 1)); display:flex; align-items:center; justify-content:center; }
   .settings-main { flex:1; min-height:0; display:flex; flex-direction:column; }
   .settings-main.desktop { flex-direction:row; }
-  .settings-toc { flex:none; width:168px; display:flex; flex-direction:column; gap:4px; padding:12px 10px; border-right:1px solid var(--line); background:var(--termbg); }
+  .settings-toc { flex:none; width:168px; display:flex; flex-direction:column; gap:4px; padding:12px 10px; border-right:1px solid var(--line); background:var(--ground); }
   .toc-item { width:100%; padding:8px 10px; border-radius:7px; background:transparent; color:var(--dim); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); text-align:left; }
   .toc-item:hover { color:var(--fg); background:var(--surface); }
   .toc-item.active { background:var(--surface); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line-strong); }
@@ -366,7 +389,9 @@
   .settings-section { display:flex; flex-direction:column; gap:14px; scroll-margin-top:14px; }
   .settings-main.desktop .settings-body { padding:18px 20px; }
   .settings-backdrop.mobile .settings-body { padding:14px calc(var(--sr) + 14px) 14px calc(var(--sl) + 14px); }
-  .profile-tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:3px; border-radius:8px; background:var(--termbg); border:1px solid var(--line); }
+  .profile-tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:3px; border-radius:8px; background:var(--sunken); border:1px solid var(--line); }
+  .theme-tabs { flex:none; grid-template-columns:repeat(3, auto); }
+  .theme-tabs button { padding:0 9px; text-transform:capitalize; }
   .profile-tabs button { min-height:28px; border-radius:6px; background:transparent; color:var(--dim); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
   .profile-tabs button.active { background:var(--surface); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line-strong); }
   .profile-dot { width:5px; height:5px; border-radius:999px; background:var(--work); }
@@ -374,16 +399,16 @@
   .setting-info { display:flex; flex-direction:column; gap:2px; min-width:0; }
   .setting-title { font-family:var(--mono); font-weight:600; font-size:calc(13px * var(--ui-scale, 1)); line-height:1.3; color:var(--fg); }
   .setting-sub { font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1.3; color:var(--dim); }
-  .push-toggle { flex:none; min-height:32px; padding:0 11px; border-radius:7px; background:var(--surface); color:var(--fg-muted); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; gap:6px; }
-  .push-toggle.active { background:oklch(0.32 0.06 250); color:var(--work); box-shadow:inset 0 0 0 1px oklch(0.70 0.16 250 / 0.45); }
+  .push-toggle { flex:none; min-height:32px; padding:0 11px; border-radius:7px; background:var(--surface); box-shadow:var(--raised); color:var(--fg-muted); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; gap:6px; }
+  .push-toggle.active { background:var(--accent-bg); color:var(--work); box-shadow:inset 0 0 0 1px oklch(from var(--work) l c h / 0.45); }
   .stepper { flex:none; display:inline-flex; align-items:center; gap:4px; }
-  .stepper button { width:32px; height:32px; border-radius:7px; background:var(--surface); color:var(--fg); font-family:var(--mono); font-weight:700; font-size:calc(15px * var(--ui-scale, 1)); line-height:1; display:flex; align-items:center; justify-content:center; }
+  .stepper button { width:32px; height:32px; border-radius:7px; background:var(--surface); box-shadow:var(--raised); color:var(--fg); font-family:var(--mono); font-weight:700; font-size:calc(15px * var(--ui-scale, 1)); line-height:1; display:flex; align-items:center; justify-content:center; }
   .stepper button:disabled { opacity:0.35; }
   .stepper-val { min-width:calc(46px * var(--ui-scale, 1)); text-align:center; font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; font-variant-numeric:tabular-nums; color:var(--fg); }
-  .settings-foot { flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 14px; border-top:1px solid var(--line); background:var(--termbg); }
+  .settings-foot { flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 14px; border-top:1px solid var(--line); background:var(--ground); }
   .settings-backdrop.mobile .settings-foot { padding:8px calc(var(--sr) + 14px) max(8px, var(--sb)) calc(var(--sl) + 14px); }
   .sync-note { flex:1; min-width:0; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1.2; color:var(--dim); }
-  .reset-btn { flex:none; min-height:28px; padding:0 10px; border-radius:6px; background:var(--surface); color:var(--fg-muted); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1; }
+  .reset-btn { flex:none; min-height:28px; padding:0 10px; border-radius:6px; background:var(--surface); box-shadow:var(--raised); color:var(--fg-muted); font-family:var(--mono); font-size:calc(11px * var(--ui-scale, 1)); line-height:1; }
   .reset-btn:disabled { opacity:0.35; }
-  .danger-armed { background:oklch(0.52 0.19 25); color:oklch(0.98 0 0); }
+  .danger-armed { background:var(--err-strong); color:var(--on-solid); }
 </style>

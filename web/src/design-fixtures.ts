@@ -299,51 +299,94 @@ export const ATLAS_HTML_SHOWN: Shown = {
   bottom: false,
 };
 
-interface TokenSwatch {
-  name: string;
-  role: string;
-  spec: string;
-}
-
 interface TokenGroup {
   title: string;
-  tokens: readonly TokenSwatch[];
+  /** The rule that generates the group; color.css implements it. */
+  rule: string;
+  /** Smallest OKLab distance allowed between any two tokens here; about 0.02 is just noticeable. */
+  minDistance: number;
+  /** `raised` surfaces may coincide by day, when `--raised` draws their edge instead. */
+  tokens: readonly { name: string; role: string; raised?: true }[];
 }
 
 export const ATLAS_TOKEN_GROUPS: readonly TokenGroup[] = [
   {
-    title: 'Neutral Surface & Ink Ladder',
+    title: 'Surfaces and lines',
+    rule: 'Raised toward light, pressed toward ink',
+    minDistance: 0.02,
     tokens: [
-      { name: '--termbg', role: 'Terminal canvas', spec: 'oklch(0.155 0.008 250)' },
-      { name: '--bg', role: 'App background', spec: 'oklch(0.175 0.009 250)' },
-      { name: '--row', role: 'Row surface', spec: 'oklch(0.205 0.011 250)' },
-      { name: '--surface', role: 'Control surface', spec: 'oklch(0.24 0.013 250)' },
-      { name: '--surface-hi', role: 'Hover / elevated', spec: 'oklch(0.285 0.015 250)' },
-      { name: '--line', role: 'Hairline divider', spec: 'oklch(0.265 0.013 250)' },
-      { name: '--line-strong', role: 'Frame border', spec: 'oklch(0.355 0.017 250)' },
-      { name: '--dim', role: 'Secondary ink', spec: 'oklch(0.62 0.013 250)' },
-      { name: '--fg-muted', role: 'Muted ink', spec: 'oklch(0.79 0.01 250)' },
-      { name: '--fg', role: 'Primary ink', spec: 'oklch(0.925 0.008 250)' },
+      { name: '--sunken', role: 'Well, switch track' },
+      { name: '--ground', role: 'Terminal, reading' },
+      { name: '--bg', role: 'App background' },
+      { name: '--row', role: 'Row', raised: true },
+      { name: '--surface', role: 'Control', raised: true },
+      { name: '--line', role: 'Hairline divider' },
+      { name: '--surface-hi', role: 'Hover, elevated', raised: true },
+      { name: '--surface-press', role: 'Pressed' },
+      { name: '--line-strong', role: 'Frame border' },
     ],
   },
   {
-    title: 'Semantic Accents & Indicators',
+    title: 'Ink',
+    rule: 'Each step fades lightness ×0.83',
+    minDistance: 0.05,
     tokens: [
-      { name: '--work', role: 'Active / focus', spec: 'oklch(0.7 0.16 250)' },
-      { name: '--ind-check', role: 'Unseen triangle', spec: 'oklch(0.66 0.24 256)' },
-      { name: '--ind-work', role: 'Working bar', spec: 'oklch(0.68 0.17 150)' },
-      { name: '--need', role: 'Needs attention', spec: 'oklch(0.79 0.16 75)' },
-      { name: '--err', role: 'Error / offline', spec: 'oklch(0.7 0.17 25)' },
-      { name: '--accent-bg', role: 'Primary action', spec: 'oklch(0.56 0.16 250)' },
+      { name: '--fg', role: 'Primary' },
+      { name: '--fg-soft', role: 'Reading text' },
+      { name: '--fg-muted', role: 'Supporting' },
+      { name: '--dim', role: 'Secondary' },
+      { name: '--faint', role: 'Decorative' },
     ],
   },
   {
-    title: 'Agent Identity Hues',
+    title: 'Signals',
+    rule: 'One strength, turned to another hue',
+    minDistance: 0.08,
     tokens: [
-      { name: '--agent-claude', role: 'Claude Code', spec: 'oklch(0.66 0.06 45)' },
-      { name: '--agent-codex', role: 'Codex CLI', spec: 'oklch(0.66 0.06 168)' },
-      { name: '--agent-agy', role: 'Antigravity', spec: 'oklch(0.66 0.06 245)' },
-      { name: '--agent-pi', role: 'Pi Agent', spec: 'oklch(0.66 0.06 300)' },
+      { name: '--work', role: 'Active, focus' },
+      { name: '--ind-check', role: 'Unread' },
+      { name: '--ind-work', role: 'Working' },
+      { name: '--need', role: 'Needs you' },
+      { name: '--err', role: 'Error, offline' },
+    ],
+  },
+  {
+    title: 'Signal roles',
+    rule: 'One hue at six strengths',
+    minDistance: 0.05,
+    tokens: [
+      { name: '--accent-ink', role: 'Text on a wash' },
+      { name: '--accent-solid', role: 'Badge, primary fill' },
+      { name: '--accent-strong', role: 'Pressed key' },
+      { name: '--accent-bg-press', role: 'Quiet button, pressed' },
+      { name: '--accent-bg', role: 'Quiet button' },
+      { name: '--accent-wash', role: 'Selected row' },
+    ],
+  },
+  {
+    title: 'Agents',
+    rule: 'A quarter turn apart',
+    minDistance: 0.08,
+    tokens: [
+      { name: '--agent-claude', role: 'Claude Code' },
+      { name: '--agent-codex', role: 'Codex CLI' },
+      { name: '--agent-agy', role: 'Antigravity' },
+      { name: '--agent-pi', role: 'Pi' },
+    ],
+  },
+  {
+    title: 'Syntax',
+    rule: 'An eighth turn apart',
+    minDistance: 0.09,
+    tokens: [
+      { name: '--syntax-keyword', role: 'Keyword' },
+      { name: '--syntax-meta', role: 'Metadata' },
+      { name: '--syntax-tag', role: 'Tag' },
+      { name: '--syntax-number', role: 'Number, constant' },
+      { name: '--syntax-type', role: 'Type' },
+      { name: '--syntax-string', role: 'String' },
+      { name: '--syntax-property', role: 'Property' },
+      { name: '--syntax-function', role: 'Function' },
     ],
   },
 ];

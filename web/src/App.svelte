@@ -5,6 +5,7 @@
   import PaneTree from './PaneTree.svelte';
   import CreateTerminal from './CreateTerminal.svelte';
   import SettingsModal from './SettingsModal.svelte';
+  import { chooseTheme, loadThemeChoice } from './theme';
   import VoiceComposer from './VoiceComposer.svelte';
   import { treeOrder, loopNeighbor, selectionDirection } from './tree-order';
   import { filePagePath, parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, syncHistory, terminalPath, type DrawerRoute, type FileRoute } from './route';
@@ -535,14 +536,14 @@
   <FilePage url={filePage.url} file={filePage.file} onopen={(file) => { if (filePage) { syncHistory(filePagePath(filePage.name, file), { file: true }); filePage = { ...filePage, file }; } }} onpreview={(preview) => { if (filePage) syncHistory(filePagePath(filePage.name, { ...filePage.file, preview }), { file: true }, true); }} onclose={() => { filePage = null; syncHistory('/', { list: true }); }} />
 {/if}
 {#if settingsOpen}
-  <SettingsModal {settings} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={() => { settingsOpen = false; }} />
+  <SettingsModal {settings} theme={loadThemeChoice()} onthemechange={chooseTheme} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={() => { settingsOpen = false; }} />
 {/if}
 {#if listVisible && moveError}
   <div id="alerts" class="connection-notice" role="status" aria-live="polite">
     <div role="alert">{moveError}</div>
   </div>
 {/if}
-<div id="terminal-stage" class:with-rail={mobileRailActive} hidden={selected === null} inert={selected === null}><div id="terminal-deck" bind:this={deck}>
+<div id="terminal-stage" data-theme="dark" class:with-rail={mobileRailActive} hidden={selected === null} inert={selected === null}><div id="terminal-deck" bind:this={deck}>
 {#each pages as target (target.host.url + '|' + target.pane)}
   {@const isCurrent = same(target, selected)}
   {@const isTurning = turn !== null && (same(target, turn.from) || same(target, turn.target))}
@@ -587,7 +588,7 @@
   .list-toolbar { flex:none; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:8px; padding:5px 0; border-top:1px solid var(--line); }
   .list-toolbar.pinned { margin-top:0; padding:5px var(--sr) max(5px, var(--sb)) var(--sl); background:var(--bg); }
   .list-toolbar.rail-stack { flex-direction:column; gap:6px; padding:6px 0; }
-  .list-tool { width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:7px; background:var(--row); color:var(--dim); }
-  .list-tool.active { background:oklch(0.28 0.05 250); color:var(--work); }
+  .list-tool { width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:7px; background:var(--row); box-shadow:var(--raised); color:var(--dim); }
+  .list-tool.active { background:var(--accent-wash); color:var(--work); }
   .list-tool:active { background:var(--surface-hi); color:var(--fg); }
 </style>

@@ -1,0 +1,125 @@
+/* Design Atlas grid.
+   Unit 45px + gutter 24px; six units make one 390px module, the exact width of a phone
+   specimen. Content is 3, 2 or 1 modules wide and never stretches, so every heading,
+   caption, table and frame lands on the same module edges. Vertical rhythm is 8px. */
+.atlas-page {
+  --gutter: 24px;
+  --unit: 45px;
+  --module: 390px;
+  --modules: 3;
+  --content: calc(var(--modules) * var(--module) + (var(--modules) - 1) * var(--gutter));
+  --margin: 32px;
+  --frame-h: 500px;
+  --bar-h: 48px;
+}
+@media (max-width: 1281px) {
+  .atlas-page {
+    --modules: 2;
+  }
+}
+@media (max-width: 867px) {
+  .atlas-page {
+    --modules: 1;
+    --margin: 16px;
+    --content: min(var(--module), 100vw - 2 * var(--margin));
+  }
+}
+.atlas-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--modules), minmax(0, 1fr));
+  gap: 48px var(--gutter);
+  width: var(--content);
+}
+.atlas-full {
+  grid-column: 1 / -1;
+}
+/* Everything after the first module: long text and wide specimens. */
+.atlas-rest {
+  grid-column: 2 / -1;
+}
+@media (max-width: 867px) {
+  .atlas-rest {
+    grid-column: 1 / -1;
+  }
+}
+
+.atlas-frame {
+  position: relative;
+  height: var(--frame-h);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  overflow: auto hidden;
+}
+/* The stage contains fixed-position children; wide stages scroll inside their frame.
+   Sticky (with no inset, so it never moves) is where CodeMirror stops scrolling ancestors:
+   without it, revealing the target line also scrolls the page. */
+.atlas-stage {
+  position: sticky;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform: translateZ(0);
+}
+.atlas-frame.phone {
+  border-radius: 20px;
+}
+.atlas-frame.wide > .atlas-stage {
+  min-width: 802px;
+}
+/* On a phone, specimens bleed to the screen edge to keep their true width. */
+@media (max-width: 421px) {
+  .atlas-frame {
+    margin-inline: calc(-1 * var(--margin));
+    border-inline: 0;
+    border-radius: 0;
+  }
+  .atlas-frame.phone {
+    border-radius: 0;
+  }
+}
+
+.atlas-page h1,
+.atlas-page .atlas-head h2,
+.atlas-caption h3 {
+  margin: 0;
+  font-weight: 700;
+  text-wrap: balance;
+}
+.atlas-num {
+  display: inline-block;
+  color: var(--dim);
+  font-weight: 400;
+}
+.atlas-note {
+  margin: 0;
+  max-width: 60ch;
+  color: var(--fg-muted);
+  font-size: 14px;
+  line-height: 24px;
+  text-wrap: pretty;
+}
+.atlas-btn {
+  padding: 0 8px;
+  height: 24px;
+  border-radius: 4px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+.atlas-btn:hover {
+  background: var(--surface);
+  color: var(--fg);
+}
+.atlas-btn.on {
+  background: var(--surface-hi);
+  box-shadow: var(--raised);
+  color: var(--fg);
+}
+.atlas-page a:focus-visible,
+.atlas-page .atlas-btn:focus-visible {
+  outline: 2px solid var(--work);
+  outline-offset: 1px;
+}

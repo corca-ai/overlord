@@ -1,5 +1,6 @@
 <script lang="ts">
   import CreateTerminal from './CreateTerminal.svelte';
+  import DesignFigure from './DesignFigure.svelte';
   import PaneTree from './PaneTree.svelte';
   import Preview from './Preview.svelte';
   import QuotaBar from './QuotaBar.svelte';
@@ -32,24 +33,26 @@
   const noopMove = (): Promise<boolean> => Promise.resolve(false);
 </script>
 
-{#if section === 'desktop-workspace'}
-  <div class="ws-wrap" data-capture="desktop-workspace">
-    <div class="ws-controls">
-      <div class="seg" role="group" aria-label="Sidebar mode">
-        <span class="seg-lbl">Sidebar</span>
-        {#each ['full', 'compact', 'rail'] as const as m (m)}
-          <button type="button" class:on={sideMode === m} onclick={() => { sideMode = m; }}>{m}</button>
-        {/each}
-      </div>
-      <div class="seg" role="group" aria-label="Right panel">
-        <span class="seg-lbl">Right panel</span>
-        {#each [['html', 'HTML (Picker)'], ['markdown', 'Markdown'], ['code', 'Code']] as const as [k, lbl] (k)}
-          <button type="button" class:on={panelKind === k} onclick={() => { panelKind = k; }}>{lbl}</button>
-        {/each}
-      </div>
-    </div>
+{#snippet workspaceControls()}
+  <div class="seg" role="group" aria-label="Sidebar mode">
+    <span>Sidebar</span>
+    {#each ['full', 'compact', 'rail'] as const as m (m)}
+      <button type="button" class="atlas-btn" class:on={sideMode === m} aria-pressed={sideMode === m} onclick={() => { sideMode = m; }}>{m}</button>
+    {/each}
+  </div>
+  <div class="seg" role="group" aria-label="Right panel">
+    <span>Panel</span>
+    {#each [['html', 'HTML'], ['markdown', 'Markdown'], ['code', 'Code']] as const as [k, lbl] (k)}
+      <button type="button" class="atlas-btn" class:on={panelKind === k} aria-pressed={panelKind === k} onclick={() => { panelKind = k; }}>{lbl}</button>
+    {/each}
+  </div>
+{/snippet}
 
-    <div class="desktop-frame">
+{#if section === 'desktop-workspace'}
+  <div class="atlas-grid">
+  <DesignFigure id="desktop-workspace" num="3.1" title="Sidebar and panel" span="full" controls={workspaceControls}>
+    <div class="atlas-frame wide" data-capture="desktop-workspace">
+    <div class="atlas-stage desk">
       <aside class="desk-side" data-side={sideMode} style:flex={`0 0 ${sideWidth}px`}>
         {#if sideMode === 'full'}
           <QuotaBar snapshots={ATLAS_QUOTAS} now={ATLAS_NOW} columns="104px repeat(4, minmax(0, 1fr))" />
@@ -88,7 +91,7 @@
         </div>
       </aside>
 
-      <div class="desk-term">
+      <div class="desk-term" data-theme="dark">
         <div class="term-line dim">mac-studio ~/projects/overlord (feat/design-atlas)</div>
         <div class="term-line">$ claude</div>
         <div class="term-line accent">● Editing web/src/DesignAtlas.svelte</div>
@@ -103,13 +106,17 @@
           {shown}
           cwd="/Users/dev/projects/overlord"
           initialPreview={panelKind !== 'code'}
+          onfull={noop}
           onclose={noop}
         />
       </div>
     </div>
+    </div>
+  </DesignFigure>
   </div>
 {:else}
-  <div class="create-frame" data-capture="create-modal">
+  <div class="atlas-frame phone" data-capture="create-modal">
+    <div class="atlas-stage">
     <CreateTerminal
       host="mac-studio"
       kind="pane"
@@ -119,55 +126,30 @@
       onclose={noop}
       oncreate={() => Promise.resolve()}
     />
+    </div>
   </div>
 {/if}
 
 <style>
-  .ws-wrap {
-    width: min(1180px, calc(100vw - 48px));
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .ws-controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
   .seg {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     gap: 4px;
-    padding: 3px;
-    border-radius: 8px;
-    background: var(--bg);
-    border: 1px solid var(--line);
   }
-  .seg-lbl {
-    padding: 0 6px;
-    font-size: 10px;
-    color: var(--dim);
-    text-transform: uppercase;
+  .seg + .seg {
+    margin-left: 16px;
   }
-  .seg button {
-    padding: 4px 8px;
-    border-radius: 5px;
-    font-size: 11px;
-    color: var(--fg-muted);
+  .seg span {
+    margin-right: 4px;
   }
-  .seg button.on {
-    background: var(--surface-hi);
-    color: var(--fg);
-    font-weight: 600;
+  @media (max-width: 480px) {
+    .seg > span {
+      display: none;
+    }
   }
-  .desktop-frame {
-    height: 460px;
-    display: flex;
-    border-radius: 14px;
-    border: 1px solid var(--line-strong);
-    background: var(--termbg);
-    overflow: hidden;
-    box-shadow: 0 18px 44px oklch(0 0 0 / 0.55);
+  .desk {
+    flex-direction: row;
+    background: var(--ground);
   }
   .desk-side {
     display: flex;
@@ -198,7 +180,7 @@
     align-items: center;
     justify-content: center;
     border-radius: 7px;
-    background: var(--row);
+    background: var(--row); box-shadow:var(--raised);
     color: var(--dim);
   }
   .desk-term {
@@ -209,7 +191,7 @@
     flex-direction: column;
     gap: 5px;
     font: 12px/1.55 var(--mono);
-    background: var(--termbg);
+    background: var(--ground);
     color: var(--fg);
   }
   .term-line.dim {
@@ -243,16 +225,5 @@
     min-width: 260px;
     border-left: 1px solid var(--line);
     overflow: hidden;
-  }
-  .create-frame {
-    position: relative;
-    width: 390px;
-    height: 460px;
-    border-radius: 20px;
-    border: 1px solid var(--line-strong);
-    background: var(--bg);
-    overflow: hidden;
-    box-shadow: 0 18px 44px oklch(0 0 0 / 0.55);
-    transform: translateZ(0);
   }
 </style>

@@ -156,8 +156,8 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: clip;
-    -webkit-mask-image: linear-gradient(to right, oklch(0 0 0) calc(100% - 8px), transparent);
-    mask-image: linear-gradient(to right, oklch(0 0 0) calc(100% - 8px), transparent);
+    -webkit-mask-image: linear-gradient(to right, var(--black) calc(100% - 8px), transparent);
+    mask-image: linear-gradient(to right, var(--black) calc(100% - 8px), transparent);
   }
   .flip-static.cooling {
     animation: fresh-cool 250ms ease-out;
@@ -225,14 +225,14 @@
   }
   @keyframes fresh-cool {
     from {
-      color: oklch(0.84 0.008 250);
+      color: var(--fg-soft);
     }
     to {
       color: inherit;
     }
   }
   .fresh {
-    color: oklch(0.84 0.008 250);
+    color: var(--fg-soft);
   }
   .flip-stage {
     position: relative;

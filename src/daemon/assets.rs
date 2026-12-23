@@ -52,8 +52,8 @@ const MANIFEST: &str = r##"{
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0e1013",
-  "theme_color": "#0e1013",
+  "background_color": "#0f1216",
+  "theme_color": "#0f1216",
   "icons": [
     { "src": "/icon-180.png", "sizes": "180x180", "type": "image/png" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }

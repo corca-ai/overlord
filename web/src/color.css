@@ -1,0 +1,201 @@
+/* Every color in Overlord. A few seeds are chosen by hand; the rest is computed from them, so
+   a rule reads as the relationship it expresses. scripts/check-oklch.sh keeps numeric colors
+   and lightness math out of every other file.
+
+   A theme is the handful of numbers below, not a second palette. Two directions give them
+   meaning, and only the first one flips:
+   - Ink is a distance from a pole just beyond the reading ground: up from black in dark mode,
+     down from past white in light mode. Text, signals and pressed states move along it.
+   - Light falls from above in both modes. A raised surface is always the lighter one, and a
+     shadow is always darker.
+   Color adds a third rule. Emphasis brightens a color at night, but by day more distance only
+   blackens it, so there emphasis is chroma. --night and --day switch those terms on. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --day: 0;
+  --pole: 0;
+  --rise: 1.17; /* how a raised surface scales: here, its distance from black grows */
+  --reach: 1; /* how far signals and syntax stand from the pole */
+  --tint: 1; /* slate in the surfaces */
+  --shade: 1; /* shadow strength */
+}
+[data-theme='light'],
+:root[data-theme='light'] [data-theme='app'] {
+  color-scheme: light;
+  --day: 1;
+  --pole: 1.15; /* the ground at 0.995, plus the same 0.155 */
+  --rise: 0.3; /* its distance from white shrinks */
+  --reach: 0.86; /* equal contrast would leave blue navy and amber brown; spend some on chroma */
+  --tint: 0.3; /* near white, more would clip and turn cyan */
+  --shade: 0.24; /* a pale ground shows shadow far more */
+}
+
+/* Declared on every themed element, not only the root: a custom property is computed where it
+   is declared, so this is what lets a region keep its own theme. A region marked 'app' returns to
+   the app's theme inside one that does not follow it. */
+:root,
+[data-theme] {
+  color: var(--fg);
+
+  /* Seeds: distance from the pole, chroma, hue. In dark mode --ground must match THEME.background
+     in terminal-render.ts, which paints a canvas. */
+  --night: calc(1 - var(--day));
+  --ink-way: calc(1 - 2 * var(--day)); /* which way ink runs from the pole */
+  --ground: oklch(calc(var(--pole) + var(--ink-way) * 0.155) calc(0.008 * var(--tint)) 250);
+  --fg: oklch(calc(var(--pole) + var(--ink-way) * 0.925) 0.008 250);
+  --work: oklch(calc(var(--pole) + var(--ink-way) * 0.7 * var(--reach)) 0.16 250);
+  --agent: oklch(calc(var(--pole) + var(--ink-way) * 0.66 * var(--reach)) 0.06 45);
+  --syntax: oklch(calc(var(--pole) + var(--ink-way) * 0.78 * var(--reach)) 0.12 300);
+  --black: oklch(0 0 0);
+  --white: oklch(1 0 0);
+
+  /* Signal hues follow convention, not geometry: stop, caution, go. */
+  --hue-red: 25;
+  --hue-amber: 75;
+  --hue-green: 150;
+
+  /* The ground is where reading happens, so it is the surface farthest from the ink. The app
+     around it is one step nearer, and --sunken is a well cut into
+     that, always in shade. */
+  --lift: 1.17;
+  --bg: oklch(from var(--ground) calc(var(--pole) + (l - var(--pole)) * var(--lift)) calc(c * var(--lift)) h);
+  --sunken: oklch(from var(--bg) calc(l - 0.049) calc(c * 0.73) h);
+
+  /* Raised surfaces step toward the light: a row on the app, a control on a row. */
+  --row: oklch(from var(--bg) calc(var(--day) + (l - var(--day)) * var(--rise)) calc(c * var(--rise)) h);
+  --surface: oklch(from var(--row) calc(var(--day) + (l - var(--day)) * var(--rise)) calc(c * var(--rise)) h);
+
+  /* Touching a control steps it toward the ink. */
+  --surface-hi: oklch(from var(--surface) calc(var(--pole) + (l - var(--pole)) * var(--lift)) calc(c * var(--lift)) h);
+  --surface-press: oklch(
+    from var(--surface-hi) calc(var(--pole) + (l - var(--pole)) * var(--lift)) calc(c * var(--lift)) h
+  );
+
+  /* Lines are drawn in ink on the app background, at two weights. */
+  --line: oklch(from var(--bg) calc(l + var(--ink-way) * 0.087) calc(c * 1.48) h);
+  --line-strong: oklch(from var(--bg) calc(l + var(--ink-way) * 0.186) calc(c * 2.03) h);
+
+  /* White cannot be raised above white, so by day a raised control also gets an edge. */
+  --raised:
+    inset 0 0 0 1px oklch(from var(--fg) l c h / calc(0.14 * var(--day))),
+    0 1px 2px oklch(from var(--black) l c h / calc(0.08 * var(--day)));
+
+  /* Ink recedes from --fg toward the ground, taking on more of the slate hue. */
+  --fade: 0.83;
+  --half-fade: 0.911; /* sqrt(--fade) */
+  --fg-soft: oklch(
+    from var(--fg) calc(var(--pole) + (l - var(--pole)) * var(--half-fade)) calc(c / var(--half-fade)) h
+  );
+  --fg-muted: oklch(from var(--fg) calc(var(--pole) + (l - var(--pole)) * var(--fade)) calc(c / var(--fade)) h);
+  --dim: oklch(from var(--fg-muted) calc(var(--pole) + (l - var(--pole)) * var(--fade)) calc(c / var(--fade)) h);
+  --dim-quiet: oklch(
+    from var(--dim) calc(var(--pole) + (l - var(--pole)) * var(--half-fade)) calc(c / var(--half-fade)) h
+  );
+  --faint: oklch(from var(--dim) calc(var(--pole) + (l - var(--pole)) * var(--fade)) calc(c / var(--fade)) h);
+  --plot: oklch(from var(--faint) calc(var(--pole) + (l - var(--pole)) * (0.63 + 0.2 * var(--night))) c h);
+
+  /* Signals are --work turned to another hue. Attention glows at night; by day it leans toward
+     orange, because amber dark enough to read is brown. */
+  --err: oklch(from var(--work) l c var(--hue-red));
+  --ind-work: oklch(from var(--work) l c var(--hue-green));
+  --need: oklch(from var(--work) calc(l + 0.09 * var(--night)) c calc(var(--hue-amber) - 20 * var(--day)));
+
+  /* Unread outranks everything else: --work with half as much chroma again. At night its text
+     glows brighter than its fill; by day the fill is already the most vivid blue there is. */
+  --ind-check: oklch(from var(--work) calc(var(--pole) + (l - var(--pole)) * 0.94) calc(c * 1.5) calc(h + 6));
+  --ind-check-fg: oklch(
+    from var(--ind-check) calc(var(--pole) + (l - var(--pole)) * (1 + 0.25 * var(--night)))
+      calc(c * (1 - 0.3 * var(--night))) h
+  );
+  --ind-check-dim: oklch(
+    from var(--ind-check-fg) calc(var(--pole) + (l - var(--pole)) * (0.92 - 0.17 * var(--night)))
+      calc(c * (0.6 + 0.15 * var(--night))) h
+  );
+
+  /* Each signal has the same roles. Quiet fills and washes scale toward the ground and carry
+     --accent-fg. A solid is paint, the same by day and night, with near-white text. */
+  --accent-solid: oklch(from var(--work) 0.56 c h);
+  --accent-strong: oklch(from var(--accent-solid) calc(l - 0.07) c h);
+  --on-solid: oklch(from var(--work) 0.95 calc(c * 0.15) h);
+  --accent-bg: oklch(from var(--work) calc(var(--pole) + (l - var(--pole)) * 0.46) calc(c * 0.46) h);
+  --accent-bg-press: oklch(from var(--work) calc(var(--pole) + (l - var(--pole)) * 0.56) calc(c * 0.56) h);
+  --accent-wash: oklch(
+    from var(--work) calc(var(--pole) + (l - var(--pole)) * 0.34) calc(c * (0.15 + 0.03 * var(--night))) h
+  );
+  --accent-ink: oklch(
+    from var(--work) calc(var(--pole) + (l - var(--pole)) * 1.2) calc(c * (1 - 0.3 * var(--night))) h
+  );
+  --accent-fg: oklch(from var(--fg) calc(var(--pole) + (l - var(--pole)) * 1.027) calc(c * 3) h);
+
+  /* The same roles at the other hues. */
+  --err-solid: oklch(from var(--accent-solid) l c var(--hue-red));
+  --err-strong: oklch(from var(--accent-strong) l c var(--hue-red));
+  --err-quiet: oklch(from var(--accent-bg) l c var(--hue-red));
+  --err-bg: oklch(from var(--accent-wash) l c var(--hue-red) / 0.95);
+  --err-fg: oklch(from var(--accent-ink) l c var(--hue-red));
+  --need-bg: oklch(from var(--accent-wash) l c var(--hue-amber));
+  --shortcut-bg: oklch(from var(--accent-bg) l c var(--hue-green));
+  --shortcut-bg-press: oklch(from var(--accent-bg-press) l c var(--hue-green));
+  --shortcut-wash: oklch(from var(--accent-wash) l c var(--hue-green));
+  --shortcut-fg: oklch(from var(--accent-fg) l c var(--hue-green));
+  --ok-ink: oklch(from var(--accent-ink) l c var(--hue-green));
+
+  /* Headroom diverges: opposite hues at equal strength around a neutral middle. */
+  --headroom-low: oklch(
+    from var(--err) calc(var(--pole) + (l - var(--pole)) * (0.68 + 0.18 * var(--night)))
+      calc(c * (0.7 - 0.17 * var(--night))) h
+  );
+  --headroom-normal: oklch(from var(--faint) calc(var(--pole) + (l - var(--pole)) * 1.06) c h);
+  --headroom-high: oklch(from var(--headroom-low) l c calc(h + 180));
+
+  /* Agents are categories, not ranks: a quarter turn apart at one lightness and chroma. The loud
+     set names an agent in text. */
+  --agent-claude: var(--agent);
+  --agent-codex: oklch(from var(--agent) l c calc(h + 90));
+  --agent-agy: oklch(from var(--agent) l c calc(h + 180));
+  --agent-pi: oklch(from var(--agent) l c calc(h + 270));
+  --agent-loud: oklch(
+    from var(--agent) calc(var(--pole) + (l - var(--pole)) * (1 + 0.18 * var(--night)))
+      calc(c * (2.1 - 0.3 * var(--night))) h
+  );
+  --agent-claude-loud: var(--agent-loud);
+  --agent-codex-loud: oklch(from var(--agent-loud) l c calc(h + 90));
+  --agent-agy-loud: oklch(from var(--agent-loud) l c calc(h + 180));
+  --agent-pi-loud: oklch(from var(--agent-loud) l c calc(h + 270));
+
+  /* Syntax roles are eight categories, an eighth turn apart. */
+  --syntax-keyword: var(--syntax);
+  --syntax-meta: oklch(from var(--syntax) l c calc(h + 45));
+  --syntax-tag: oklch(from var(--syntax) l c calc(h + 90));
+  --syntax-number: oklch(from var(--syntax) l c calc(h + 135));
+  --syntax-type: oklch(from var(--syntax) l c calc(h + 180));
+  --syntax-string: oklch(from var(--syntax) l c calc(h + 225));
+  --syntax-property: oklch(from var(--syntax) l c calc(h + 270));
+  --syntax-function: oklch(from var(--syntax) l c calc(h + 315));
+
+  /* Shadow, keycap shading and sheen follow the light, so they never flip. A veil is thinned ink. */
+  --shadow: oklch(from var(--black) l c h / calc(0.5 * var(--shade)));
+  --shadow-soft: oklch(from var(--black) l c h / calc(0.25 * var(--shade)));
+  --scrim: oklch(from var(--black) l c h / 0.5);
+  --sheen: oklch(from var(--white) l c h / 0.12);
+  --sheen-soft: oklch(from var(--white) l c h / 0.07);
+  --veil: oklch(from var(--fg) l c h / 0.13);
+  --veil-soft: oklch(from var(--fg) l c h / 0.08);
+  --veil-faint: oklch(from var(--fg) l c h / 0.05);
+  --veil-strong: oklch(from var(--fg) l c h / 0.23);
+
+  /* Keycaps stand one step above a control: a face, its shaded lower edge, and the side below it. */
+  --key: oklch(from var(--surface) calc(var(--day) + (l - var(--day)) * var(--rise)) calc(c * var(--rise)) h);
+  --key-shade: oklch(from var(--key) calc(l - 0.042) c h);
+  --key-low: oklch(from var(--key) calc(l - 0.078) c h);
+  --key-side: oklch(from var(--key) calc(l - 0.155) c h);
+  --key-on-side: oklch(from var(--accent-strong) calc(l - 0.24) calc(c * 0.5) h);
+  --key-return: var(--accent-bg);
+  --key-return-shade: oklch(from var(--key-return) calc(l - 0.064) calc(c * 0.8) h);
+  --key-return-low: oklch(from var(--key-return) calc(l - 0.103) calc(c * 0.7) h);
+  --key-return-side: oklch(from var(--key-return) calc(l - 0.16) calc(c * 0.5) h);
+  --key-shortcut: var(--shortcut-wash);
+  --key-shortcut-shade: oklch(from var(--key-shortcut) calc(l - 0.036) c h);
+  --key-shortcut-low: oklch(from var(--key-shortcut) calc(l - 0.06) c h);
+}

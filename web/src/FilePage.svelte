@@ -36,5 +36,5 @@
 <div class="file-page"><Preview {shown} hostUrl={url} initialPreview={file.preview || undefined} onopenfile={(path, preview, line) => { onopen({ path, line: line ?? 0, preview: preview === true }); }} onpreviewchange={onpreview} {onclose} /></div>
 
 <style>
-  .file-page { position:fixed; inset:0; z-index:60; background:var(--termbg); }
+  .file-page { position:fixed; inset:0; z-index:60; background:var(--ground); }
 </style>

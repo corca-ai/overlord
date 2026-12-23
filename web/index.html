@@ -7,8 +7,17 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Overlord">
-<meta name="theme-color" content="#0e1013">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0f1216">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Before the first paint; web/src/theme.ts takes over once loaded.
+  (() => {
+    let choice = null;
+    try { choice = localStorage.getItem('overlord:theme'); } catch {}
+    if (choice !== 'light' && choice !== 'dark') choice = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    document.documentElement.dataset.theme = choice;
+  })();
+</script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/icon-180.png">

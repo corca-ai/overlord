@@ -4,6 +4,7 @@
   import type { DrawerRoute } from './route';
   import { diffLineClass, parentDir, parseFileEntries, parseGitFiles, type FileEntry, type GitFile } from './file-drawer';
   import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
+  import PanelExpand from './PanelExpand.svelte';
   import { baseName, PREVIEW_DOC_EXT } from './files';
 
   interface Props {
@@ -13,9 +14,12 @@
     vkbOpen?: boolean;
     onroute: (next: DrawerRoute, replace?: boolean) => void;
     onopenfile: (absPath: string, startPreview?: boolean) => void;
+    full?: boolean;
+    /** Given only where the panel shares the window, so it has room to grow into. */
+    onfull?: ((full: boolean) => void) | undefined;
     onclose: () => void;
   }
-  let { url, pane, route, vkbOpen = false, onroute, onopenfile, onclose }: Props = $props();
+  let { url, pane, route, vkbOpen = false, onroute, onopenfile, full = false, onfull, onclose }: Props = $props();
 
   const tab = $derived(route.tab);
   let gitLoading = $state(false);
@@ -181,7 +185,8 @@
       if (document.activeElement?.id === 'terminal-input') return;
       e.preventDefault();
       e.stopPropagation();
-      if (diffFile) onroute({ tab: 'changes', dir: '', diff: '' });
+      if (full) onfull?.(false);
+      else if (diffFile) onroute({ tab: 'changes', dir: '', diff: '' });
       else onclose();
     });
     return () => {
@@ -244,6 +249,7 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
         </button>
       </div>
+      {#if onfull}<PanelExpand {full} {onfull} />{/if}
       <button type="button" class="icon-btn file-close" aria-label="Close" title="Close" onclick={onclose}>✕</button>
     </footer>
   {:else}
@@ -321,6 +327,7 @@
       <button type="button" class="icon-btn drawer-icon" aria-label="Refresh" onclick={refresh}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
       </button>
+      {#if onfull}<PanelExpand {full} {onfull} />{/if}
       <button type="button" class="icon-btn file-close drawer-icon" aria-label="Close" onclick={onclose}>✕</button>
     </footer>
   {/if}
@@ -329,24 +336,24 @@
 <style>
   .drawer-footer { align-items: center; gap: 8px; }
   .drawer-tabs { display: flex; gap: 4px; }
-  .drawer-tabs button { min-height: 28px; padding: 0 10px; border-radius: 6px; background: var(--surface); color: var(--dim); font-family: var(--mono); font-weight: 600; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1; display: inline-flex; align-items: center; gap: 5px; }
-  .drawer-tabs button.active { background: oklch(0.32 0.04 250); color: var(--fg); }
-  .badge { padding: 1px 5px; border-radius: 9px; background: oklch(0.56 0.16 250); color: oklch(0.98 0.005 250); font-size: calc(10px * var(--ui-scale, 1)); }
+  .drawer-tabs button { min-height: 28px; padding: 0 10px; border-radius: 6px; background: var(--surface); box-shadow:var(--raised); color: var(--dim); font-family: var(--mono); font-weight: 600; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1; display: inline-flex; align-items: center; gap: 5px; }
+  .drawer-tabs button.active { background: var(--accent-bg); color: var(--fg); }
+  .badge { padding: 1px 5px; border-radius: 9px; background: var(--accent-solid); color: var(--on-solid); font-size: calc(10px * var(--ui-scale, 1)); }
   .drawer-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: calc(11px * var(--ui-scale, 1)); }
   .drawer-icon { margin-left: auto; }
   .drawer-branch + .drawer-icon,
-  .drawer-icon + .drawer-icon { margin-left: 0; }
+  .drawer-icon ~ .drawer-icon { margin-left: 0; }
   .drawer-list { flex-direction: column; padding: calc(var(--st) + 6px) 0 6px; }
   .drawer-items { margin-top: auto; display: flex; flex-direction: column; width: 100%; }
   .drawer-empty { margin: 0; padding: 20px 14px; color: var(--dim); font-size: calc(12px * var(--ui-scale, 1)); }
   .drawer-empty.err { color: var(--err-fg); }
-  .drawer-row { flex: none; display: flex; align-items: center; min-height: calc(38px * var(--ui-scale, 1)); border-top: 1px solid oklch(0.24 0.012 250 / 0.6); }
+  .drawer-row { flex: none; display: flex; align-items: center; min-height: calc(38px * var(--ui-scale, 1)); border-top: 1px solid oklch(from var(--surface) l c h / 0.6); }
   .row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 12px; text-align: left; color: var(--fg); background: none; font-family: var(--mono); font-size: calc(13px * var(--ui-scale, 1)); line-height: 1.3; }
   .drawer-row.row-main { flex: none; width: 100%; }
   .row-main:active { background: var(--row); }
   .row-main.muted { color: var(--dim); opacity: 0.55; }
   .row-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row-act { flex: none; margin-right: 10px; padding: 4px 10px; border-radius: 5px; background: var(--surface); color: var(--fg); font-family: var(--mono); font-size: calc(11px * var(--ui-scale, 1)); line-height: 1; }
+  .row-act { flex: none; margin-right: 10px; padding: 4px 10px; border-radius: 5px; background: var(--surface); box-shadow:var(--raised); color: var(--fg); font-family: var(--mono); font-size: calc(11px * var(--ui-scale, 1)); line-height: 1; }
   .git-st { flex: none; width: 18px; text-align: center; font-family: var(--mono); font-weight: 700; font-size: calc(11px * var(--ui-scale, 1)); line-height: 1; }
   .st-M { color: var(--need); }
   .st-A, .st-\? { color: var(--ind-work); }
@@ -355,16 +362,16 @@
   .dir-ic { flex: none; width: 14px; color: var(--work); }
   .file-ic { flex: none; width: 14px; color: var(--dim); text-align: center; }
   /* The way up stays in reach however long the listing below it is. */
-  .dir-up { position: sticky; top: 0; z-index: 1; color: var(--dim); background: var(--termbg); border-bottom: 1px solid var(--line); }
+  .dir-up { position: sticky; top: 0; z-index: 1; color: var(--dim); background: var(--ground); border-bottom: 1px solid var(--line); }
   .search-bar { flex: none; padding: 8px 10px; border-top: 1px solid var(--line); }
   .search-bar input { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: max(16px, calc(16px * var(--ui-scale, 1))); line-height: 1.3; outline: none; }
   .search-bar input:focus { border-color: var(--work); }
   .diff-body { display: block; overflow-x: hidden; overflow-y: auto; }
   .diff-pre { margin: 0; padding: calc(var(--st) + 36px) 0 12px; font-family: var(--mono); font-size: var(--editor-font-size, 12px); line-height: var(--editor-line-height, 1.5); white-space: pre-wrap; overflow-wrap: anywhere; }
   .dl { display: block; padding: 0 12px; }
-  .dl.add { background: oklch(0.28 0.06 150 / 0.45); color: oklch(0.84 0.12 150); }
-  .dl.del { background: oklch(0.28 0.06 25 / 0.45); color: oklch(0.82 0.12 25); }
-  .dl.hunk { background: oklch(0.26 0.04 250 / 0.5); color: var(--work); }
+  .dl.add { background: oklch(from var(--shortcut-bg) l c h / 0.45); color: var(--ok-ink); }
+  .dl.del { background: oklch(from var(--err-quiet) l c h / 0.45); color: var(--err-fg); }
+  .dl.hunk { background: oklch(from var(--accent-wash) l c h / 0.5); color: var(--work); }
   .dl.meta { color: var(--dim); }
   /* Under a finger: targets of 44px, and a name shown whole instead of cut where two names still read alike. */
   @media (pointer: coarse) {

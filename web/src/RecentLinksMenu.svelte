@@ -174,9 +174,9 @@
     display: flex;
     flex-direction: column;
     border-radius: 10px;
-    border: 1px solid oklch(1 0 0 / 0.14);
-    background: oklch(0.18 0.012 250 / 0.97);
-    box-shadow: 0 10px 28px oklch(0 0 0 / 0.52);
+    border: 1px solid var(--veil);
+    background: oklch(from var(--bg) l c h / 0.97);
+    box-shadow: 0 10px 28px var(--shadow);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     overflow: hidden;
@@ -187,7 +187,7 @@
     align-items: center;
     gap: 6px;
     padding: 8px 10px;
-    border-bottom: 1px solid oklch(1 0 0 / 0.08);
+    border-bottom: 1px solid var(--veil-soft);
   }
   .search-icon {
     flex: none;
@@ -217,7 +217,7 @@
     align-items: center;
     justify-content: center;
     border-radius: 5px;
-    background: oklch(1 0 0 / 0.08);
+    background: var(--veil-soft);
     color: var(--dim);
     font-size: 11px;
   }
@@ -225,7 +225,7 @@
     flex: none;
     padding: 2px 6px;
     border-radius: 999px;
-    background: oklch(1 0 0 / 0.07);
+    background: var(--veil-soft);
     color: var(--dim);
     font-family: var(--mono);
     font-size: 11px;
@@ -253,7 +253,7 @@
     padding: 0 4px;
   }
   .chip-menu-row.active {
-    background: oklch(0.66 0.24 256 / 0.14);
+    background: oklch(from var(--ind-check) l c h / 0.14);
   }
   .chip-menu-main {
     flex: 1;
@@ -290,7 +290,7 @@
     color: var(--fg);
   }
   .row-title.is-current {
-    color: oklch(0.84 0.12 256);
+    color: var(--accent-ink);
   }
   .row-sub {
     overflow: hidden;
@@ -312,11 +312,11 @@
     color: var(--dim);
   }
   .chip-pin-btn:hover {
-    background: oklch(1 0 0 / 0.08);
+    background: var(--veil-soft);
     color: var(--fg);
   }
   .chip-pin-btn.pinned {
-    color: oklch(0.76 0.16 256);
+    color: var(--ind-check-fg);
   }
   .chip-pin-btn svg {
     width: 14px;

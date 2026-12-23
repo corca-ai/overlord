@@ -206,10 +206,10 @@ test('pace colors classify into three discrete steps: fast, on-pace, and slow', 
   assert.equal(quotaHeadroom(onPace, now), 1);
   assert.equal(quotaHeadroom(slow, now), 1.4);
   const color = quotaColors([fast, onPace, slow], now);
-  assert.equal(color(fast), 'oklch(0.60 0.085 28)');
-  assert.equal(color(onPace), 'oklch(0.56 0.008 250)');
-  assert.equal(color(slow), 'oklch(0.60 0.085 225)');
-  assert.equal(quotaColors([fast], now)(fast), 'oklch(0.60 0.085 28)');
+  assert.equal(color(fast), 'var(--headroom-low)');
+  assert.equal(color(onPace), 'var(--headroom-normal)');
+  assert.equal(color(slow), 'var(--headroom-high)');
+  assert.equal(quotaColors([fast], now)(fast), 'var(--headroom-low)');
   assert.equal(color({ ...fast, resetsAt: null }), 'var(--dim)');
   assert.equal(quotaHeadroom({ ...fast, resetsAt: now / 1000 }, now), null);
   const end = Date.UTC(2026, 2, 31) / 1000;
@@ -240,10 +240,10 @@ test('disk free space updates without new samples and clears on older peers', ()
 test('SSD fills with usage and shares quota colors according to remaining space', () => {
   const gauge = (available: number) => diskGauge({ available, total: 100 });
   assert.deepEqual(diskGauge(null), { used: 0, color: 'transparent' });
-  assert.deepEqual(gauge(0), { used: 100, color: 'oklch(0.60 0.085 28)' });
+  assert.deepEqual(gauge(0), { used: 100, color: 'var(--headroom-low)' });
   assert.deepEqual(gauge(10), { used: 90, color: gauge(0).color });
-  assert.deepEqual(gauge(20), { used: 80, color: 'oklch(0.56 0.008 250)' });
-  assert.deepEqual(gauge(25), { used: 75, color: 'oklch(0.60 0.085 225)' });
+  assert.deepEqual(gauge(20), { used: 80, color: 'var(--headroom-normal)' });
+  assert.deepEqual(gauge(25), { used: 75, color: 'var(--headroom-high)' });
   assert.deepEqual(gauge(100), { used: 0, color: gauge(25).color });
 });
 

@@ -26,7 +26,7 @@ cargo run
 
 Open **`/design`** on any running Overlord daemon — or **`http://127.0.0.1:5173/design.html`** while `npm run dev` is running — to inspect Overlord's production Svelte components rendered with inert, privacy-safe fixtures (Dashboard, Quota Bar, Spacebar Arc Menu, Markdown Preview, CodeMirror Editor, Settings Modal, Icons & Primitives).
 
-- Filter to a single panel with `?only=<id>` (e.g. `?only=dashboard`, `?only=keyboard-arc`, `?only=markdown-preview`, `?only=settings`).
+- Filter to a single panel with `?only=<id>` (e.g. `?only=dashboard-mobile`, `?only=keyboard-arc`, `?only=markdown-preview`, `?only=settings-modal`).
 - Add `&capture=1` for clean screenshot framing.
 
 ## Code Quality Gates

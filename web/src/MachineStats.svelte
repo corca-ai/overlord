@@ -29,9 +29,9 @@
     align-items: center;
     min-width: 0;
     height: calc(18px * var(--ui-scale, 1));
-    background: oklch(0.155 0.008 250);
+    background: var(--ground);
     font-family: var(--mono);
-    text-shadow: 0 1px 2px oklch(0.1 0.01 250);
+    text-shadow: 0 1px 2px oklch(from var(--ground) l c h / 0.7);
     letter-spacing: 0;
     line-height: 1;
     overflow: hidden;
@@ -40,7 +40,7 @@
     content: '';
     position: absolute;
     inset: 0;
-    box-shadow: inset 1px 1px 2px oklch(0.08 0.006 250 / 0.85), inset -1px -1px 0 oklch(0.34 0.012 250 / 0.55);
+    box-shadow: inset 1px 1px 2px var(--shadow), inset -1px -1px 0 oklch(from var(--surface-press) l c h / 0.55);
   }
   .level { position: absolute; inset: 0 auto 0 0; }
   .label { position: absolute; top: 7%; left: 3px; font-size: min(22cqi, calc(7px * var(--ui-scale, 1))); color: var(--fg-muted); }

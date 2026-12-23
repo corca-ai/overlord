@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import DesignFigure from './DesignFigure.svelte';
   import DesignLayouts from './DesignLayouts.svelte';
   import DesignTokens from './DesignTokens.svelte';
   import PaneTree from './PaneTree.svelte';
@@ -21,245 +23,243 @@
     ATLAS_ROWS,
     ATLAS_SETTINGS,
   } from './design-fixtures';
-
-  const AREAS = [
-    { id: 'desktop-workspace', label: 'Desktop Workspace' },
-    { id: 'tokens', label: 'Tokens & Type' },
-    { id: 'primitives', label: 'Primitives & Banners' },
-    { id: 'dashboard-mobile', label: 'Mobile Dashboard' },
-    { id: 'keyboard-arc', label: 'Keyboard & Arc' },
-    { id: 'html-preview', label: 'HTML Picker' },
-    { id: 'markdown-preview', label: 'Markdown' },
-    { id: 'code-editor', label: 'CodeMirror' },
-    { id: 'settings-modal', label: 'Settings' },
-    { id: 'create-modal', label: 'Create Terminal' },
-  ] as const;
+  import { CHAPTERS } from './design-manifest';
 
   const params = new URLSearchParams(location.search);
   let only = $state(params.get('only') ?? '');
+  type Theme = 'dark' | 'light';
+  const initialTheme: Theme = params.get('theme') === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset['theme'] = initialTheme;
+  let theme = $state<Theme>(initialTheme);
   const captureMode = params.get('capture') === '1';
   let atlasSettings = $state({ ...ATLAS_SETTINGS });
-  let settingsDesktop = $state(false);
   let arcHand = $state<'right' | 'left'>('right');
   let arcIndex = $state(1);
   let arcCancelled = $state(false);
   const visible = (id: string): boolean => !only || only === id;
 
+  function syncUrl(): void {
+    const query = new URLSearchParams();
+    if (only) query.set('only', only);
+    if (theme === 'light') query.set('theme', theme);
+    history.replaceState({}, '', query.size > 0 ? `?${query}` : location.pathname);
+  }
+
+  function toggleTheme(): void {
+    theme = theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset['theme'] = theme;
+    syncUrl();
+  }
+
   function focusArea(id: string): void {
     only = id;
-    const url = id ? `?only=${encodeURIComponent(id)}` : location.pathname;
-    history.replaceState({}, '', url);
+    syncUrl();
+    if (id) window.scrollTo(0, 0);
   }
+
+  // Dialog specimens grab focus on open, which would scroll the page down to them.
+  // Keep the page inert until the browser has processed autofocus for the first frame.
+  let settled = $state(false);
+  onMount(() => {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        settled = true;
+        document.getElementById(location.hash.slice(1))?.scrollIntoView();
+      }),
+    );
+  });
 
   const noop = (): void => {};
   const noopMove = (): Promise<boolean> => Promise.resolve(false);
 </script>
 
+{#snippet themeToggle()}
+  <button type="button" class="theme-switch" role="switch" aria-label="Light theme" aria-checked={theme === 'light'} onclick={toggleTheme}>
+    <span class:current={theme === 'dark'}>Dark</span>
+    <i class="track"></i>
+    <span class:current={theme === 'light'}>Light</span>
+  </button>
+{/snippet}
+
+{#snippet arcControls()}
+  <button type="button" class="atlas-btn on" onclick={() => { arcHand = arcHand === 'right' ? 'left' : 'right'; }}>{arcHand === 'right' ? 'Right thumb' : 'Left thumb'}</button>
+  <button type="button" class="atlas-btn" onclick={() => { arcIndex = (arcIndex + 1) % 3; }}>Item {arcIndex + 1}/3</button>
+  <button type="button" class="atlas-btn" class:on={arcCancelled} aria-pressed={arcCancelled} onclick={() => { arcCancelled = !arcCancelled; }}>Cancel</button>
+{/snippet}
+
+{#snippet specimen(id: string)}
+  {#if id === 'dashboard-mobile'}
+    <div class="atlas-frame phone" data-capture="dashboard-mobile">
+      <div class="atlas-stage">
+        <QuotaBar snapshots={ATLAS_QUOTAS} now={ATLAS_NOW} columns="118px repeat(4, minmax(0, 1fr))" />
+        <div class="list-divider" aria-hidden="true"></div>
+        <div class="atlas-list-scroll">
+          <PaneTree
+            rows={[...ATLAS_ROWS]}
+            peers={[...ATLAS_PEERS]}
+            knownHosts={new Set(ATLAS_PEERS.map((p) => p.name))}
+            onlineHosts={new Set(['mac-studio', 'macbook-pro'])}
+            now={ATLAS_NOW}
+            codexAccounts={{ 'mac-studio': 1 }}
+            selected="mac-studio%1"
+            busy={false}
+            onopen={noop}
+            onmove={noopMove}
+            oncreate={noop}
+          >
+            {#snippet machineStats(peer)}
+              <MachineStats now={ATLAS_NOW} metrics={ATLAS_METRICS[peer.name] ?? null} stale={peer.name === 'mac-mini'} />
+            {/snippet}
+            {#snippet machineStatus(peer)}
+              {#if peer.name === 'mac-mini'}<span>offline</span>{/if}
+            {/snippet}
+          </PaneTree>
+        </div>
+      </div>
+    </div>
+  {:else if id === 'keyboard-arc'}
+    <div class="atlas-frame phone" data-capture="keyboard-arc">
+      <div class="atlas-stage term">
+        <div class="mock-term-area" data-theme="dark">
+          <div class="mock-term-line dim">$ cargo test --release</div>
+          <div class="mock-term-line ok">test result: ok. 100 passed; 0 failed</div>
+          <div class="mock-term-line">$ _</div>
+        </div>
+        <div class="vkb-dock atlas-vkb-dim">
+          <VirtualKeyboard
+            disabled={false}
+            control={false}
+            oncontrol={noop}
+            oncopy={noop}
+            onpaste={noop}
+            onhide={noop}
+            ontext={noop}
+            onkey={noop}
+            oncompose={noop}
+          />
+        </div>
+        <VkbArcMenu geo={arcHand === 'right' ? ATLAS_ARC_GEO : ATLAS_ARC_LEFT_GEO} activeIndex={arcIndex} outOfTrack={arcCancelled} />
+      </div>
+    </div>
+  {:else if id === 'html-preview'}
+    <div class="atlas-frame phone" data-capture="html-preview">
+      <div class="atlas-stage">
+        <Preview shown={ATLAS_HTML_SHOWN} cwd="/Users/dev/projects/overlord" initialPreview={true} onclose={noop} />
+      </div>
+    </div>
+  {:else if id === 'markdown-preview'}
+    <div class="atlas-frame phone" data-capture="markdown-preview">
+      <div class="atlas-stage">
+        <Preview shown={ATLAS_MARKDOWN_SHOWN} cwd="/Users/dev/projects/overlord" initialPreview={true} onclose={noop} />
+      </div>
+    </div>
+  {:else if id === 'code-editor'}
+    <div class="atlas-frame phone" data-capture="code-editor">
+      <div class="atlas-stage">
+        <Preview shown={ATLAS_CODE_SHOWN} cwd="/Users/dev/projects/overlord" initialPreview={false} onclose={noop} />
+      </div>
+    </div>
+  {:else if id === 'settings-modal'}
+    <div class="atlas-frame phone" data-capture="settings-modal">
+      <div class="atlas-stage">
+        <SettingsModal
+          settings={atlasSettings}
+          syncNote="Synced to 3/3 hosts"
+          desktop={false}
+          onchange={(next) => { atlasSettings = next; }}
+          onclose={noop}
+        />
+      </div>
+    </div>
+  {:else if id === 'settings-desktop'}
+    <div class="atlas-frame wide" data-capture="settings-desktop">
+      <div class="atlas-stage">
+        <SettingsModal
+          settings={atlasSettings}
+          syncNote="Synced to 3/3 hosts"
+          desktop={true}
+          onchange={(next) => { atlasSettings = next; }}
+          onclose={noop}
+        />
+      </div>
+    </div>
+  {:else if id === 'create-modal'}
+    <DesignLayouts section="create-modal" />
+  {/if}
+{/snippet}
+
 <div class="atlas-page" class:solo={Boolean(only)} class:capture={captureMode}>
   {#if !only}
-    <header class="atlas-topbar">
-      <div class="atlas-title">
-        <strong>Overlord Design Atlas</strong>
-        <span>Live production components, OKLCH tokens, and desktop/mobile layouts</span>
-      </div>
-      <nav class="atlas-nav" aria-label="Atlas areas">
-        {#each AREAS as area (area.id)}
-          <a href={`?only=${area.id}`} onclick={(e) => { e.preventDefault(); focusArea(area.id); }}>{area.label}</a>
+    <nav class="atlas-index" aria-label="Atlas chapters">
+      <a class="home" href="/">← App</a>
+      {@render themeToggle()}
+      <ol>
+        {#each CHAPTERS as chapter, c (chapter.id)}
+          <li>
+            <a href={`#${chapter.id}`}><span class="atlas-num">{c + 1}</span>{chapter.title}</a>
+            {#if chapter.areas.length > 1}
+              <ol>
+                {#each chapter.areas as area (area.id)}<li><a href={`#${area.id}`}>{area.label}</a></li>{/each}
+              </ol>
+            {/if}
+          </li>
         {/each}
-        <a class="atlas-home" href="/">← App</a>
-      </nav>
-    </header>
+      </ol>
+    </nav>
   {:else if !captureMode}
     <div class="atlas-solo-bar">
-      <button type="button" onclick={() => { focusArea(''); }}>← All areas</button>
-      <span>{only}</span>
+      <button type="button" class="atlas-btn on" onclick={() => { focusArea(''); }}>← All areas</button>
+      {@render themeToggle()}
     </div>
   {/if}
 
-  <main class="atlas-grid">
-    {#if visible('desktop-workspace')}
-      <section class="atlas-section full" data-area="desktop-workspace">
-        <div class="atlas-sec-head">
-          <h2>Desktop Workspace (3-Stage Sidebar + Side-by-Side Panel)</h2>
-          {#if !only}<button type="button" onclick={() => { focusArea('desktop-workspace'); }}>Focus</button>{/if}
-        </div>
-        <DesignLayouts section="desktop-workspace" />
-      </section>
+  <main inert={!settled}>
+    {#if !only}
+      <header class="atlas-grid atlas-masthead">
+        <h1>Design Atlas</h1>
+        <p class="atlas-note">Overlord’s production components, rendered live with inert fixtures.</p>
+      </header>
     {/if}
-
-    {#if visible('tokens')}
-      <section class="atlas-section full" data-area="tokens">
-        <div class="atlas-sec-head">
-          <h2>OKLCH Color Tokens &amp; Typography</h2>
-          {#if !only}<button type="button" onclick={() => { focusArea('tokens'); }}>Focus</button>{/if}
-        </div>
-        <DesignTokens section="tokens" />
-      </section>
-    {/if}
-
-    {#if visible('primitives')}
-      <section class="atlas-section full" data-area="primitives">
-        <div class="atlas-sec-head">
-          <h2>Icons, Telemetry, FlipLine &amp; Banners</h2>
-          {#if !only}<button type="button" onclick={() => { focusArea('primitives'); }}>Focus</button>{/if}
-        </div>
-        <DesignTokens section="primitives" />
-      </section>
-    {/if}
-
-    {#if visible('dashboard-mobile')}
-      <section class="atlas-section" data-area="dashboard-mobile">
-        <div class="atlas-sec-head">
-          <h2>Dashboard (Mobile 390px)</h2>
-          {#if !only}<button type="button" onclick={() => { focusArea('dashboard-mobile'); }}>Focus</button>{/if}
-        </div>
-        <div class="phone-frame" data-capture="dashboard-mobile">
-          <div class="phone-screen">
-            <QuotaBar snapshots={ATLAS_QUOTAS} now={ATLAS_NOW} columns="118px repeat(4, minmax(0, 1fr))" />
-            <div class="list-divider" aria-hidden="true"></div>
-            <div class="atlas-list-scroll">
-              <PaneTree
-                rows={[...ATLAS_ROWS]}
-                peers={[...ATLAS_PEERS]}
-                knownHosts={new Set(ATLAS_PEERS.map((p) => p.name))}
-                onlineHosts={new Set(['mac-studio', 'macbook-pro'])}
-                now={ATLAS_NOW}
-                codexAccounts={{ 'mac-studio': 1 }}
-                selected="mac-studio%1"
-                busy={false}
-                onopen={noop}
-                onmove={noopMove}
-                oncreate={noop}
-              >
-                {#snippet machineStats(peer)}
-                  <MachineStats now={ATLAS_NOW} metrics={ATLAS_METRICS[peer.name] ?? null} stale={peer.name === 'mac-mini'} />
-                {/snippet}
-                {#snippet machineStatus(peer)}
-                  {#if peer.name === 'mac-mini'}<span>offline</span>{/if}
-                {/snippet}
-              </PaneTree>
+    {#each CHAPTERS as chapter, c (chapter.id)}
+      {#if chapter.areas.some((area) => visible(area.id))}
+        <section id={chapter.id} class="atlas-chapter">
+          {#if !only}
+            <header class="atlas-grid atlas-head">
+              <div class="atlas-title">
+                <h2><span class="atlas-num">{c + 1}</span>{chapter.title}</h2>
+                {#if chapter.section}
+                  <button type="button" class="atlas-btn" aria-label={`Focus ${chapter.title}`} onclick={() => { focusArea(chapter.areas[0]!.id); }}>Focus</button>
+                {/if}
+              </div>
+              <p class="atlas-note">{chapter.note}</p>
+            </header>
+          {/if}
+          {#if chapter.section === 'desktop-workspace'}
+            <DesignLayouts section="desktop-workspace" />
+          {:else if chapter.section}
+            <DesignTokens section={chapter.section} {theme} />
+          {:else}
+            <div class="atlas-grid">
+              {#each chapter.areas as area, a (area.id)}
+                {#if visible(area.id)}
+                  <DesignFigure
+                    id={area.id}
+                    num={`${c + 1}.${a + 1}`}
+                    title={area.label}
+                    note={area.note ?? ''}
+                    span={only && area.span ? 'full' : (area.span ?? 'module')}
+                    onfocus={only ? undefined : () => { focusArea(area.id); }}
+                    controls={area.id === 'keyboard-arc' ? arcControls : undefined}
+                  >
+                    {@render specimen(area.id)}
+                  </DesignFigure>
+                {/if}
+              {/each}
             </div>
-          </div>
-        </div>
-      </section>
-    {/if}
-
-    {#if visible('keyboard-arc')}
-      <section class="atlas-section" data-area="keyboard-arc">
-        <div class="atlas-sec-head">
-          <h2>Virtual Keyboard &amp; Spacebar Arc Menu</h2>
-          <div class="head-acts">
-            {#if !captureMode}
-              <button type="button" class:on={arcHand === 'right'} onclick={() => { arcHand = arcHand === 'right' ? 'left' : 'right'; }}>{arcHand === 'right' ? 'Right thumb' : 'Left thumb'}</button>
-              <button type="button" onclick={() => { arcIndex = (arcIndex + 1) % 3; }}>Item {arcIndex + 1}/3</button>
-              <button type="button" class:on={arcCancelled} onclick={() => { arcCancelled = !arcCancelled; }}>Cancel</button>
-            {/if}
-            {#if !only}<button type="button" onclick={() => { focusArea('keyboard-arc'); }}>Focus</button>{/if}
-          </div>
-        </div>
-        <div class="phone-frame kbd-frame" data-capture="keyboard-arc">
-          <div class="phone-screen kbd-screen">
-            <div class="mock-term-area">
-              <div class="mock-term-line dim">$ cargo test --release</div>
-              <div class="mock-term-line ok">test result: ok. 100 passed; 0 failed</div>
-              <div class="mock-term-line">$ _</div>
-            </div>
-            <div class="vkb-dock atlas-vkb-dim">
-              <VirtualKeyboard
-                disabled={false}
-                control={false}
-                oncontrol={noop}
-                oncopy={noop}
-                onpaste={noop}
-                onhide={noop}
-                ontext={noop}
-                onkey={noop}
-                oncompose={noop}
-              />
-            </div>
-            <VkbArcMenu geo={arcHand === 'right' ? ATLAS_ARC_GEO : ATLAS_ARC_LEFT_GEO} activeIndex={arcIndex} outOfTrack={arcCancelled} />
-          </div>
-        </div>
-      </section>
-    {/if}
-
-    {#if visible('html-preview')}
-      <section class="atlas-section" data-area="html-preview">
-        <div class="atlas-sec-head">
-          <h2>HTML Preview &amp; Element Picker (⌘⇧I)</h2>
-          {#if !only}<button type="button" onclick={() => { focusArea('html-preview'); }}>Focus</button>{/if}
-        </div>
-        <div class="phone-frame" data-capture="html-preview">
-          <div class="phone-screen rel-scope">
-            <Preview shown={ATLAS_HTML_SHOWN} cwd="/Users/dev/projects/overlord" initialPreview={true} onclose={noop} />
-          </div>
-        </div>
-      </section>
-    {/if}
-
-    {#if visible('markdown-preview')}
-      <section class="atlas-section" data-area="markdown-preview">
-        <div class="atlas-sec-head">
-          <h2>Markdown Preview (MathJax + Tables)</h2>
-          {#if !only}<button type="button" onclick={() => { focusArea('markdown-preview'); }}>Focus</button>{/if}
-        </div>
-        <div class="phone-frame tall" data-capture="markdown-preview">
-          <div class="phone-screen rel-scope">
-            <Preview shown={ATLAS_MARKDOWN_SHOWN} cwd="/Users/dev/projects/overlord" initialPreview={true} onclose={noop} />
-          </div>
-        </div>
-      </section>
-    {/if}
-
-    {#if visible('code-editor')}
-      <section class="atlas-section" data-area="code-editor">
-        <div class="atlas-sec-head">
-          <h2>CodeMirror 6 Editor</h2>
-          {#if !only}<button type="button" onclick={() => { focusArea('code-editor'); }}>Focus</button>{/if}
-        </div>
-        <div class="phone-frame tall" data-capture="code-editor">
-          <div class="phone-screen rel-scope">
-            <Preview shown={ATLAS_CODE_SHOWN} cwd="/Users/dev/projects/overlord" initialPreview={false} onclose={noop} />
-          </div>
-        </div>
-      </section>
-    {/if}
-
-    {#if visible('settings-modal')}
-      <section class="atlas-section" data-area="settings-modal">
-        <div class="atlas-sec-head">
-          <h2>Settings Modal</h2>
-          <div class="head-acts">
-            {#if !captureMode}
-              <button type="button" class:on={!settingsDesktop} onclick={() => { settingsDesktop = false; }}>Mobile</button>
-              <button type="button" class:on={settingsDesktop} onclick={() => { settingsDesktop = true; }}>Desktop</button>
-            {/if}
-            {#if !only}<button type="button" onclick={() => { focusArea('settings-modal'); }}>Focus</button>{/if}
-          </div>
-        </div>
-        <div class="phone-frame" data-capture="settings-modal">
-          <div class="phone-screen modal-scope">
-            <SettingsModal
-              settings={atlasSettings}
-              syncNote="Synced to 3/3 hosts"
-              desktop={settingsDesktop}
-              onchange={(next) => { atlasSettings = next; }}
-              onclose={noop}
-            />
-          </div>
-        </div>
-      </section>
-    {/if}
-
-    {#if visible('create-modal')}
-      <section class="atlas-section" data-area="create-modal">
-        <div class="atlas-sec-head">
-          <h2>Create Terminal Modal</h2>
-          {#if !only}<button type="button" onclick={() => { focusArea('create-modal'); }}>Focus</button>{/if}
-        </div>
-        <DesignLayouts section="create-modal" />
-      </section>
-    {/if}
+          {/if}
+        </section>
+      {/if}
+    {/each}
   </main>
 </div>
 
@@ -278,141 +278,200 @@
   }
   .atlas-page {
     min-height: 100dvh;
-    padding: 20px 24px 64px;
-    background: oklch(0.13 0.008 250);
+    padding: 0 var(--margin) 128px;
+    background: var(--ground);
     color: var(--fg);
     font-family: var(--mono);
   }
-  .atlas-page.solo {
-    padding: 16px;
+  main {
+    width: var(--content);
+    margin-inline: auto;
   }
-  .atlas-page.capture {
-    padding: 16px;
-    display: flex;
-    align-items: flex-start;
-    justify-content: flex-start;
-  }
-  .atlas-page.capture .atlas-sec-head,
-  .atlas-page.capture :global(.ws-controls) {
-    display: none;
-  }
-  .atlas-topbar {
+
+  /* Index: a one-line bar by default, a margin column once three units fit beside the content. */
+  .atlas-index {
     position: sticky;
     top: 0;
-    z-index: 60;
+    z-index: 300;
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 0 14px;
-    margin: -20px 0 24px;
-    background: oklch(0.13 0.008 250 / 0.92);
-    backdrop-filter: blur(8px);
+    gap: var(--gutter);
+    height: var(--bar-h);
+    margin-inline: calc(-1 * var(--margin));
+    padding-inline: calc((100% - var(--content)) / 2 + var(--margin));
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: var(--ground);
     border-bottom: 1px solid var(--line);
+    font-size: 12px;
+    line-height: 24px;
+    white-space: nowrap;
+  }
+  .atlas-index a {
+    color: var(--fg-muted);
+    text-decoration: none;
+  }
+  .atlas-index a:hover {
+    color: var(--fg);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .atlas-index ol {
+    display: flex;
+    gap: var(--gutter);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .atlas-index .atlas-num {
+    width: 2ch;
+  }
+  .atlas-index ol ol {
+    display: none;
+  }
+  @media (min-width: 1489px) {
+    .atlas-page:not(.solo) {
+      --bar-h: 0px;
+      display: grid;
+      grid-template-columns: calc(3 * var(--unit) + 2 * var(--gutter)) var(--content);
+      column-gap: var(--gutter);
+      justify-content: center;
+    }
+    .atlas-index {
+      top: 0;
+      align-self: start;
+      flex-direction: column;
+      align-items: flex-start;
+      height: auto;
+      max-height: 100dvh;
+      margin: 0;
+      padding: 72px 0 32px;
+      overflow: hidden auto;
+      background: none;
+      border: 0;
+    }
+    .atlas-index ol {
+      flex-direction: column;
+      gap: 8px;
+    }
+    .atlas-index ol ol {
+      display: flex;
+      gap: 0;
+      padding-left: 2ch;
+    }
+    .atlas-index ol ol a {
+      color: var(--dim);
+    }
+  }
+
+  .atlas-masthead {
+    align-items: last baseline;
+    padding-top: 64px;
+  }
+  h1 {
+    font-size: 56px;
+    line-height: 64px;
+    letter-spacing: -0.02em;
+  }
+  .atlas-chapter {
+    padding-top: 96px;
+    scroll-margin-top: calc(var(--bar-h) - 48px);
+  }
+  .atlas-head {
+    row-gap: 8px;
+    align-items: start;
+    margin-bottom: 40px;
+  }
+  .atlas-head h2 {
+    font-size: 24px;
+    line-height: 32px;
+  }
+  .atlas-head h2 .atlas-num {
+    width: 2ch;
+  }
+  .atlas-head .atlas-note {
+    padding-top: 4px;
   }
   .atlas-title {
     display: flex;
-    flex-direction: column;
-    gap: 3px;
+    align-items: center;
+    justify-content: space-between;
   }
-  .atlas-title strong {
-    font-size: 16px;
-  }
-  .atlas-title span {
-    font-size: 11px;
-    color: var(--dim);
-  }
-  .atlas-nav,
-  .head-acts {
+  .theme-switch {
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
-  }
-  .atlas-nav a,
-  .atlas-sec-head button,
-  .atlas-solo-bar button {
-    padding: 5px 10px;
-    border-radius: 6px;
-    background: var(--surface);
-    color: var(--fg-muted);
+    height: 24px;
+    color: var(--dim);
     font-size: 11px;
-    text-decoration: none;
+    white-space: nowrap;
   }
-  .atlas-nav a.atlas-home {
-    background: oklch(0.26 0.04 250);
-    color: var(--work);
-  }
-  .atlas-sec-head button.on {
-    background: oklch(0.32 0.06 250);
+  .theme-switch .current {
     color: var(--fg);
+  }
+  .theme-switch:focus-visible {
+    outline: 2px solid var(--work);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+  /* Neither theme is "off", so the track stays neutral and only the thumb moves. */
+  .track {
+    width: 28px;
+    height: 16px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--line-strong);
+  }
+  .track::before {
+    content: '';
+    display: block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--fg);
+    transition: transform 140ms ease;
+  }
+  [aria-checked='true'] .track::before {
+    transform: translateX(12px);
+  }
+
+  .atlas-title .atlas-btn {
+    margin-right: -8px;
+  }
+
+  .solo .atlas-chapter {
+    padding-top: 0;
   }
   .atlas-solo-bar {
     display: flex;
     align-items: center;
-    gap: 10px;
-    margin-bottom: 14px;
-    font-size: 12px;
-    color: var(--dim);
+    gap: 8px;
+    width: var(--content);
+    height: 72px;
+    margin-inline: auto;
   }
-  .atlas-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 28px;
-    align-items: flex-start;
+  .capture {
+    padding: 16px;
   }
-  .atlas-section {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .atlas-section.full {
-    flex: 1 0 100%;
-  }
-  .atlas-sec-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .atlas-sec-head h2 {
+  .capture main {
     margin: 0;
-    font-size: 13px;
-    color: var(--fg-muted);
   }
-  .phone-frame {
-    width: 390px;
-    height: 500px;
-    border-radius: 20px;
-    border: 1px solid var(--line-strong);
-    background: var(--bg);
-    overflow: hidden;
-    box-shadow: 0 18px 44px oklch(0 0 0 / 0.55);
-    transform: translateZ(0);
+  .capture :global(.atlas-caption) {
+    display: none;
   }
-  .phone-frame.tall,
-  .phone-frame.kbd-frame {
-    height: 500px;
-  }
-  .phone-screen {
-    position: relative;
-    width: 100%;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    background: var(--bg);
-  }
+
   .atlas-list-scroll {
     flex: 1;
     min-height: 0;
     overflow: auto;
     padding: 6px 0;
   }
-  .kbd-screen {
-    background: var(--termbg);
+  .atlas-stage.term {
+    background: var(--ground);
   }
   .mock-term-area {
     flex: 1;
+    background: var(--ground);
     padding: 14px 12px;
     font: 12px/1.5 var(--mono);
     color: var(--fg);
@@ -427,9 +486,10 @@
   .atlas-vkb-dim :global(.vkb-key:not(.vkb-cube-key)) {
     opacity: 0.25;
   }
-  .rel-scope,
-  .modal-scope {
-    position: relative;
-    overflow: hidden;
+  /* The dialog sizes itself to the viewport; here the frame is its viewport. */
+  .atlas-stage :global(.settings-dialog.desktop) {
+    height: 100%;
+    max-height: none;
+    max-width: 760px;
   }
 </style>

@@ -35,7 +35,7 @@
     width:18px;
     height:18px;
     border-radius:50%;
-    border:1.5px solid oklch(0.68 0.17 150 / 0.22);
+    border:1.5px solid oklch(from var(--ind-work) l c h / 0.22);
     border-top-color:var(--ind-work);
     border-right-color:var(--ind-work);
     transform:translate(-50%,-50%);
@@ -49,13 +49,13 @@
   @media (prefers-reduced-motion:reduce) {
     .agent-chip.working::before { animation:none; border-color:var(--ind-work); }
   }
-  .agent-chip.claude { color:var(--agent-claude,currentColor); }
-  .agent-chip.codex { color:var(--agent-codex,currentColor); }
-  .agent-chip.pi { color:var(--agent-pi,currentColor); }
-  .agent-chip.agy { color:var(--agent-agy,currentColor); }
+  :global(#listpane) .agent-chip.claude { color:var(--agent-claude); }
+  :global(#listpane) .agent-chip.codex { color:var(--agent-codex); }
+  :global(#listpane) .agent-chip.pi { color:var(--agent-pi); }
+  :global(#listpane) .agent-chip.agy { color:var(--agent-agy); }
   .agent-chip.shell { color:var(--dim); }
   .shell svg { vertical-align:-2px; }
   .account { position:absolute; top:-3px; right:-4px; padding:0 1px; background:var(--row-bg,var(--bg)); font:500 8px/9px var(--mono); pointer-events:none; }
   .mark { display:inline-block; width:12px; height:12px; vertical-align:-2px; background:currentColor; -webkit-mask:var(--logo) center / contain no-repeat; mask:var(--logo) center / contain no-repeat; }
-  .unknown { font-size:9px; }
+  .unknown { font-size:10px; }
 </style>

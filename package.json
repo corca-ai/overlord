@@ -8,6 +8,7 @@
     "lint": "oxlint --type-aware --deny-warnings web/src tests vite.config.ts && tsx scripts/check-cognitive-complexity.ts web/src && ./scripts/check-oklch.sh",
     "fmt": "oxfmt --write web/src tests vite.config.ts",
     "fmt:check": "oxfmt --check web/src tests vite.config.ts",
+    "check:design": "tsx scripts/check-design.ts",
     "deadcode": "knip",
     "build": "npm run check && vite build && sh -c 'gz=$(gzip -c web/dist/assets/index-*.js | wc -c); if [ \"$gz\" -gt 102400 ]; then echo \"index bundle gzip ${gz}B > 100KB\" >&2; exit 1; fi'",
     "dev": "vite --host 127.0.0.1",

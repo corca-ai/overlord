@@ -121,8 +121,8 @@
     margin: 4px 0 6px;
     padding: 8px 10px;
     border-radius: 8px;
-    border: 1px solid oklch(1 0 0 / 0.11);
-    background: oklch(0.18 0.012 250 / 0.92);
+    border: 1px solid var(--veil);
+    background: oklch(from var(--bg) l c h / 0.92);
     color: var(--fg);
     display: flex;
     flex-direction: column;
@@ -147,7 +147,7 @@
   .qd-host {
     padding: 1px 5px;
     border-radius: 4px;
-    background: oklch(1 0 0 / 0.08);
+    background: var(--veil-soft);
     color: var(--dim);
     font-size: calc(10px * var(--ui-scale, 1));
     line-height: 1.4;
@@ -165,7 +165,7 @@
     font-size: 11px;
   }
   .qd-close:hover {
-    background: oklch(1 0 0 / 0.08);
+    background: var(--veil-soft);
     color: var(--fg);
   }
   .qd-empty {
@@ -177,8 +177,8 @@
     margin: 0;
     padding: 4px 6px;
     border-radius: 5px;
-    background: oklch(0.32 0.08 25 / 0.45);
-    color: oklch(0.86 0.1 25);
+    background: oklch(from var(--err-quiet) l c h / 0.45);
+    color: var(--err-fg);
     font-size: calc(11px * var(--ui-scale, 1));
   }
   .qd-warn {
@@ -225,7 +225,7 @@
   .qd-bar {
     height: 4px;
     border-radius: 999px;
-    background: oklch(1 0 0 / 0.1);
+    background: var(--veil-soft);
     overflow: hidden;
   }
   .qd-bar-fill {
@@ -240,7 +240,7 @@
   }
   .qd-banked {
     padding-top: 6px;
-    border-top: 1px solid oklch(1 0 0 / 0.08);
+    border-top: 1px solid var(--veil-soft);
     display: flex;
     flex-direction: column;
     gap: 3px;
@@ -263,7 +263,7 @@
   }
   .qd-foot {
     padding-top: 5px;
-    border-top: 1px solid oklch(1 0 0 / 0.08);
+    border-top: 1px solid var(--veil-soft);
     display: flex;
     justify-content: space-between;
     gap: 8px;

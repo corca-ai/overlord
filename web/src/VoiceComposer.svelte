@@ -375,14 +375,14 @@
     opacity: 0.45;
   }
   .voice-btn.stop {
-    background: oklch(0.56 0.19 25);
-    border-color: oklch(0.64 0.19 25);
-    color: oklch(0.98 0 0);
+    background: var(--err-solid);
+    border-color: var(--err);
+    color: var(--on-solid);
   }
   .voice-btn.send {
-    background: oklch(0.54 0.14 250);
-    border-color: oklch(0.66 0.15 250);
-    color: var(--accent-fg);
+    background: var(--accent-solid);
+    border-color: var(--work);
+    color: var(--on-solid);
   }
   .voice-btn.close {
     width: 28px;
@@ -392,7 +392,7 @@
   .voice-input-wrap {
     position: relative;
     border-radius: 8px;
-    background: var(--surface);
+    background: var(--surface); box-shadow:var(--raised);
   }
   .voice-mirror {
     position: absolute;
@@ -411,7 +411,7 @@
     box-sizing: border-box;
   }
   .voice-ime {
-    background: oklch(0.38 0.1 250);
+    background: var(--accent-bg-press);
     color: var(--accent-fg);
     border-radius: 2px;
     text-decoration: underline;
@@ -421,7 +421,7 @@
     width: 2px;
     height: 1.15em;
     margin: 0 -1px -0.2em;
-    background: oklch(0.72 0.16 250);
+    background: var(--work);
     vertical-align: baseline;
     animation: voice-blink 1s step-end infinite;
   }
@@ -451,12 +451,12 @@
     opacity: 1;
   }
   .voice-textarea::selection {
-    background: oklch(0.54 0.14 250 / 0.35);
+    background: oklch(from var(--accent-solid) l c h / 0.35);
     color: transparent;
   }
   .voice-textarea:focus {
     outline: none;
-    border-color: oklch(0.62 0.14 250);
+    border-color: var(--accent-solid);
   }
   @keyframes voice-blink {
     0%, 50% { opacity: 1; }

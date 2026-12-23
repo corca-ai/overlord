@@ -23,7 +23,7 @@ Overlord consists of a single Rust daemon binary for macOS or Linux that embeds 
 
 - [`web/src/App.svelte`](../web/src/App.svelte) and [`web/src/Detail.svelte`](../web/src/Detail.svelte): Responsive multi-host dashboard, 3-stage desktop sidebar, mobile icon rail with cube transitions, and History API routing.
 - [`web/src/terminal.ts`](../web/src/terminal.ts) and [`web/src/VirtualKeyboard.svelte`](../web/src/VirtualKeyboard.svelte): `ghostty-web` terminal rendering, touch/swipe gesture handling, Hangul 2-bulsik composer, and spacebar arc menu.
-- [`web/src/FileDrawer.svelte`](../web/src/FileDrawer.svelte) and [`web/src/Preview.svelte`](../web/src/Preview.svelte): Project file browser, Git diff view, CodeMirror 6 editor, Markdown/MathJax/Mermaid preview, and sandboxed HTML element picker.
+- [`web/src/FileDrawer.svelte`](../web/src/FileDrawer.svelte) and [`web/src/Preview.svelte`](../web/src/Preview.svelte): Project file browser, Git diff view, CodeMirror 6 editor, Markdown/MathJax/Mermaid preview, and sandboxed HTML element picker. Beside the terminal, a full screen button grows the panel over the whole window without resizing the terminal; Escape returns it before it closes.
 - [`web/vendor/`](../web/vendor/): Vendored runtime assets (`ghostty-web`, fonts, icons) updated via `scripts/vendor-*.sh`.
 
 ## Build and deployment

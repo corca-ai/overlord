@@ -13,6 +13,7 @@
   import { attachMarkdownInspect } from './md-inspect';
   import type { EditorHandle } from './cm-editor';
   import { findPreviewerExtension, getHostCapabilities, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
+  import PanelExpand from './PanelExpand.svelte';
   import ExtPreviewFrame from './ExtPreviewFrame.svelte';
   import { fileSearch } from './route';
   interface Props {
@@ -23,6 +24,9 @@
     active?: boolean;
     vkbOpen?: boolean;
     initialPreview?: boolean | undefined;
+    full?: boolean;
+    /** Given only where the panel shares the window, so it has room to grow into. */
+    onfull?: ((full: boolean) => void) | undefined;
     onclose: () => void;
     onsave?: (path: string, content: string, expectedEtag?: string, force?: boolean) => Promise<SaveResult>;
     onreload?: (path: string) => Promise<{ text: string; etag: string }>;
@@ -34,7 +38,7 @@
     onvkbopen?: (() => void) | undefined;
     onrefocus?: (() => void) | undefined;
   }
-  let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
+  let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, full = false, onfull, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
   let copied = $state(''), previewing = $state(false), draft = $state(''), savedText = $state(''), saving = $state(false), saveState = $state('');
   let etag = $state(''), conflict = $state(false), confirmDiscard = $state(false), headerHidden = $state(false), iframeRestoring = $state(false);
   let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false, reloadNonce = $state(Date.now());
@@ -160,7 +164,7 @@
       if (document.activeElement?.id === 'terminal-input' || document.activeElement?.closest('.cm-search')) return;
       e.preventDefault();
       e.stopPropagation();
-      requestClose();
+      if (full) onfull?.(false); else requestClose();
     });
     const onInspectKey = (e: KeyboardEvent): void => {
       if (!active || !canInspect) return;
@@ -517,6 +521,7 @@
         </a>
       {/if}
     </div>
+    {#if onfull}<PanelExpand {full} {onfull} />{/if}
     <button type="button" class="icon-btn file-close" aria-label="Close" title="Close (Esc)" onclick={requestClose}>✕</button>
   </footer>
 </div>
