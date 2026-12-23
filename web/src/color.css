@@ -132,7 +132,6 @@
   --accent-fg: oklch(from var(--fg) calc(var(--pole) + (l - var(--pole)) * 1.027) calc(c * 3) h);
 
   /* The same roles at the other hues. */
-  --err-solid: oklch(from var(--accent-solid) l c var(--hue-red));
   --err-strong: oklch(from var(--accent-strong) l c var(--hue-red));
   --err-quiet: oklch(from var(--accent-bg) l c var(--hue-red));
   --err-bg: oklch(from var(--accent-wash) l c var(--hue-red) / 0.95);
@@ -142,7 +141,16 @@
   --shortcut-bg-press: oklch(from var(--accent-bg-press) l c var(--hue-green));
   --shortcut-wash: oklch(from var(--accent-wash) l c var(--hue-green));
   --shortcut-fg: oklch(from var(--accent-fg) l c var(--hue-green));
-  --ok-ink: oklch(from var(--accent-ink) l c var(--hue-green));
+
+  /* These share a hue with a signal but not its meaning, so each has a name of its own: a removed
+     line is no error, a recording is no failure, and a search match needs nobody. */
+  --added-bg: oklch(from var(--accent-bg) l c var(--hue-green));
+  --added-fg: oklch(from var(--accent-ink) l c var(--hue-green));
+  --removed-bg: oklch(from var(--accent-bg) l c var(--hue-red));
+  --removed-fg: oklch(from var(--accent-ink) l c var(--hue-red));
+  --record: oklch(from var(--work) l c var(--hue-red));
+  --record-solid: oklch(from var(--accent-solid) l c var(--hue-red));
+  --match: oklch(from var(--work) calc(l + 0.09 * var(--night)) c var(--hue-amber));
 
   /* Headroom diverges: opposite hues at equal strength around a neutral middle. */
   --headroom-low: oklch(
@@ -194,6 +202,11 @@
   --key-low: oklch(from var(--key) calc(l - 0.078) c h);
   --key-side: oklch(from var(--key) calc(l - 0.155) c h);
   --key-on-side: oklch(from var(--accent-strong) calc(l - 0.24) calc(c * 0.5) h);
+  /* The pointing stick is red because it is red rubber, not because anything failed, so it has
+     its own seed. Its shade is that rubber in shadow, and touching it catches the light. */
+  --nub: oklch(calc(0.49 + 0.05 * var(--day)) 0.16 25);
+  --nub-shade: oklch(from var(--nub) calc(l - 0.168 + 0.06 * var(--day)) calc(c * (0.46 + 0.4 * var(--day))) h);
+  --nub-lit: oklch(from var(--nub) calc(l + 0.07) c h);
   --key-return: var(--accent-bg);
   --key-return-shade: oklch(from var(--key-return) calc(l - 0.064) calc(c * 0.8) h);
   --key-return-low: oklch(from var(--key-return) calc(l - 0.103) calc(c * 0.7) h);

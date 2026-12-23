@@ -130,7 +130,7 @@ const overlordTheme = EditorView.theme({
     outline: '1px solid oklch(from var(--work) l c h / 0.5)',
   },
   '.cm-searchMatch': {
-    backgroundColor: 'oklch(from var(--need) l c h / 0.25)',
+    backgroundColor: 'oklch(from var(--match) l c h / 0.25)',
   },
   '.cm-panels': {
     backgroundColor: 'var(--bg)',
@@ -227,8 +227,8 @@ const overlordHighlight = HighlightStyle.define([
   { tag: [t.propertyName, t.attributeName], color: 'var(--syntax-property)' },
   { tag: [t.special(t.variableName), t.definition(t.variableName)], color: 'var(--syntax-property)' },
   { tag: [t.meta], color: 'var(--syntax-meta)' },
-  { tag: [t.inserted], color: 'var(--ok-ink)' },
-  { tag: [t.deleted], color: 'var(--err-fg)' },
+  { tag: [t.inserted], color: 'var(--added-fg)' },
+  { tag: [t.deleted], color: 'var(--removed-fg)' },
   { tag: [t.tagName], color: 'var(--syntax-tag)' },
   { tag: [t.heading], color: 'var(--accent-ink)', fontWeight: '700' },
   { tag: [t.link, t.url], color: 'var(--work)', textDecoration: 'underline' },

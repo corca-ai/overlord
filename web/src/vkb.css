@@ -185,7 +185,7 @@
   height: clamp(14px, 3.6cqi, 20px);
   border-radius: 50%;
   z-index: 30;
-  background: radial-gradient(circle at 35% 30%, var(--err-strong), var(--err-quiet));
+  background: radial-gradient(circle at 35% 30%, var(--nub), var(--nub-shade));
   box-shadow:
     0 1.5px 2px var(--shadow),
     0 0 0 2px var(--bg);
@@ -196,10 +196,10 @@
 }
 .vkb-nub.active,
 .vkb-nub.engaged {
-  background: radial-gradient(circle at 35% 30%, var(--err-solid), var(--err-strong));
+  background: radial-gradient(circle at 35% 30%, var(--nub-lit), var(--nub));
   box-shadow:
     0 0 0 2px var(--bg),
-    0 0 0 5px oklch(from var(--err-solid) l c h / 0.38);
+    0 0 0 5px oklch(from var(--nub-lit) l c h / 0.38);
 }
 .vkb-nub-ring {
   position: absolute;

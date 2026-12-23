@@ -369,8 +369,8 @@
   .diff-body { display: block; overflow-x: hidden; overflow-y: auto; }
   .diff-pre { margin: 0; padding: calc(var(--st) + 36px) 0 12px; font-family: var(--mono); font-size: var(--editor-font-size, 12px); line-height: var(--editor-line-height, 1.5); white-space: pre-wrap; overflow-wrap: anywhere; }
   .dl { display: block; padding: 0 12px; }
-  .dl.add { background: oklch(from var(--shortcut-bg) l c h / 0.45); color: var(--ok-ink); }
-  .dl.del { background: oklch(from var(--err-quiet) l c h / 0.45); color: var(--err-fg); }
+  .dl.add { background: oklch(from var(--added-bg) l c h / 0.45); color: var(--added-fg); }
+  .dl.del { background: oklch(from var(--removed-bg) l c h / 0.45); color: var(--removed-fg); }
   .dl.hunk { background: oklch(from var(--accent-wash) l c h / 0.5); color: var(--work); }
   .dl.meta { color: var(--dim); }
   /* Under a finger: targets of 44px, and a name shown whole instead of cut where two names still read alike. */

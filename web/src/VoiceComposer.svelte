@@ -331,7 +331,7 @@
     height: 8px;
     border-radius: 50%;
     flex: none;
-    background: var(--err);
+    background: var(--record);
     animation: voice-pulse 1.1s ease-in-out infinite;
   }
   .voice-label {
@@ -375,8 +375,8 @@
     opacity: 0.45;
   }
   .voice-btn.stop {
-    background: var(--err-solid);
-    border-color: var(--err);
+    background: var(--record-solid);
+    border-color: var(--record);
     color: var(--on-solid);
   }
   .voice-btn.send {
