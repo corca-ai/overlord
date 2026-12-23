@@ -3,11 +3,10 @@ import type { GhosttyCell, GhosttyTerminal } from 'ghostty-web';
 import type { Cell } from './protocol';
 import { cellWidth, graphemes, trimTrailingSpaces } from './ansi';
 import type { LinkSpan, ScreenRow } from './links';
+import { hexColor } from './terminal-palette';
 
 export const FONT = 'Inconsolata Nerd Font Mono';
 export const FONT_STACK = `"${FONT}", "Noto Sans Symbols 2", monospace`;
-export const THEME = { background: '#0a0c0f', foreground: '#cfd5dc', cursor: '#cfd5dc' };
-export const CONFIG = { scrollbackLimit: 0, fgColor: 0xcfd5dc, bgColor: 0x0a0c0f };
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]/g;
 export const strip = (s: string): string => s.replace(ANSI, '');
 const RULE = /^[\s─━═┄┈╌—_-]{8,}$/;
@@ -220,12 +219,13 @@ export function findFakeCursor(
   return null;
 }
 
-export function preeditBackground(cells: readonly GhosttyCell[], cols: number, x: number, y: number): string {
+/** The program's background beside the caret, or 0 for the terminal's own. */
+export function preeditBackground(cells: readonly GhosttyCell[], cols: number, x: number, y: number): number {
   const ref = x > 0 ? cells[y * cols + x - 1] : cells[y * cols + x];
   if (ref && (ref.flags & CELL_INVERSE) === 0 && (ref.bg_r || ref.bg_g || ref.bg_b)) {
-    return `rgb(${ref.bg_r}, ${ref.bg_g}, ${ref.bg_b})`;
+    return (ref.bg_r << 16) | (ref.bg_g << 8) | ref.bg_b;
   }
-  return THEME.background;
+  return 0;
 }
 
 function drawPreeditCells(
@@ -251,25 +251,26 @@ export function paintPreedit(
     span: number;
     metrics: { width: number; height: number; baseline: number };
     ratio: number;
-    background: string;
+    background: number;
+    ink: number;
     fontSize: number;
   },
 ): void {
-  const { cells, used, span, metrics, ratio, background, fontSize } = opts;
+  const { cells, used, span, metrics, ratio, background, ink, fontSize } = opts;
   // Same font, baseline, underline and caret bar as the renderer, so committed
   // text does not shift when the echoed frame replaces this overlay.
   context.scale(ratio, ratio);
   context.textBaseline = 'alphabetic';
   context.textAlign = 'left';
-  context.fillStyle = background;
+  context.fillStyle = hexColor(background);
   context.fillRect(0, 0, span * metrics.width, metrics.height);
   context.font = `${fontSize}px ${FONT_STACK}`;
-  context.fillStyle = THEME.foreground;
-  context.strokeStyle = THEME.foreground;
+  context.fillStyle = hexColor(ink);
+  context.strokeStyle = hexColor(ink);
   context.lineWidth = 1;
   drawPreeditCells(context, cells, metrics);
   if (used < span) {
-    context.fillStyle = THEME.cursor;
+    context.fillStyle = hexColor(ink);
     context.fillRect(used * metrics.width, 0, Math.max(2, Math.floor(metrics.width * 0.15)), metrics.height);
   }
 }

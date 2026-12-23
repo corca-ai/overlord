@@ -3,7 +3,12 @@
 export const THEME_CHOICES = ['system', 'light', 'dark'] as const;
 export type ThemeChoice = (typeof THEME_CHOICES)[number];
 
+/** The terminal stays dark unless this device lets it follow a light app. */
+export const TERMINAL_CHOICES = ['dark', 'light'] as const;
+export type TerminalChoice = (typeof TERMINAL_CHOICES)[number];
+
 const STORAGE_KEY = 'overlord:theme';
+const TERMINAL_KEY = 'overlord:terminal-theme';
 const SYSTEM_LIGHT = '(prefers-color-scheme: light)';
 
 export function parseThemeChoice(raw: string | null): ThemeChoice {
@@ -15,27 +20,61 @@ export function resolveTheme(choice: ThemeChoice, systemLight: boolean): 'light'
   return systemLight ? 'light' : 'dark';
 }
 
-export function loadThemeChoice(): ThemeChoice {
+export function resolveTerminal(choice: string | null, app: 'light' | 'dark'): TerminalChoice {
+  return choice === 'light' ? app : 'dark';
+}
+
+function load(key: string): string | null {
   try {
-    return parseThemeChoice(localStorage.getItem(STORAGE_KEY));
+    return localStorage.getItem(key);
   } catch {
-    return 'system';
+    return null;
   }
 }
 
-function applyTheme(choice: ThemeChoice): void {
-  document.documentElement.dataset['theme'] = resolveTheme(choice, matchMedia(SYSTEM_LIGHT).matches);
-  const chrome = getComputedStyle(document.body).backgroundColor;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', chrome);
-}
-
-export function chooseTheme(choice: ThemeChoice): void {
+function store(key: string, value: string): void {
   try {
-    localStorage.setItem(STORAGE_KEY, choice);
+    localStorage.setItem(key, value);
   } catch {
     /* localStorage unavailable */
   }
+}
+
+export const loadThemeChoice = (): ThemeChoice => parseThemeChoice(load(STORAGE_KEY));
+export const loadTerminalChoice = (): TerminalChoice => (load(TERMINAL_KEY) === 'light' ? 'light' : 'dark');
+
+/** What the terminal shows now; color.css reads the same attribute. */
+export const terminalTheme = (): TerminalChoice =>
+  document.documentElement.dataset['terminal'] === 'light' ? 'light' : 'dark';
+
+const terminalWatchers = new Set<(theme: TerminalChoice) => void>();
+export function onTerminalTheme(watcher: (theme: TerminalChoice) => void): () => void {
+  terminalWatchers.add(watcher);
+  return () => {
+    terminalWatchers.delete(watcher);
+  };
+}
+
+function applyTheme(choice: ThemeChoice): void {
+  const root = document.documentElement.dataset,
+    app = resolveTheme(choice, matchMedia(SYSTEM_LIGHT).matches),
+    before = terminalTheme();
+  root['theme'] = app;
+  root['terminal'] = resolveTerminal(load(TERMINAL_KEY), app);
+  const chrome = getComputedStyle(document.body).backgroundColor;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', chrome);
+  const after = terminalTheme();
+  if (after !== before) for (const watcher of terminalWatchers) watcher(after);
+}
+
+export function chooseTheme(choice: ThemeChoice): void {
+  store(STORAGE_KEY, choice);
   applyTheme(choice);
+}
+
+export function chooseTerminal(choice: TerminalChoice): void {
+  store(TERMINAL_KEY, choice);
+  applyTheme(loadThemeChoice());
 }
 
 /** Applies the stored choice, then keeps up with the system and with other tabs. */

@@ -280,7 +280,7 @@ button:focus-visible {
   padding: 40px 0;
   font-size: 13px;
 }
-/* The stage is dark in every theme, because agents pick their colors for a dark terminal. Its
+/* The stage takes the terminal's theme, which is dark unless this device chose otherwise. Its
    background shows between the faces while one terminal turns into the next. */
 #terminal-stage {
   position: absolute;

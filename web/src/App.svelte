@@ -5,7 +5,7 @@
   import PaneTree from './PaneTree.svelte';
   import CreateTerminal from './CreateTerminal.svelte';
   import SettingsModal from './SettingsModal.svelte';
-  import { chooseTheme, loadThemeChoice } from './theme';
+  import { chooseTerminal, chooseTheme, loadTerminalChoice, loadThemeChoice } from './theme';
   import VoiceComposer from './VoiceComposer.svelte';
   import { treeOrder, loopNeighbor, selectionDirection } from './tree-order';
   import { filePagePath, parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, syncHistory, terminalPath, type DrawerRoute, type FileRoute } from './route';
@@ -536,14 +536,14 @@
   <FilePage url={filePage.url} file={filePage.file} onopen={(file) => { if (filePage) { syncHistory(filePagePath(filePage.name, file), { file: true }); filePage = { ...filePage, file }; } }} onpreview={(preview) => { if (filePage) syncHistory(filePagePath(filePage.name, { ...filePage.file, preview }), { file: true }, true); }} onclose={() => { filePage = null; syncHistory('/', { list: true }); }} />
 {/if}
 {#if settingsOpen}
-  <SettingsModal {settings} theme={loadThemeChoice()} onthemechange={chooseTheme} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={() => { settingsOpen = false; }} />
+  <SettingsModal {settings} theme={loadThemeChoice()} onthemechange={chooseTheme} terminal={loadTerminalChoice()} onterminalchange={chooseTerminal} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={() => { settingsOpen = false; }} />
 {/if}
 {#if listVisible && moveError}
   <div id="alerts" class="connection-notice" role="status" aria-live="polite">
     <div role="alert">{moveError}</div>
   </div>
 {/if}
-<div id="terminal-stage" data-theme="dark" class:with-rail={mobileRailActive} hidden={selected === null} inert={selected === null}><div id="terminal-deck" bind:this={deck}>
+<div id="terminal-stage" data-theme="terminal" class:with-rail={mobileRailActive} hidden={selected === null} inert={selected === null}><div id="terminal-deck" bind:this={deck}>
 {#each pages as target (target.host.url + '|' + target.pane)}
   {@const isCurrent = same(target, selected)}
   {@const isTurning = turn !== null && (same(target, turn.from) || same(target, turn.target))}

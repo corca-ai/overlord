@@ -2,7 +2,7 @@
 import { ATLAS_TOKEN_GROUPS } from './design-fixtures';
 import { CHAPTERS } from './design-manifest';
 import { resolveColor } from './design-tokens';
-import { THEME } from './terminal-render';
+import { hexColor, TERMINAL_COLORS } from './terminal-palette';
 
 export interface CheckResult {
   id: string;
@@ -160,11 +160,15 @@ function checkCoverage(): CheckResult {
 
 /** The terminal paints its own canvas, so CSS can only match its background by agreement. */
 function checkTerminalMatch(): CheckResult {
-  const canvas = parseOklch(resolveColor(`oklch(from ${THEME.background} l c h)`));
-  const token = parseOklch(resolveColor('var(--ground)', 'dark'));
-  const distance = canvas && token ? oklabDistance(canvas, token) : Infinity;
-  const details = distance < JUST_NOTICEABLE / 2 ? [] : [`--ground is ${distance.toFixed(3)} from THEME.background`];
-  return { id: 'terminal-match', count: 1, details };
+  const themes = ['dark', 'light'] as const;
+  const details = themes.flatMap((theme) => {
+    const background = hexColor(TERMINAL_COLORS[theme].background);
+    const canvas = parseOklch(resolveColor(`oklch(from ${background} l c h)`));
+    const token = parseOklch(resolveColor('var(--ground)', theme));
+    const distance = canvas && token ? oklabDistance(canvas, token) : Infinity;
+    return distance < JUST_NOTICEABLE / 2 ? [] : [`${theme} --ground is ${distance.toFixed(3)} from the terminal's`];
+  });
+  return { id: 'terminal-match', count: themes.length, details };
 }
 
 function checkGrid(main: Element): CheckResult {

@@ -11,7 +11,7 @@
 </script>
 
 <!-- Labels float over the terminal, so the menu keeps the terminal's theme. -->
-<div data-theme="dark" class="vkb-arc-overlay" class:cancelled={outOfTrack} aria-hidden="true">
+<div data-theme="terminal" class="vkb-arc-overlay" class:cancelled={outOfTrack} aria-hidden="true">
   {#each geo.items as entry (entry.item.id)}
     {@const selected = !outOfTrack && activeIndex === entry.index}
     <div

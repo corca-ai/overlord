@@ -8,7 +8,7 @@
     type AppSettings,
     type TypographySettings,
   } from './settings';
-  import { THEME_CHOICES, type ThemeChoice } from './theme';
+  import { TERMINAL_CHOICES, THEME_CHOICES, type TerminalChoice, type ThemeChoice } from './theme';
   import { errorMessage } from './protocol';
   import { onEscapeCapture } from './dom-guards';
   import ExtensionsPanel from './ExtensionsPanel.svelte';
@@ -25,13 +25,15 @@
     /** The choice in force when the dialog opened. */
     theme?: ThemeChoice;
     onthemechange?: (next: ThemeChoice) => void;
+    terminal?: TerminalChoice;
+    onterminalchange?: (next: TerminalChoice) => void;
     syncNote: string;
     hosts?: readonly HostEntry[];
     desktop?: boolean;
     onchange: (next: AppSettings) => void;
     onclose: () => void;
   }
-  let { settings, theme = 'system', onthemechange, syncNote, hosts = [], desktop = false, onchange, onclose }: Props = $props();
+  let { settings, theme = 'system', onthemechange, terminal = 'dark', onterminalchange, syncNote, hosts = [], desktop = false, onchange, onclose }: Props = $props();
 
   type SectionId = 'general' | 'voice' | 'extensions';
   const SECTIONS: readonly { id: SectionId; label: string }[] = [
@@ -95,6 +97,13 @@
   function pickTheme(next: ThemeChoice): void {
     pickedTheme = next;
     onthemechange?.(next);
+  }
+
+  let pickedTerminal = $state<TerminalChoice | null>(null);
+  const currentTerminal = $derived(pickedTerminal ?? terminal);
+  function pickTerminal(next: TerminalChoice): void {
+    pickedTerminal = next;
+    onterminalchange?.(next);
   }
 
   let pushState = $state<PushState>('unsubscribed');
@@ -290,6 +299,18 @@
             </div>
           </div>
 
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-title">Terminal in light mode</span>
+              <span class="setting-sub">This device only</span>
+            </div>
+            <div class="profile-tabs theme-tabs" role="radiogroup" aria-label="Terminal in light mode">
+              {#each TERMINAL_CHOICES as choice (choice)}
+                <button type="button" role="radio" aria-checked={currentTerminal === choice} class:active={currentTerminal === choice} onclick={() => { pickTerminal(choice); }}>{choice}</button>
+              {/each}
+            </div>
+          </div>
+
           <div class="profile-tabs" role="tablist" aria-label="Device typography profile">
             <button
               type="button"
@@ -390,7 +411,7 @@
   .settings-main.desktop .settings-body { padding:18px 20px; }
   .settings-backdrop.mobile .settings-body { padding:14px calc(var(--sr) + 14px) 14px calc(var(--sl) + 14px); }
   .profile-tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:3px; border-radius:8px; background:var(--sunken); border:1px solid var(--line); }
-  .theme-tabs { flex:none; grid-template-columns:repeat(3, auto); }
+  .theme-tabs { flex:none; grid-template-columns:none; grid-auto-flow:column; }
   .theme-tabs button { padding:0 9px; text-transform:capitalize; }
   .profile-tabs button { min-height:28px; border-radius:6px; background:transparent; color:var(--dim); font-family:var(--mono); font-weight:600; font-size:calc(12px * var(--ui-scale, 1)); line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
   .profile-tabs button.active { background:var(--surface); color:var(--fg); box-shadow:inset 0 0 0 1px var(--line-strong); }

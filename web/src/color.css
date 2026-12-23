@@ -11,7 +11,8 @@
    Color adds a third rule. Emphasis brightens a color at night, but by day more distance only
    blackens it, so there emphasis is chroma. --night and --day switch those terms on. */
 :root,
-[data-theme='dark'] {
+[data-theme='dark'],
+[data-theme='terminal'] {
   color-scheme: dark;
   --day: 0;
   --pole: 0;
@@ -21,7 +22,8 @@
   --shade: 1; /* shadow strength */
 }
 [data-theme='light'],
-:root[data-theme='light'] [data-theme='app'] {
+:root[data-theme='light'] [data-theme='app'],
+:root[data-terminal='light'] [data-theme='terminal'] {
   color-scheme: light;
   --day: 1;
   --pole: 1.15; /* the ground at 0.995, plus the same 0.155 */
@@ -33,13 +35,14 @@
 
 /* Declared on every themed element, not only the root: a custom property is computed where it
    is declared, so this is what lets a region keep its own theme. A region marked 'app' returns to
-   the app's theme inside one that does not follow it. */
+   the app's theme inside one that does not follow it, and one marked 'terminal' takes the
+   terminal's, which stays dark unless this device lets it be light. */
 :root,
 [data-theme] {
   color: var(--fg);
 
-  /* Seeds: distance from the pole, chroma, hue. In dark mode --ground must match THEME.background
-     in terminal-render.ts, which paints a canvas. */
+  /* Seeds: distance from the pole, chroma, hue. --ground must match the backgrounds in
+     terminal-palette.ts, which paint a canvas. */
   --night: calc(1 - var(--day));
   --ink-way: calc(1 - 2 * var(--day)); /* which way ink runs from the pole */
   --ground: oklch(calc(var(--pole) + var(--ink-way) * 0.155) calc(0.008 * var(--tint)) 250);

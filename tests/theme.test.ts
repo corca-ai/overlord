@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { parseThemeChoice, resolveTheme } from '../web/src/theme';
+import { parseThemeChoice, resolveTerminal, resolveTheme } from '../web/src/theme';
 
 test('an unset or unknown choice follows the system', () => {
   assert.equal(parseThemeChoice(null), 'system');
@@ -11,6 +11,12 @@ test('an unset or unknown choice follows the system', () => {
   assert.equal(resolveTheme('system', true), 'light');
   assert.equal(resolveTheme('system', false), 'dark');
   assert.equal(resolveTheme('dark', true), 'dark');
+});
+
+test('the terminal is light only when chosen and the app is light', () => {
+  assert.equal(resolveTerminal(null, 'light'), 'dark');
+  assert.equal(resolveTerminal('light', 'light'), 'light');
+  assert.equal(resolveTerminal('light', 'dark'), 'dark');
 });
 
 test('the inline script in index.html resolves every case as theme.ts does', () => {

@@ -6,10 +6,8 @@ import type { Cell, Size, Snapshot } from './protocol';
 import { findLinks, hyperlinkRows, hyperlinkSpans, linkAt } from './links';
 import type { Link, LinkSpan, ScreenRow } from './links';
 import {
-  CONFIG,
   FONT,
   FONT_STACK,
-  THEME,
   canReusePainted,
   changedStrips,
   findFakeCursor,
@@ -26,6 +24,8 @@ import {
   type Painted,
   type PreeditCell,
 } from './terminal-render';
+import { paintedCells, preeditColors, rendererTheme, terminalConfig, type TerminalTheme } from './terminal-palette';
+import { onTerminalTheme, terminalTheme } from './theme';
 export { strip };
 const fontReady = Promise.all(
   [
@@ -84,6 +84,19 @@ export class SnapshotView {
   private lastCanvasTop = '';
   private fontSize = 12;
   private lineHeight = 1;
+  private theme = terminalTheme();
+  private stopTheme: () => void = () => undefined;
+  // Default colors are baked into the WASM cells, so a new theme needs the frame written again.
+  private readonly retheme = (theme: TerminalTheme): void => {
+    this.theme = theme;
+    this.renderer.setTheme(rendererTheme(theme));
+    this.buffer?.free();
+    this.buffer = null;
+    if (!this.physical) return;
+    this.writeSnapshot(this.physical, this.lastCols, this.lastReflow);
+    this.painted = null;
+    this.draw();
+  };
   private readonly scroll = (): void => {
     if (!this.frame)
       this.frame = requestAnimationFrame(() => {
@@ -130,11 +143,12 @@ export class SnapshotView {
     this.renderer = new CanvasRenderer(dom.canvas, {
       fontSize: this.fontSize,
       fontFamily: FONT_STACK,
-      theme: THEME,
+      theme: rendererTheme(this.theme),
       cursorBlink: false,
       cursorStyle: 'bar',
     });
     this.applyLineHeight();
+    this.stopTheme = onTerminalTheme(this.retheme);
     dom.box.addEventListener('scroll', this.scroll, { passive: true });
     document.addEventListener('visibilitychange', this.invalidate);
     window.addEventListener('pageshow', this.invalidate);
@@ -192,7 +206,7 @@ export class SnapshotView {
       this.buffer = null;
       this.bufCols = 0;
       this.bufRows = 0;
-      this.buffer = this.ghostty.createTerminal(cols, targetRows, CONFIG);
+      this.buffer = this.ghostty.createTerminal(cols, targetRows, terminalConfig(this.theme));
       this.bufCols = cols;
       this.bufRows = targetRows;
     }
@@ -345,7 +359,7 @@ export class SnapshotView {
       span,
       metrics,
       ratio,
-      background: preeditBackground(this.cells, this.cols, layout.x, layout.y),
+      ...preeditColors(this.theme, preeditBackground(this.cells, this.cols, layout.x, layout.y)),
       fontSize: this.fontSize,
     });
     overlay.style.display = 'block';
@@ -434,8 +448,7 @@ export class SnapshotView {
         {
           getDimensions: () => ({ cols, rows }),
           getCursor: () => caret,
-          getLine: (row) =>
-            rowCache[row] ?? (rowCache[row] = cells.slice((y + row) * this.cols + x, (y + row) * this.cols + x + cols)),
+          getLine: (row) => (rowCache[row] ??= paintedCells(this.theme, cells, (y + row) * this.cols + x, cols)),
           getGraphemeString: (row, col) =>
             graphemes.get((y + row) * this.cols + x + col) ?? buffer.getGraphemeString(y + row, x + col),
           isRowDirty: (row) => row >= first && row <= last,
@@ -472,6 +485,7 @@ export class SnapshotView {
     this.painted = next;
   }
   dispose(): void {
+    this.stopTheme();
     cancelAnimationFrame(this.frame);
     this.box.removeEventListener('scroll', this.scroll);
     document.removeEventListener('visibilitychange', this.invalidate);
