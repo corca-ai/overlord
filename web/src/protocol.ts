@@ -284,7 +284,7 @@ export async function responseJSON(r: Response): Promise<unknown> {
   }
   throw new ApiError(r.status, message || `HTTP ${r.status}`);
 }
-export async function api(url: string, path: string, options: RequestInit = {}): Promise<unknown> {
+export async function api(url: string, path: string, options: RequestInit = {}, limit = 6000): Promise<unknown> {
   const ctl = new AbortController();
   const caller = options.signal;
   let timedOut = false;
@@ -296,7 +296,7 @@ export async function api(url: string, path: string, options: RequestInit = {}):
   const timer = setTimeout(() => {
     timedOut = true;
     ctl.abort();
-  }, 6000);
+  }, limit);
   try {
     return await responseJSON(await fetch(url + path, { ...options, signal: ctl.signal }));
   } catch (e) {

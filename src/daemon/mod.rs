@@ -4,6 +4,7 @@ mod assets;
 mod ext_api;
 mod files_api;
 mod http_util;
+mod images;
 mod input;
 mod peer;
 mod routes;

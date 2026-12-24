@@ -282,6 +282,21 @@ fn typed_text_and_keys_reach_the_pane() {
 }
 
 #[test]
+fn a_pasted_image_becomes_a_file_of_this_host() {
+    let daemon = Daemon::new();
+    let saved = daemon.post_text("/api/image", "GIF89a...".into()).json();
+    let path = saved["path"].as_str().unwrap();
+    assert!(path.ends_with(".gif"), "{path}");
+    assert_eq!(std::fs::read(path).unwrap(), b"GIF89a...");
+    assert_eq!(
+        daemon.post_text("/api/image", "#!/bin/sh".into()).error(),
+        (415, "not a PNG, JPEG, GIF, or WebP image".into())
+    );
+    let bare = request(Method::Post, "/api/image", &[("Host", "localhost:7377")], "GIF89a");
+    assert_eq!(daemon.ask(bare).status, 403);
+}
+
+#[test]
 fn a_repeated_request_types_once() {
     let daemon = Daemon::new();
     for _ in 0..2 {

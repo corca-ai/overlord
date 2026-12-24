@@ -6,7 +6,10 @@ import { Page, pause, until, type PageOptions } from './page/page';
 
 let page: Page;
 let mac: FakeHost;
-afterEach(() => page.close());
+afterEach(async () => {
+  clipboard.image = null;
+  await page.close();
+});
 
 /** The terminal of the pane `%1`, once it shows the pane. */
 async function open(more: Partial<PageOptions> = {}): Promise<void> {
@@ -138,6 +141,51 @@ test('the clipboard is pasted into the pane', async () => {
   await page.click('Paste clipboard');
   await page.tap('Paste clipboard');
   await until('the text', () => mac.typed('%1').includes('two\nlines'));
+});
+
+const SAVED = '/tmp/overlord-501/paste-1.png';
+
+test('a pasted image goes to the host, and its path to the pane as one paste', async () => {
+  await open();
+  mac.answers['/api/image'] = () => ({ path: SAVED });
+  clipboard.image = new Blob(['picture'], { type: 'image/png' });
+  await page.tap('Paste clipboard');
+  await until('the path', () => mac.typed('%1') === `${SAVED} `);
+  assert.deepEqual(mac.sent('/api/image'), [{ type: 'image/png', size: 7 }]);
+  assert.notEqual(mac.sent('/api/keys')[0]!['raw'], true, 'agents attach a pasted path, not a typed one');
+  await until('no notice left', () => !page.terminal()!.textContent.includes('Sending the image'));
+});
+
+test('a reader who has moved on still gets the image into the pane it was pasted in', async () => {
+  await open();
+  let arrive = (): void => undefined;
+  const slow = new Promise<void>((resolve) => (arrive = resolve));
+  const network = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input).endsWith('/api/image')) await slow;
+    return network(input, init);
+  };
+  try {
+    mac.answers['/api/image'] = () => ({ path: SAVED });
+    clipboard.image = new Blob(['picture'], { type: 'image/png' });
+    await page.tap('Paste clipboard');
+    await until('the notice', () => page.terminal()!.textContent.includes('Sending the image'));
+    history.back();
+    await until('the list', () => !page.terminal());
+    arrive();
+    await until('the path', () => mac.typed('%1') === `${SAVED} `);
+  } finally {
+    globalThis.fetch = network;
+  }
+});
+
+test('an image the host refuses is not lost in silence', async () => {
+  await open();
+  mac.answers['/api/image'] = () => new Refusal(415, 'not a PNG');
+  clipboard.image = new Blob(['picture'], { type: 'image/tiff' });
+  await page.tap('Paste clipboard');
+  await until('the reason', () => page.terminal()!.textContent.includes('Image not sent: not a PNG'));
+  assert.equal(mac.typed('%1'), '');
 });
 
 test('at a desk the terminal has the keyboard and lies beside the list', async () => {

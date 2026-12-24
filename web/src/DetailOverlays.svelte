@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { LinkMenu } from './links';
+  import { pasted, type Clip } from './clipboard-paste';
   import CloseIcon from './CloseIcon.svelte';
   import { onEscapeCapture } from './dom-guards';
   import { copyLabel, type CopyNote } from './terminal-copy';
@@ -12,7 +13,7 @@
     oncloselinkmenu: () => void;
     onclosepaste: () => void;
     onpasteclipboard: () => void;
-    onpastetext: (text: string) => void;
+    onpasted: (clip: Clip) => void;
   }
 
   let {
@@ -23,7 +24,7 @@
     oncloselinkmenu,
     onclosepaste,
     onpasteclipboard,
-    onpastetext,
+    onpasted,
   }: Props = $props();
 
   let copied = $state<'' | 'done' | 'failed'>('');
@@ -96,10 +97,10 @@
     <!-- Only for the system's own Paste. No keyboard is of use here, and `inputmode` keeps typing for the terminal. -->
     <input type="text" class="paste-input" inputmode="none" placeholder="or tap & paste here" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck={false}
       onpaste={(e) => {
-        const value = e.clipboardData?.getData('text/plain') ?? '';
+        const clip = pasted(e.clipboardData);
         e.preventDefault();
         onclosepaste();
-        if (value) onpastetext(value);
+        onpasted(clip);
       }} />
     <button type="button" class="paste-close" aria-label="Close" onclick={onclosepaste}><CloseIcon /></button>
   </div>

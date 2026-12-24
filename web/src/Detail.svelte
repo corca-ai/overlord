@@ -11,6 +11,7 @@
   import DetailToolbar from './DetailToolbar.svelte';
   import RecentLinksRail from './RecentLinksRail.svelte';
   import { terminalInput, type SendResult, type TerminalCommand } from './terminal-input';
+  import { readClipboard, uploadImage, type Clip } from './clipboard-paste';
   import { awaitingEcho } from './ansi';
   import { KnownFiles, ScreenLinks } from './file-links.svelte.ts';
   import { FilePanel } from './file-panel.svelte.ts';
@@ -243,12 +244,31 @@
     autoFocused = true;
     requestAnimationFrame(focusDesktop);
   });
+  function takeClip(clip: Clip): void {
+    if (typeof clip === 'string') keyboard?.text(clip);
+    else void sendImage(clip);
+  }
+  /** Pastes the path of the image on the host, which agents attach as the image itself. */
+  async function sendImage(image: Blob): Promise<void> {
+    const to = { url, pane };
+    setMessage('Sending the image…');
+    try {
+      // The space keeps what is typed next, or a second image, apart from the path.
+      const text = (await uploadImage(to.url, image)) + ' ';
+      // The reader may have moved on meanwhile; the image still belongs to this pane.
+      if (mounted && watcher && keyboard) keyboard.insert(text);
+      else await api(to.url, '/api/keys', { method: 'POST', headers, body: JSON.stringify({ pane: to.pane, text }) });
+      if (mounted) setMessage('');
+    } catch (e) {
+      if (mounted) setMessage(`Image not sent: ${errorMessage(e)}`);
+    }
+  }
   async function pasteClipboard(fromSheet = false): Promise<void> {
     onvkbflush?.();
     try {
-      const value = await navigator.clipboard.readText();
+      const clip = await readClipboard();
       pasteSheet = false;
-      if (value) keyboard?.text(value);
+      takeClip(clip);
     } catch {
       if (fromSheet) setMessage('Tap the box and paste directly');
       else pasteSheet = true;
@@ -259,6 +279,7 @@
       enabled: () => mounted && present && visible && !preview && watcher !== null,
       send, control: () => control || vkbControl, releaseControl: () => { control = false; onvkbcontrol?.(false); },
       focus: (focused) => { composing = focused; if (!focused) unechoed = ''; },
+      image: (image) => { void sendImage(image); },
       onQueue: (count) => { queued = count; },
       composition: (text, sent = '') => {
         compositionText = text;
@@ -413,7 +434,7 @@
   {#if !virtualKeyboard}
     <DetailToolbar {enabled} {preview} copyMode={snapshot?.mode === 'copy-mode'} live={status === 'live'} {control} {textarea} shifted={() => keyboard?.shifted() ?? false} {onback} onfollow={() => { controller?.follow(); }} ontext={() => { void panel.showScreenText(); }} onpaste={() => { void pasteClipboard(); }} ontogglecontrol={() => { control = !control; }} onkey={(k) => keyboard?.key(k) ?? Promise.resolve(false)} {onvkbflush} />
   {/if}
-  <DetailOverlays linkMenu={links.menu} {copyNote} oncopy={copier.accept} {pasteSheet} oncloselinkmenu={links.close} onclosepaste={() => { pasteSheet = false; }} onpasteclipboard={() => { void pasteClipboard(true); }} onpastetext={(value) => { keyboard?.text(value); }} />
+  <DetailOverlays linkMenu={links.menu} {copyNote} oncopy={copier.accept} {pasteSheet} oncloselinkmenu={links.close} onclosepaste={() => { pasteSheet = false; }} onpasteclipboard={() => { void pasteClipboard(true); }} onpasted={takeClip} />
   </div>
   {#if sidePanelOpen}<button type="button" class="right-split-handle" aria-label="Resize side panel" title="Drag to resize, double-click to reset" use:bindRightSplit ondblclick={resetRightSplit}></button>{/if}
   {#if hasSideContent}
