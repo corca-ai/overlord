@@ -46,7 +46,7 @@ CI and the pre-commit hook enforce the following limits:
 | CSS | `scripts/check-oklch.sh`, `scripts/check-shape.sh` | OKLCH colors only (no hex/`rgb`/`hsl`); corners and transitions from `shape.css` |
 | Dead code | `npm run deadcode` (`knip`) | 0 unused files/exports |
 | Bundle size | `npm run build` | Main JS bundle `<= 100 KB` gzipped |
-| Rust | `cargo clippy --all-targets -- -D warnings`, `cargo deny` | `<= 30` lines/fn, `<= 5` args, `<= 500` code lines/file (`tokei`), 0 `unwrap`/`expect`/`panic` |
+| Rust | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo deny` | `<= 30` lines/fn, `<= 5` args, `<= 500` code lines/file (`tokei`), 0 `unwrap`/`expect`/`panic` |
 | Shell | `shellcheck scripts/*.sh .githooks/*` | 0 warnings |
 
 ## Verification Before Opening a PR
@@ -62,6 +62,6 @@ npm run build
 ./scripts/check-shape.sh
 
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```

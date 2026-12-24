@@ -7,7 +7,7 @@ Overlord is a mobile-first web dashboard for monitoring and controlling terminal
 - **Non-obvious constraints**: OKLCH-only CSS colors (no Tailwind, no hex/`rgb`/`hsl`); zero `unwrap`/`expect`/`panic` in Rust production code; strict function/file length and cognitive complexity limits enforced by `.githooks/pre-commit` and CI.
 - **Verification**:
   - Frontend: `npm run check && npm run lint && npm run fmt:check && npm run deadcode && npm test && npm run build`
-  - Rust: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
+  - Rust: `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
   - Docs: `awiki lint -root docs/`
 
 ## Documents

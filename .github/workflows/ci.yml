@@ -44,7 +44,7 @@ jobs:
           python3 -c '
           import pathlib, re, sys
           bad = []
-          for p in sorted(pathlib.Path("src").rglob("*.rs")):
+          for p in sorted(p for d in ("src", "crates") for p in pathlib.Path(d).rglob("*.rs")):
               text = re.sub(r"/\*.*?\*/", "", p.read_text(), flags=re.S)
               code = sum(1 for l in text.splitlines() if (s := l.strip()) and not s.startswith("//"))
               if code > 500:
@@ -89,6 +89,10 @@ jobs:
       - name: Frontend unit tests with coverage
         run: npm run test:coverage
 
+      # The one check that needs a browser: only a browser lays a page out.
+      - name: Design Atlas layout check
+        run: npm run check:design
+
   rust:
     strategy:
       fail-fast: false
@@ -109,8 +113,26 @@ jobs:
           mkdir -p web/dist/assets
           touch web/dist/index.html
 
+      # The model of tmux the tests use is compared with this one.
+      - name: Install tmux
+        run: ${{ runner.os == 'macOS' && 'brew install tmux' || 'sudo apt-get update && sudo apt-get install -y tmux' }}
+
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Rust unit tests
-        run: cargo test
+        if: runner.os == 'macOS'
+        env:
+          OVERLORD_REQUIRE_TMUX: 1
+        run: cargo test --workspace
+
+      - uses: taiki-e/install-action@v2
+        if: runner.os == 'Linux'
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Rust unit tests with coverage
+        if: runner.os == 'Linux'
+        env:
+          OVERLORD_REQUIRE_TMUX: 1
+        run: cargo llvm-cov --workspace --summary-only --fail-under-lines 77

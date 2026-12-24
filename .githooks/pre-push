@@ -3,7 +3,7 @@
 set -eu
 
 echo "pre-push: running Rust tests..." >&2
-cargo test --quiet
+cargo test --workspace --quiet
 
 echo "pre-push: running frontend tests..." >&2
 ./node_modules/.bin/tsx --test tests/*.test.ts
