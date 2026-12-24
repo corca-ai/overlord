@@ -82,7 +82,7 @@ unsafe extern "C" fn write_cb(ptr: *const c_char, size: usize, nmemb: usize, use
     if buf.len().saturating_add(total) > MAX_BODY {
         return 0;
     }
-    let slice = unsafe { std::slice::from_raw_parts(ptr as *const u8, total) };
+    let slice = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), total) };
     buf.extend_from_slice(slice);
     total
 }
@@ -180,3 +180,7 @@ impl Drop for HttpClient {
         unsafe { curl_easy_cleanup(self.handle) };
     }
 }
+
+#[cfg(test)]
+#[path = "push_http_tests.rs"]
+mod tests;

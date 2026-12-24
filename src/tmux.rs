@@ -1,9 +1,14 @@
 //! Thin wrappers around the tmux CLI. Called only on demand (a browser request).
 
+#[cfg(not(test))]
 use std::io::Write;
+#[cfg(not(test))]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+#[cfg(test)]
+pub(crate) mod fake;
 
 pub struct Pane {
     pub id: String,
@@ -18,6 +23,17 @@ pub struct Pane {
     pub window_name: String,
     pub title: String,
     pub bell: u64,
+}
+
+/// A tmux client that stays: in tests only one of the test's own server.
+#[cfg(not(test))]
+pub(crate) fn client() -> std::process::Command {
+    Command::new(tmux_bin())
+}
+
+#[cfg(test)]
+pub(crate) fn client() -> std::process::Command {
+    fake::client()
 }
 
 pub(crate) fn tmux_bin() -> &'static str {
@@ -35,6 +51,12 @@ pub(crate) fn tmux_bin() -> &'static str {
     })
 }
 
+#[cfg(test)]
+pub(crate) fn run(args: &[&str]) -> Result<String, String> {
+    fake::answer(args)
+}
+
+#[cfg(not(test))]
 pub(crate) fn run(args: &[&str]) -> Result<String, String> {
     // -u: a launchd or systemd service has no UTF-8 locale; without it tmux rewrites tabs/non-ASCII to '_'.
     let out = Command::new(tmux_bin())
@@ -258,16 +280,15 @@ pub fn capture(pane: &str, lines: usize, ansi: bool) -> Result<Screen, String> {
     })
 }
 
-/// Paste text (bracketed paste when the app enabled it) into a pane.
-pub fn paste(pane: &str, text: &str) -> Result<(), String> {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let buf = format!(
-        "overlord-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    );
+#[cfg(test)]
+fn load_buffer(buf: &str, text: &str) -> Result<(), String> {
+    fake::answer(&["load-buffer", "-b", buf, text]).map(|_| ())
+}
+
+#[cfg(not(test))]
+fn load_buffer(buf: &str, text: &str) -> Result<(), String> {
     let mut child = Command::new(tmux_bin())
-        .args(["-u", "load-buffer", "-b", &buf, "-"])
+        .args(["-u", "load-buffer", "-b", buf, "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -283,7 +304,18 @@ pub fn paste(pane: &str, text: &str) -> Result<(), String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
-    written.map_err(|e| e.to_string())?;
+    written.map_err(|e| e.to_string())
+}
+
+/// Paste text (bracketed paste when the app enabled it) into a pane.
+pub fn paste(pane: &str, text: &str) -> Result<(), String> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let buf = format!(
+        "overlord-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    load_buffer(&buf, text)?;
     let pasted = run(&["paste-buffer", "-p", "-d", "-b", &buf, "-t", pane]).map(|_| ());
     // `-d` deletes only after a successful paste; never leave the text in a named buffer.
     if pasted.is_err() {

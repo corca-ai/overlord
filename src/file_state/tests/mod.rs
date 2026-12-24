@@ -2,6 +2,7 @@ mod activity;
 mod links;
 mod parsing;
 mod recovery;
+mod scan;
 mod subagents;
 mod timing;
 

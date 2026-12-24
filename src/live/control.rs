@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -70,7 +70,7 @@ pub(super) struct Control {
 
 impl Control {
     fn spawn_control(session: &str) -> io::Result<Child> {
-        Command::new(tmux::tmux_bin())
+        tmux::client()
             .args(["-u", "-C", "attach-session", "-E", "-f", "ignore-size", "-t", session])
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")

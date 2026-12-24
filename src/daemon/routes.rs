@@ -37,7 +37,7 @@ struct MoveReq {
     mode: String,
 }
 
-fn prepare_live(url: &str) -> Result<(live::Target, live::Slot), Resp> {
+pub(super) fn prepare_live(url: &str) -> Result<(live::Target, live::Slot), Resp> {
     let q = query(url);
     let pane = q.get("pane").ok_or_else(|| err(400, "pane required"))?;
     let pane = requested_panes(&[pane]).pop().ok_or_else(|| err(404, "unknown pane"))?;
@@ -127,7 +127,11 @@ impl Http {
         )
     }
 
-    fn try_respond_file(&self, req: &Request, allowed_origin: Option<&str>) -> Option<Response<std::fs::File>> {
+    pub(super) fn try_respond_file(
+        &self,
+        req: &Request,
+        allowed_origin: Option<&str>,
+    ) -> Option<Response<std::fs::File>> {
         if req.method() != &Method::Get || req.url().split('?').next() != Some("/api/file") {
             return None;
         }
@@ -155,16 +159,33 @@ impl Http {
         }
     }
 
-    pub(super) fn handle(&self, mut req: Request) {
-        let origin = header(&req, "Origin").map(str::to_string);
+    /// The origin the answer may be read from, and why there will be none, if there won't.
+    pub(super) fn admit(&self, req: &Request) -> (Option<String>, Option<Resp>) {
+        let origin = header(req, "Origin").map(str::to_string);
         let allowed_origin = origin
             .as_ref()
             .filter(|o| self.allowed_origins.contains(&o.to_ascii_lowercase()))
             .cloned();
         let refusal = self
-            .peer_refusal(&req)
+            .peer_refusal(req)
             .map(|reason| err(403, reason))
-            .or_else(|| self.check_access(&req, origin.as_deref(), allowed_origin.as_deref()));
+            .or_else(|| self.check_access(req, origin.as_deref(), allowed_origin.as_deref()));
+        (allowed_origin, refusal)
+    }
+
+    /// The whole answer to a request that needs neither a live stream nor a file handle.
+    pub(super) fn answer(&self, req: &mut Request, allowed_origin: Option<&str>, refusal: Option<Resp>) -> Resp {
+        let mut resp = refusal.unwrap_or_else(|| self.route(req));
+        let path = req.url().split('?').next().unwrap_or("");
+        Self::finalize_resp(&mut resp, path, allowed_origin);
+        if crate::gzip::accepted(req) {
+            resp = gzip_text(resp);
+        }
+        resp
+    }
+
+    pub(super) fn handle(&self, mut req: Request) {
+        let (allowed_origin, refusal) = self.admit(&req);
         if refusal.is_none() && req.method() == &Method::Get && req.url().split('?').next() == Some("/api/live") {
             self.start_live(req, allowed_origin);
             return;
@@ -175,12 +196,7 @@ impl Http {
             let _ = req.respond(file_resp);
             return;
         }
-        let mut resp = refusal.unwrap_or_else(|| self.route(&mut req));
-        let path = req.url().split('?').next().unwrap_or("");
-        Self::finalize_resp(&mut resp, path, allowed_origin.as_deref());
-        if crate::gzip::accepted(&req) {
-            resp = gzip_text(resp);
-        }
+        let resp = self.answer(&mut req, allowed_origin.as_deref(), refusal);
         let _ = req.respond(resp);
     }
 

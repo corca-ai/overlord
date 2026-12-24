@@ -5,6 +5,8 @@ mod layout;
 mod registry;
 mod resize;
 mod restore;
+#[cfg(test)]
+mod tests;
 
 pub use layout::{Create, create, move_pane};
 pub use registry::{Viewer, is_active, target};

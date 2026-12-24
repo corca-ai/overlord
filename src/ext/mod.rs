@@ -14,8 +14,14 @@ use overlord_core::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
+#[cfg(test)]
+pub fn config_root() -> PathBuf {
+    crate::state_file("config")
+}
+
+#[cfg(not(test))]
 pub fn config_root() -> PathBuf {
     if let Some(dir) = std::env::var_os("OVERLORD_CONFIG_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir);
@@ -91,8 +97,6 @@ pub struct Registry {
     external: Vec<LoadedExtension>,
 }
 
-static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
-
 impl Registry {
     fn load() -> Self {
         let cfg = load_extensions_config(&extensions_config_path());
@@ -140,7 +144,15 @@ impl Registry {
     }
 }
 
+#[cfg(test)]
 fn registry() -> &'static Mutex<Registry> {
+    thread_local!(static REGISTRY: &'static Mutex<Registry> = Box::leak(Box::new(Mutex::new(Registry::load()))));
+    REGISTRY.with(|r| *r)
+}
+
+#[cfg(not(test))]
+fn registry() -> &'static Mutex<Registry> {
+    static REGISTRY: std::sync::OnceLock<Mutex<Registry>> = std::sync::OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(Registry::load()))
 }
 
@@ -419,3 +431,6 @@ pub fn check_static_dir(dir: &Path) -> Result<(ExtensionManifest, Vec<String>), 
     }
     Ok((manifest, missing))
 }
+
+#[cfg(test)]
+mod tests;

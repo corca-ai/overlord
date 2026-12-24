@@ -3,7 +3,7 @@ use crate::{live::Target, tmux};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use super::geometry::Geometry;
 use super::restore::restore;
@@ -32,8 +32,15 @@ pub(super) struct Registry {
     pub(super) watcher_running: bool,
 }
 
+#[cfg(test)]
 pub(super) fn registry() -> &'static Mutex<Registry> {
-    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    thread_local!(static REGISTRY: &'static Mutex<Registry> = Box::leak(Box::default()));
+    REGISTRY.with(|r| *r)
+}
+
+#[cfg(not(test))]
+pub(super) fn registry() -> &'static Mutex<Registry> {
+    static REGISTRY: std::sync::OnceLock<Mutex<Registry>> = std::sync::OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(Registry::default()))
 }
 
@@ -213,7 +220,7 @@ fn client_activities() -> HashMap<String, (u64, String)> {
     map
 }
 
-fn detect_active_sessions(seen: &mut HashMap<String, (u64, String)>) -> HashSet<String> {
+pub(super) fn detect_active_sessions(seen: &mut HashMap<String, (u64, String)>) -> HashSet<String> {
     let now = client_activities();
     let mut active = HashSet::new();
     for (name, (ts, session)) in &now {
@@ -225,7 +232,7 @@ fn detect_active_sessions(seen: &mut HashMap<String, (u64, String)>) -> HashSet<
     active
 }
 
-fn handle_desktop_takeover(active_sessions: &HashSet<String>) -> bool {
+pub(super) fn handle_desktop_takeover(active_sessions: &HashSet<String>) -> bool {
     let mut r = lock(registry());
     let keys: Vec<_> = r
         .windows
@@ -257,7 +264,7 @@ fn expire_idle_sticky_leases(r: &mut Registry) {
     reclaim_leases(r, stale, "viewport sticky timeout", true);
 }
 
-fn watcher_tick(no_clients: bool) -> Option<u64> {
+pub(super) fn watcher_tick(no_clients: bool) -> Option<u64> {
     let mut r = lock(registry());
     if r.viewers.is_empty() {
         expire_idle_sticky_leases(&mut r);
