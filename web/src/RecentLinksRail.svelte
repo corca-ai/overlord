@@ -32,7 +32,7 @@
 
   let railEl = $state<HTMLDivElement | null>(null);
   let freshKeys = $state<Set<string>>(new Set());
-  let pinnedLinks = $state<RecentLink[]>([]);
+  let pinnedLinks = $state<RecentLink[]>(untrack(() => loadPinnedLinks(scopeKey)));
   let menuOpen = $state(false);
   let dragVisual = $state<DragVisual | null>(null);
   let ctxMenu = $state<{ item: RailLink; x: number; y: number } | null>(null);
@@ -40,7 +40,13 @@
   let prevKeys = new Set<string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  const mergedLinks = $derived(mergeRailLinks(pinnedLinks, links));
+  // The same list stays the same object, so that chips are not placed anew for nothing.
+  let shownLinks: RailLink[] = [];
+  const mergedLinks = $derived.by(() => {
+    const next = mergeRailLinks(pinnedLinks, links);
+    if (JSON.stringify(next) !== JSON.stringify(shownLinks)) shownLinks = next;
+    return shownLinks;
+  });
   const dupBases = $derived(countDuplicateBases(mergedLinks));
 
   function insertItem(item: RecentLink): void {
@@ -66,6 +72,12 @@
     menuOpen = false;
     ctxMenu = null;
   });
+
+  /** A chip glides to its new place in the row, but not when it was its terminal that moved. */
+  function glide(node: Element, places: { from: DOMRect; to: DOMRect }): ReturnType<typeof flip> {
+    const turning = node.closest<HTMLElement>('#detail')?.style.transform;
+    return turning ? { duration: 0 } : flip(node, places, { duration: MOVE_MS, easing: cubicOut });
+  }
 
   function markFresh(keys: readonly string[]): void {
     const next = new Set(freshKeys);
@@ -171,7 +183,7 @@
           class:is-current={item.currentTurn === true}
           class:is-pinned={item.pinned}
           class:is-fresh={freshKeys.has(itemKey(item))}
-          animate:flip={{ duration: MOVE_MS, easing: cubicOut }}
+          animate:glide
           title={item.target}
           onpointerdown={(e) => {
             if (e.pointerType === 'mouse') e.preventDefault();

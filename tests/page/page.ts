@@ -13,6 +13,8 @@ export interface PageOptions {
   hosts: Record<string, FakeSession[]>;
   path?: string;
   desktop?: boolean;
+  /** Terminals turn as they are switched. Off, as if the reader had asked for less motion. */
+  motion?: boolean;
 }
 
 const { setTimeout: later } = globalThis;
@@ -37,6 +39,7 @@ export class Page {
 
   constructor(options: PageOptions) {
     device.touch = !options.desktop;
+    device.motion = options.motion ?? false;
     Object.assign(screenSize, options.desktop ? { width: 1400, height: 900 } : { width: 390, height: 800 });
     localStorage.clear();
     history.replaceState(null, '', options.path ?? '/');

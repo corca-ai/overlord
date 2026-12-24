@@ -125,43 +125,46 @@ export class Deck {
     });
   }
 
-  /** How a terminal stands on the block right now. */
-  face(target: Selection): {
-    current: boolean;
-    preview: boolean;
-    parked: boolean;
-    sliding: boolean;
-    entryDirection: Direction;
-    rotationOffset: number | undefined;
-    slideOffset: number;
-    slideDragging: boolean;
-  } {
-    const { turn, swipe } = this,
-      current = same(target, this.place.selected());
-    const turning = turn !== null && (same(target, turn.from) || same(target, turn.target));
-    const sliding = turn ? same(target, turn.target) : swipe !== null && same(target, swipe.target);
-    return {
-      current,
-      preview: !current && (turning || sliding),
-      parked: !current && !turning && !sliding,
-      sliding,
-      entryDirection: sliding ? this.heading() : this.entry,
-      rotationOffset: turning ? this.rotation(turn, target) : undefined,
-      slideOffset: sliding ? this.slid() : 0,
-      slideDragging: turn !== null || (sliding && swipe?.dragging === true),
-    };
+  // How a terminal stands on the block right now. One answer per question, not one object of
+  // them all: that would be new in every frame of a turn, and with it all that a terminal shows.
+
+  current(target: Selection): boolean {
+    return same(target, this.place.selected());
   }
 
-  private heading(): Direction {
-    return this.turn?.direction ?? this.swipe?.direction ?? 0;
+  private turning(target: Selection): boolean {
+    return this.turn !== null && (same(target, this.turn.from) || same(target, this.turn.target));
   }
 
-  private slid(): number {
-    const { swipe } = this;
-    return swipe && !swipe.committed ? swipe.direction * swipe.width + swipe.offset : 0;
+  /** It is the one coming in. */
+  sliding(target: Selection): boolean {
+    return same(target, (this.turn ?? this.swipe)?.target ?? null);
   }
 
-  private rotation(turn: Turn, target: Selection): number {
+  preview(target: Selection): boolean {
+    return !this.current(target) && (this.turning(target) || this.sliding(target));
+  }
+
+  parked(target: Selection): boolean {
+    return !this.current(target) && !this.preview(target);
+  }
+
+  entryDirection(target: Selection): Direction {
+    return this.sliding(target) ? ((this.turn ?? this.swipe)?.direction ?? 0) : this.entry;
+  }
+
+  rotationOffset(target: Selection): number | undefined {
+    const { turn } = this;
+    if (!turn || !this.turning(target)) return undefined;
     return same(target, turn.from) ? turn.offset : turn.direction * turn.width + turn.offset;
+  }
+
+  slideOffset(target: Selection): number {
+    const { swipe } = this;
+    return swipe && !swipe.committed && this.sliding(target) ? swipe.direction * swipe.width + swipe.offset : 0;
+  }
+
+  slideDragging(target: Selection): boolean {
+    return this.turn !== null || (this.sliding(target) && this.swipe?.dragging === true);
   }
 }

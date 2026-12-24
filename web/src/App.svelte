@@ -310,8 +310,10 @@
 {/if}
 <div id="terminal-stage" data-theme="terminal" class:with-rail={mobileRailActive} hidden={selected === null} inert={selected === null}><div id="terminal-deck" bind:this={deck.node}>
 {#each deck.pages as target (target.host.url + '|' + target.pane)}
-  {@const { current, ...face } = deck.face(target)}
-  <Detail url={target.host.url} host={target.host.name} pane={target.pane} session={sessionOf(target)} online={isHostOnline(target.host)} connectionNotice={fleet.notice(target.host)} {wide} {...face}
+  {@const current = deck.current(target)}
+  <Detail url={target.host.url} host={target.host.name} pane={target.pane} session={sessionOf(target)} online={isHostOnline(target.host)} connectionNotice={fleet.notice(target.host)} {wide}
+    preview={deck.preview(target)} parked={deck.parked(target)} sliding={deck.sliding(target)} entryDirection={deck.entryDirection(target)}
+    rotationOffset={deck.rotationOffset(target)} slideOffset={deck.slideOffset(target)} slideDragging={deck.slideDragging(target)}
     onback={back} onnavigate={navigate}
     onswipe={(offset,width,dragging) => { deck.drag(target,offset,width,dragging); }} onarrived={() => { deck.arrived(target); }}
     canPrevious={current && navigationIndex >= 0 && navigation.length > 1} canNext={current && navigationIndex >= 0 && navigation.length > 1} {registerClose}

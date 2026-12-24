@@ -162,3 +162,58 @@ test('a pane that ended leaves its terminal', async () => {
   await pause(50);
   assert.equal(mac.typed('%1'), '');
 });
+
+/** Chips that lie still in their terminal, and what makes them glide to another place. */
+function watchChips(): { glided: string[]; stop: () => void } {
+  const real = Object.getOwnPropertyDescriptors(HTMLElement.prototype);
+  const rect = (node: Element): DOMRect => Element.prototype.getBoundingClientRect.call(node);
+  const glided: string[] = [];
+  let turned = 0;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    // A terminal has turned to the front once it fills its stage.
+    if (this.id === 'detail' || this.id === 'terminal-deck') return new DOMRect(0, 0, this.clientWidth, 900);
+    if (!this.classList.contains('recent-link-chip')) return rect(this);
+    const turning = this.closest<HTMLElement>('#detail')?.style.transform;
+    const place = [...this.parentElement!.children].indexOf(this) * 100;
+    return new DOMRect(turning ? place + ++turned * 5 : place, 0, 90, 22);
+  };
+  HTMLElement.prototype.animate = function (this: HTMLElement) {
+    if (this.classList.contains('recent-link-chip')) glided.push(this.title);
+    return { cancel() {}, currentTime: 0, onfinish: null } as unknown as Animation;
+  };
+  return {
+    glided,
+    stop: () => {
+      for (const name of ['getBoundingClientRect', 'animate'] as const) {
+        Reflect.deleteProperty(HTMLElement.prototype, name);
+        if (name in real) Object.defineProperty(HTMLElement.prototype, name, real[name]);
+      }
+    },
+  };
+}
+
+test('file chips glide in their row, but not because their terminal turns', async () => {
+  const links = (...names: string[]) => ({
+    recent_links: names.map((n) => ({ kind: 'file', target: `/repo/${n}.rs` })),
+  });
+  await open({
+    desktop: true,
+    motion: true,
+    hosts: { mac: [session('%1', links('a', 'b')), session('%2', links('c', 'd'))] },
+  });
+  await until('the chips', () => document.querySelectorAll('.recent-link-chip').length === 2);
+  const chips = watchChips();
+  try {
+    for (const pane of [2, 1, 2]) {
+      await page.click(`mac|%${pane}`);
+      await until('the other pane', () => page.screen().includes(`%${pane}`));
+      await pause(300);
+    }
+    assert.deepEqual(chips.glided, []);
+    mac.sessions = [session('%1', links('a', 'b')), session('%2', links('new', 'c', 'd'))];
+    window.dispatchEvent(new Event('focus'));
+    await until('a chip that made room', () => chips.glided.includes('/repo/c.rs'));
+  } finally {
+    chips.stop();
+  }
+});
