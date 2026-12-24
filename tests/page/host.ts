@@ -1,0 +1,180 @@
+// A daemon as the page sees it: it answers requests, streams a pane's screen, and keeps
+// a log of what it was asked to do.
+import './browser';
+import type { Size } from '../../web/src/protocol';
+
+export interface Asked {
+  path: string;
+  body: Record<string, unknown>;
+}
+
+export interface FakeSession {
+  pane: string;
+  agent: string;
+  state: string;
+  cwd: string;
+  [field: string]: unknown;
+}
+
+type Answer = (body: Record<string, unknown>, query: URLSearchParams) => unknown;
+
+export class Refusal {
+  readonly status: number;
+  readonly error: string;
+  constructor(status: number, error: string) {
+    this.status = status;
+    this.error = error;
+  }
+}
+
+/** Not a clock a test has stopped. */
+const { setTimeout: later } = globalThis;
+const VIEWER = 'a'.repeat(32);
+
+export function session(pane: string, more: Partial<FakeSession> = {}): FakeSession {
+  const index = pane.slice(1);
+  return {
+    pane,
+    target: `work:${index}.0`,
+    tmux_session: 'work',
+    window_index: index,
+    pane_index: '0',
+    window_name: 'zsh',
+    agent: 'claude',
+    cwd: `/repo/project${index}`,
+    state: 'idle',
+    state_at: Date.now(),
+    ...more,
+  };
+}
+
+/** One pane's live stream, as far as a page has one open. */
+export class Stream extends EventTarget {
+  static readonly open = new Set<Stream>();
+  readonly url: string;
+  onerror: (() => void) | null = null;
+  constructor(url: string) {
+    super();
+    this.url = url;
+    Stream.open.add(this);
+    later(() => FakeHost.of(url)?.connected(this), 0);
+  }
+  get pane(): string {
+    return new URL(this.url, 'http://localhost').searchParams.get('pane') ?? '';
+  }
+  send(name: string, data: unknown): void {
+    if (Stream.open.has(this)) this.dispatchEvent(new MessageEvent(name, { data: JSON.stringify(data) }));
+  }
+  close(): void {
+    Stream.open.delete(this);
+  }
+}
+
+export class FakeHost {
+  static readonly all = new Map<string, FakeHost>();
+  static of(url: string): FakeHost | undefined {
+    return FakeHost.all.get(/^https?:\/\/[^/]+/.exec(url)?.[0] ?? '');
+  }
+  readonly name: string;
+  readonly url: string;
+  readonly asked: Asked[] = [];
+  readonly text = new Map<string, string>();
+  sessions: FakeSession[];
+  online = true;
+  size: Size = { cols: 120, rows: 40 };
+  peers: { name: string; url: string }[] = [];
+  answers: Record<string, Answer>;
+
+  constructor(name: string, url: string, sessions: FakeSession[]) {
+    this.name = name;
+    this.url = url;
+    this.sessions = sessions;
+    this.answers = {
+      '/api/peers': () => ({ self: this.name, peers: this.peers }),
+      '/api/sessions': () => ({ host: this.name, sessions: this.sessions }),
+      '/api/screen': (_, query) => this.screen(query.get('pane') ?? ''),
+      '/api/viewport': (body) => this.resize(body),
+      '/api/seen': (body) => {
+        this.sessions = this.sessions.map((s) => (s.pane === body['pane'] ? { ...s, unseen: false } : s));
+        return { ok: true };
+      },
+      '/api/keys': () => ({ ok: true }),
+      '/api/pointer': () => ({ ok: true }),
+      '/api/pane-move': () => ({ ok: true }),
+    };
+    FakeHost.all.set(url, this);
+  }
+
+  screen(pane: string): Record<string, unknown> {
+    const { cols: width, rows: height } = this.size;
+    const text = this.text.get(pane) ?? `screen of ${pane}`;
+    return { pane, text, width, height, mouse: false, mode: '', cursor: { x: 0, y: 0, visible: true } };
+  }
+
+  /** Puts new text on a pane's screen and tells who watches it. */
+  show(pane: string, text: string): void {
+    this.text.set(pane, text);
+    this.redraw();
+  }
+
+  stream(pane: string): Stream | undefined {
+    return [...Stream.open].find((s) => FakeHost.of(s.url) === this && s.pane === pane);
+  }
+
+  connected(stream: Stream): void {
+    if (!this.online) {
+      stream.onerror?.();
+      return;
+    }
+    stream.send('viewer', { viewer: VIEWER });
+    stream.send('screen', this.screen(stream.pane));
+  }
+
+  private redraw(): void {
+    for (const s of Stream.open) if (FakeHost.of(s.url) === this) s.send('screen', this.screen(s.pane));
+  }
+
+  private resize(body: Record<string, unknown>): unknown {
+    const { cols, rows } = body;
+    if (typeof cols !== 'number' || typeof rows !== 'number') return { size: null };
+    this.size = { cols, rows };
+    later(() => this.redraw(), 0);
+    return { size: this.size };
+  }
+
+  /** The bodies sent to a path, in order. */
+  sent(path: string): Record<string, unknown>[] {
+    return this.asked.filter((a) => a.path === path).map((a) => a.body);
+  }
+
+  /** What was typed into a pane: text as it is, keys in angle brackets. */
+  typed(pane: string): string {
+    return this.sent('/api/keys')
+      .filter((k) => k['pane'] === pane)
+      .map((k) => `${String(k['text'] ?? '')}${k['key'] ? `<${String(k['key'])}>` : ''}${k['submit'] ? '<Enter>' : ''}`)
+      .join('');
+  }
+
+  answer(url: URL, init: RequestInit): Response {
+    if (!this.online) throw new TypeError('Failed to fetch');
+    const body = (typeof init.body === 'string' ? JSON.parse(init.body) : {}) as Record<string, unknown>;
+    this.asked.push({ path: url.pathname, body });
+    const found = this.answers[url.pathname]?.(body, url.searchParams) ?? new Refusal(404, 'not found');
+    if (found instanceof Response) return found;
+    if (found instanceof Refusal) return Response.json({ error: found.error }, { status: found.status });
+    return Response.json(found);
+  }
+}
+
+const network = globalThis.fetch;
+globalThis.fetch = async (input, init = {}) => {
+  const url = String(input instanceof Request ? input.url : input);
+  // The terminal engine carries its own program along.
+  if (url.startsWith('data:')) return network(url);
+  const host = FakeHost.of(url);
+  if (!host) throw new TypeError(`Failed to fetch ${url}`);
+  await Promise.resolve();
+  init.signal?.throwIfAborted();
+  return host.answer(new URL(url, 'http://localhost:7377'), init);
+};
+globalThis.EventSource = Stream as unknown as typeof EventSource;

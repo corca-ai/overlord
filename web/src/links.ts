@@ -501,3 +501,11 @@ export const sameLink = (a: Link | null, b: Link | null): boolean =>
       const other = b.spans[i]!;
       return span.row === other.row && span.from === other.from && span.to === other.to;
     }));
+
+export interface LinkMenu {
+  link: Link;
+  left: number;
+  top: number;
+  below: boolean;
+  note: string;
+}
