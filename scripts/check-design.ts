@@ -115,7 +115,10 @@ async function main(): Promise<boolean> {
   } finally {
     chrome.kill();
     await exited;
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    // Chrome's helpers outlive it for a moment and still write here. What they leave behind says nothing about the design.
+    await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch((e: unknown) => {
+      console.warn(`left ${profile} behind: ${String(e)}`);
+    });
     await server.close();
   }
 }
