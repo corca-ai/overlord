@@ -108,7 +108,8 @@ async function main(): Promise<boolean> {
   const server = await createServer({ cacheDir: path.resolve('node_modules/.vite-design'), logLevel: 'error', server: { host: '127.0.0.1', port: 5199 } });
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'overlord-design-'));
   await server.listen();
-  const chrome = spawn(chromePath, ['--headless=new', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  // On Linux a scrollbar would take 15px from the page; on a phone and on macOS it lies over it.
+  const chrome = spawn(chromePath, ['--headless=new', '--hide-scrollbars', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   const exited = new Promise((resolve) => chrome.once('exit', resolve));
   try {
     return await checkAll(`${server.resolvedUrls?.local[0]}design.html`, profile);
