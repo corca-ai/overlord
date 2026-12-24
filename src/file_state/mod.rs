@@ -4,6 +4,7 @@
 mod activity;
 mod checkpoint;
 mod codex;
+mod dialog;
 pub(crate) mod links;
 mod log;
 mod parse;
