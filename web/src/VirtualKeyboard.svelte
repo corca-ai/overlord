@@ -390,7 +390,7 @@
     clearTimeout(entry.holdTimer);
     activeChars.delete(pointerId);
     const isNub = entry.axis === 'nub' || (entry.nubZone && entry.held);
-    onRelease(entry, isNub);
+    onRelease(entry, entry.axis === 'nub');
     if (isNub) lettersRef?.clearNub();
     syncActiveCharVisual();
   }
