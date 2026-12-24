@@ -44,6 +44,7 @@ interface ZoomState {
   tapped: { at: number; x: number; y: number };
   getZoom: () => Zoom;
   setZoom: (next: Zoom) => void;
+  held: () => boolean;
 }
 
 function imageFrame(node: HTMLElement): Frame | null {
@@ -92,7 +93,7 @@ function handleZoomMove(s: ZoomState, e: PointerEvent): void {
   if (Math.hypot(now.x - last.x, now.y - last.y) > 3) s.moved = true;
   const other = [...s.pointers].find(([id]) => id !== e.pointerId)?.[1];
   if (!other) {
-    s.setZoom(panBy(s.getZoom(), now.x - last.x, now.y - last.y, frame));
+    if (!s.held()) s.setZoom(panBy(s.getZoom(), now.x - last.x, now.y - last.y, frame));
     return;
   }
   s.setZoom(pinchZoom(s.node, s.getZoom(), { last, now, other }, frame));
@@ -101,7 +102,8 @@ function handleZoomMove(s: ZoomState, e: PointerEvent): void {
 function handleZoomUp(s: ZoomState, e: PointerEvent): void {
   // Where the pointer was last seen: WebKit can end a touch without a position.
   const at = s.pointers.get(e.pointerId);
-  if (!at || !s.pointers.delete(e.pointerId) || s.pointers.size || s.moved || e.type === 'pointercancel') return;
+  if (!at || !s.pointers.delete(e.pointerId) || s.pointers.size || s.moved || e.type === 'pointercancel' || s.held())
+    return;
   const frame = imageFrame(s.node);
   const again = e.timeStamp - s.tapped.at < 350 && Math.hypot(at.x - s.tapped.x, at.y - s.tapped.y) < 30;
   s.tapped = again ? { at: -Infinity, x: 0, y: 0 } : { at: e.timeStamp, x: at.x, y: at.y };
@@ -123,11 +125,13 @@ function handleZoomLost(s: ZoomState, e: PointerEvent): void {
   if (e.target === s.node) s.pointers.delete(e.pointerId);
 }
 
-/** Wheel and pinch magnify about the pointer; drag pans a magnified image; double-tap toggles zoom. */
+/** Wheel and pinch magnify about the pointer; drag pans a magnified image; double-tap toggles zoom.
+ *  While `held`, one pointer alone does neither: it has something else to do. */
 export function attachImageZoom(
   node: HTMLElement,
   getZoom: () => Zoom,
   setZoom: (next: Zoom) => void,
+  held: () => boolean = () => false,
 ): { destroy: () => void } {
   const s: ZoomState = {
     node,
@@ -136,6 +140,7 @@ export function attachImageZoom(
     tapped: { at: -Infinity, x: 0, y: 0 },
     getZoom,
     setZoom,
+    held,
   };
   const ctrl = new AbortController();
   const { signal } = ctrl;

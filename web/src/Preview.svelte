@@ -7,7 +7,7 @@
   import { wikilinkPath } from './markdown-inline';
   import type { Block, Inline, Item } from './markdown';
   import { mountMermaidDiagram, mountSvgElement, renderMathSvg } from './md-render';
-  import { attachImageZoom, FIT, type Zoom } from './zoom';
+  import { FIT, type Zoom } from './zoom';
   import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
   import { baseName, fileQuery, PREVIEW_DOC_EXT, previewScrolls, type SaveResult, type Shown } from './files';
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
@@ -16,6 +16,7 @@
   import { findPreviewerExtension, getHostCapabilities, linkedPaths, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
   import PanelExpand from './PanelExpand.svelte';
   import ExtPreviewFrame from './ExtPreviewFrame.svelte';
+  import ImageView from './ImageView.svelte';
   import MdImage from './MdImage.svelte';
   import { fileSearch } from './route';
   interface Props {
@@ -45,7 +46,7 @@
   let etag = $state(''), conflict = $state(false), confirmDiscard = $state(false), headerHidden = $state(false), iframeRestoring = $state(false);
   let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false, reloadNonce = $state(Date.now());
   let localEditor: EditorHandle | null = null;
-  let zoom = $state.raw<Zoom>(FIT), copyTimer: ReturnType<typeof setTimeout> | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
+  let zoom = $state.raw<Zoom>(FIT), selecting = $state(false), copyTimer: ReturnType<typeof setTimeout> | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
   let caps = $state.raw<Capabilities | null>(null), userToggledPreview = false;
   $effect(() => {
     const base = hostUrl;
@@ -80,6 +81,7 @@
       trackedSrc = shown.src;
       userToggledPreview = false;
       zoom = FIT;
+      selecting = false;
       previewing = initialPreview ?? shown.view === 'html';
       draft = '';
       savedText = '';
@@ -149,6 +151,12 @@
         e.preventDefault();
         e.stopPropagation();
         setInspect(false);
+        return;
+      }
+      if (selecting) {
+        e.preventDefault();
+        e.stopPropagation();
+        selecting = false;
         return;
       }
       if (document.activeElement?.id === 'terminal-input' || document.activeElement?.closest('.cm-search')) return;
@@ -385,15 +393,6 @@
   function place(node: HTMLElement): void {
     restoreScroll(node);
   }
-  function zoomable(node: HTMLElement): { destroy: () => void } {
-    return attachImageZoom(
-      node,
-      () => zoom,
-      (next) => {
-        zoom = next;
-      },
-    );
-  }
 </script>
 
 {#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { void openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'image'}{@const paths = n.external || !pane ? [] : linkedPaths(n.src, shown.path, cwd, true)}{#if paths.length}<MdImage {paths} alt={n.alt} title={n.alt || n.src} srcOf={mdImageUrl} hrefOf={(path) => fileHref(path, 0)} onopen={(e, path) => { void openFileLink(e, path, 0); }} />{:else if n.external}<img class="md-img" src={n.src} alt={n.alt} loading="lazy" referrerpolicy="no-referrer" />{:else}{n.alt ? `[${n.alt}]` : '[image]'}{/if}{:else if n.t === 'wikilink'}<a class="md-wikilink" href={fileHref(wikilinkPath(n.target), 0, true)} title={wikilinkPath(n.target)} onclick={(e) => { void openFileLink(e, wikilinkPath(n.target), 0, true); }}>{n.label}</a>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
@@ -413,7 +412,7 @@
 {/each}{/snippet}
 
 <div class="file-preview" class:vkb-shown={vkbOpen} role="dialog" aria-label={shown.title} tabindex="-1" use:trackScroll>
-  <header class:hidden={headerHidden && !saveState}>
+  <header class:hidden={(headerHidden || selecting) && !saveState}>
     <span class="file-name" title={shown.path || shown.title}>{shown.title}{#if dirty}<span class="file-dirty" aria-label="Modified"> •</span>{/if}</span>
     <span class="file-size">{saveState || shown.detail}{shown.view === 'image' && zoom.scale > 1 ? ` · ${Math.round(zoom.scale * 100)}%` : ''}</span>
   </header>
@@ -424,7 +423,7 @@
       <ExtPreviewFrame src={extFrameUrl} title={shown.title} path={shown.path} content={editable ? draft : shown.text} mime={shown.mime ?? 'text/plain'} {active} oncopy={(text) => { void copy('text', text); }} onopenfile={handleExtOpenFile} />
     </div>
   {:else if shown.view === 'image'}
-    <div class="file-body image" class:zoomed={zoom.scale > 1} use:zoomable><img src={shown.src} alt={shown.title} draggable="false" style:transform={`translate(${zoom.x}px,${zoom.y}px) scale(${zoom.scale})`} /></div>
+    <ImageView src={shown.src} title={shown.title} vector={shown.mime === 'image/svg+xml'} bind:zoom bind:selecting onnote={(note) => { flashSaveState(note, 1600); }} />
   {:else if shown.view === 'pdf'}<div class="file-body"><iframe src={shown.src} title={shown.title}></iframe></div>
   {:else if htmlRendered}
     <div class="file-body">
@@ -466,6 +465,11 @@
           {:else}
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5"/><path d="M4 15v3a2 2 0 0 0 2 2h4"/><path d="m13 13 7 3-3 1.5L15.5 21Z"/></svg>
           {/if}
+        </button>
+      {/if}
+      {#if ready && shown.view === 'image'}
+        <button type="button" class="icon-btn" class:active={selecting} aria-pressed={selecting} aria-label="Copy an area" title="Copy an area" onclick={() => { selecting = !selecting; }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/></svg>
         </button>
       {/if}
       {#if editable && onsave}

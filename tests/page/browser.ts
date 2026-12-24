@@ -76,15 +76,34 @@ define(navigator, 'clipboard', {
     const held = image ?? new Blob([text], { type: 'text/plain' });
     return Promise.resolve([{ types: [held.type], getType: () => Promise.resolve(held) }]);
   },
+  write: async ([item]: { data: Record<string, Promise<Blob>> }[]) => {
+    clipboard.image = await item!.data['image/png']!;
+  },
   writeText: (text: string) => Promise.resolve(void (clipboard.text = text)),
 });
+
+define(
+  globalThis,
+  'ClipboardItem',
+  class {
+    readonly data: unknown;
+    constructor(data: unknown) {
+      this.data = data;
+    }
+  },
+);
 
 /** A canvas that remembers the text on it. */
 class Paper {
   readonly canvas: HTMLCanvasElement;
+  /** The part of the image last drawn on it. */
+  drawn: number[] = [];
   private readonly glyphs = new Map<string, { x: number; y: number; text: string }>();
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
+  }
+  drawImage(_: unknown, ...numbers: number[]): void {
+    this.drawn = numbers.slice(0, 4);
   }
   fillText(text: string, x: number, y: number): void {
     this.glyphs.set(`${x},${y}`, { x, y, text });
@@ -145,6 +164,11 @@ for (const side of ['width', 'height'] as const) {
   });
 }
 define(HTMLCanvasElement.prototype, 'toDataURL', () => 'data:,');
+/** A picture that says which part of an image it was drawn from, and how large it is. */
+define(HTMLCanvasElement.prototype, 'toBlob', function (this: HTMLCanvasElement, done: (blob: Blob) => void) {
+  const drawn = papers.get(this)?.paper.drawn ?? [];
+  done(new Blob([`${drawn.join(' ')} as ${this.width}x${this.height}`], { type: 'image/png' }));
+});
 
 export const readCanvas = (canvas: HTMLCanvasElement | null): string =>
   (canvas && papers.get(canvas)?.paper.read()) ?? '';
