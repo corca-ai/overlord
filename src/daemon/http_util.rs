@@ -108,9 +108,9 @@ pub(super) fn err(code: u16, m: &str) -> Resp {
     json_resp(code, &json!({ "error": m }))
 }
 
-/// The JSON body of a state-changing request. The custom header forces a CORS
-/// preflight for cross-origin callers; an oversized body is refused, not truncated.
-fn mutation<T: serde::de::DeserializeOwned>(req: &mut Request, limit: usize) -> Result<T, Resp> {
+/// The body of a state-changing request. The custom header forces a CORS preflight
+/// for cross-origin callers; an oversized body is refused, not truncated.
+pub(super) fn mutation_body(req: &mut Request, limit: usize) -> Result<Vec<u8>, Resp> {
     if header(req, "X-Overlord").is_none() {
         return Err(err(403, "missing x-overlord header"));
     }
@@ -118,6 +118,11 @@ fn mutation<T: serde::de::DeserializeOwned>(req: &mut Request, limit: usize) -> 
     if req.as_reader().take(limit as u64 + 1).read_to_end(&mut body).is_err() || body.len() > limit {
         return Err(err(400, "bad body"));
     }
+    Ok(body)
+}
+
+fn mutation<T: serde::de::DeserializeOwned>(req: &mut Request, limit: usize) -> Result<T, Resp> {
+    let body = mutation_body(req, limit)?;
     serde_json::from_slice(&body).map_err(|_| err(400, "bad json"))
 }
 

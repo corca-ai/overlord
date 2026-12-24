@@ -69,9 +69,13 @@ define(Element.prototype, 'animate', () => {
 });
 define(document, 'fonts', Object.assign(new EventTarget(), { load: () => Promise.resolve([]) }));
 
-export const clipboard = { text: '' };
+export const clipboard: { text: string; image: Blob | null } = { text: '', image: null };
 define(navigator, 'clipboard', {
-  readText: () => Promise.resolve(clipboard.text),
+  read: () => {
+    const { text, image } = clipboard;
+    const held = image ?? new Blob([text], { type: 'text/plain' });
+    return Promise.resolve([{ types: [held.type], getType: () => Promise.resolve(held) }]);
+  },
   writeText: (text: string) => Promise.resolve(void (clipboard.text = text)),
 });
 

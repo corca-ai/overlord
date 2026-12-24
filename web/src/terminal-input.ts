@@ -1,4 +1,5 @@
 import { graphemes } from './ansi';
+import { pasted } from './clipboard-paste';
 // A native textarea supplies mobile keyboards and IME; only committed edits go
 // to the PTY. Retaining local context lets iOS replace a syllable/word without
 // replaying it, and makes compositionend + the final input event idempotent.
@@ -13,6 +14,8 @@ interface Options {
   /** `text`: what the IME is still composing. `sent`: IME text handed to the
    * terminal just now, which the screen will not show until its echo arrives. */
   composition: (text: string, sent?: string) => void;
+  /** An image was pasted, which the terminal itself cannot take. */
+  image?: (image: Blob) => void;
   /** Called with the number of buffered inputs when retrying after a transient failure (0 once flushed). */
   onQueue?: (count: number) => void;
 }
@@ -263,20 +266,20 @@ class TerminalInputController {
     return result;
   }
 
+  private rearm(): void {
+    if (!this.failed || this.composing) return;
+    this.failed = false;
+    this.reset();
+  }
+
   readonly key = (k: string): Promise<boolean> => {
-    if (this.failed && !this.composing) {
-      this.failed = false;
-      this.reset();
-    }
+    this.rearm();
     return this.sendKey(k);
   };
 
   readonly text = (value: string, ime = false): void => {
     if (!value || this.composing) return;
-    if (this.failed) {
-      this.failed = false;
-      this.reset();
-    }
+    this.rearm();
     this.commit();
     const ctrl = this.consumeControl();
     const parts = graphemes(value);
@@ -385,9 +388,22 @@ class TerminalInputController {
 
   private readonly paste = (e: ClipboardEvent): void => {
     if (this.composing) return;
-    const text = e.clipboardData?.getData('text/plain');
-    if (text === undefined) return;
+    if (!e.clipboardData) return;
     e.preventDefault();
+    const clip = pasted(e.clipboardData);
+    if (typeof clip === 'string') this.insert(clip);
+    else this.options.image?.(clip);
+  };
+
+  /** Hands over text as one paste, which a program can tell from typing. */
+  readonly insert = (text: string): void => {
+    if (!text) return;
+    this.rearm();
+    // A syllable the IME still holds is left alone and follows the paste.
+    if (this.composing) {
+      this.enqueue({ text, submit: false });
+      return;
+    }
     this.commit();
     this.consumeControl();
     this.enqueue({ text, submit: false });
@@ -414,10 +430,7 @@ class TerminalInputController {
   // A failed send stops all input so a burst is never delivered in part. Focus
   // re-arms it; so does a tap, because the focused editor gets no new focus event.
   private readonly click = (): void => {
-    if (this.failed && !this.composing) {
-      this.failed = false;
-      this.reset();
-    }
+    this.rearm();
     if (!this.composing) this.node.setSelectionRange(this.node.value.length, this.node.value.length);
   };
 
@@ -462,11 +475,13 @@ export function terminalInput(
   shifted: () => boolean;
   key: (key: string) => Promise<boolean>;
   text: (value: string, ime?: boolean) => void;
+  insert: (text: string) => void;
 } {
   const ctl = new TerminalInputController(node, options);
   return {
     key: ctl.key,
     text: ctl.text,
+    insert: ctl.insert,
     flush: ctl.flush,
     shifted: ctl.shifted,
     cancel: ctl.cancel,

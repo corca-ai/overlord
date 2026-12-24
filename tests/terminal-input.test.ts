@@ -19,7 +19,8 @@ function fixture(
   const node = new Input(),
     commands: TerminalCommand[] = [],
     previews: string[] = [],
-    echoes: string[] = [];
+    echoes: string[] = [],
+    images: Blob[] = [];
   let enabled = true;
   const controller = terminalInput(node as unknown as HTMLTextAreaElement, {
     enabled: () => enabled,
@@ -32,6 +33,7 @@ function fixture(
         return true;
       }),
     focus: () => {},
+    image: (image) => images.push(image),
     composition: (t, sent) => {
       previews.push(t);
       if (sent) echoes.push(sent);
@@ -55,6 +57,7 @@ function fixture(
     commands,
     previews,
     echoes,
+    images,
     offline: () => {
       enabled = false;
     },
@@ -514,6 +517,35 @@ test('cancel() during an in-flight send does not strand new input, and explicit 
     assert.deepEqual(commands.at(-1), { key: 'Enter' });
     release!(true);
     assert.equal(await third, true);
+  } finally {
+    f.controller.destroy();
+  }
+});
+test('a pasted image is handed on and types nothing', async () => {
+  const f = fixture();
+  try {
+    const image = new File(['x'], 'image.png', { type: 'image/png' });
+    const e = f.event('paste', { clipboardData: { getData: () => '', files: [image] } });
+    await pause();
+    assert.ok(e.defaultPrevented);
+    assert.deepEqual([f.images, f.commands], [[image], []]);
+  } finally {
+    f.controller.destroy();
+  }
+});
+test('text inserted while a syllable is being composed leaves the syllable whole', async () => {
+  const f = fixture();
+  try {
+    f.event('compositionstart');
+    f.input('하', true);
+    f.controller.insert('/tmp/a.png ');
+    f.input('한', true);
+    f.event('compositionend', { data: '한' });
+    await pause();
+    assert.deepEqual(f.commands, [
+      { text: '/tmp/a.png ', submit: false },
+      { text: '한', submit: false, raw: true },
+    ]);
   } finally {
     f.controller.destroy();
   }
