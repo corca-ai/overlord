@@ -3,7 +3,7 @@
 import { Window } from 'happy-dom';
 
 export const screenSize = { width: 390, height: 800 };
-export const device = { touch: true };
+export const device = { touch: true, motion: false };
 
 const window = new Window({ url: 'http://localhost:7377/', width: 390, height: 800 });
 /** From Node, not from happy-dom: the fake host answers with these. */
@@ -39,7 +39,7 @@ const queries: Record<string, () => boolean> = {
   '(min-width: 900px)': () => screenSize.width >= 900,
   '(pointer: coarse)': () => device.touch,
   // Nothing on the page has to be waited for.
-  '(prefers-reduced-motion: reduce)': () => true,
+  '(prefers-reduced-motion: reduce)': () => !device.motion,
 };
 define(globalThis, 'matchMedia', (query: string) =>
   Object.assign(new EventTarget(), { media: query, matches: queries[query]?.() ?? false }),
