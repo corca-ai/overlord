@@ -4,6 +4,7 @@
 mod activity;
 mod checkpoint;
 mod codex;
+mod input_box;
 pub(crate) mod links;
 mod log;
 mod parse;
@@ -16,6 +17,7 @@ mod url_host;
 mod tests;
 
 pub(crate) use activity::{clip_activity, format_activity, short_tool_name};
+pub(crate) use input_box::input_clear;
 pub(crate) use links::sanitize_links;
 pub use overlord_core::RecentLink;
 pub(crate) use parse::request_prefix;
