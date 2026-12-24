@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
+import { clipboard } from './page/browser';
 import { Refusal, session, type FakeHost } from './page/host';
 import { Page, until } from './page/page';
 
@@ -166,4 +167,64 @@ test('a file the agent touched opens as what it changed', async () => {
   chip.click();
   await until('the diff', () => page.find('.diff-pre')?.textContent.includes('+new'));
   assert.equal(new URLSearchParams(location.search).get('diff'), 'src/main.rs');
+});
+
+/** Opens a picture of 800 by 400 pixels, as wide as the window, and starts choosing a part of it. */
+async function choose(desktop = false): Promise<HTMLElement> {
+  start('/f/mac?file=%2Frepo%2Fshot.png', desktop);
+  mac.answers['/api/file'] = (_, query) =>
+    query.has('meta')
+      ? { exists: true, path: '/repo/shot.png', size: 3, kind: 'image', mime: 'image/png', previewable: true }
+      : new Response('png');
+  const image = await until('the image', () => page.find('.file-body img'));
+  Object.defineProperties(image, { naturalWidth: { value: 800 }, naturalHeight: { value: 400 } });
+  image.dispatchEvent(new Event('load'));
+  await page.click('Copy an area');
+  return page.find('.file-body')!;
+}
+
+function pointer(target: Element, type: string, at: [x: number, y: number], more: PointerEventInit = {}): void {
+  const init = { bubbles: true, cancelable: true, pointerId: 3, pointerType: 'touch', button: 0, ...more };
+  target.dispatchEvent(new PointerEvent(type, { ...init, clientX: at[0], clientY: at[1] }));
+}
+
+test('a finger adjusts an area by large handles and copies it', async () => {
+  clipboard.image = null;
+  const body = await choose();
+  const label = (): string => page.find('.area-bar [role=status]')?.textContent ?? '';
+  await until('an area to begin with', () => label() === '560 × 280');
+  assert.ok(body.classList.contains('touch'));
+  pointer(page.find('[data-grip=se]')!, 'pointerdown', [300, 400]);
+  pointer(body, 'pointermove', [300 - 39, 400 - 39]);
+  await until('a smaller area', () => label() === '480 × 200');
+  // A second finger magnifies instead, and what the first one did is undone.
+  pointer(body, 'pointerdown', [100, 100], { pointerId: 4 });
+  await until('the area as it was', () => label() === '560 × 280');
+  pointer(body, 'pointermove', [50, 50], { pointerId: 4 });
+  await until('a magnified image', () => page.find('.file-body.zoomed'));
+  assert.equal(label(), '560 × 280');
+  await page.click('Copy');
+  await until('the choice over', () => !page.find('.area-bar'));
+  assert.equal(await (clipboard.image as Blob | null)?.text(), '120 60 560 280 as 560x280');
+  assert.match(page.find('header')!.textContent, /Copied 560 × 280/);
+  clipboard.image = null;
+});
+
+test('a mouse draws the area, a key copies it, and Escape gives up the choice before the file', async () => {
+  const body = await choose(true);
+  const mouse = { pointerType: 'mouse' };
+  assert.equal(page.find('.area'), null, 'nothing is chosen for a mouse');
+  pointer(body, 'pointerdown', [175, 175], mouse);
+  pointer(body, 'pointermove', [350, 263], mouse);
+  pointer(body, 'pointerup', [350, 263], mouse);
+  await until('the area', () => page.find('.area'));
+  assert.ok(!body.classList.contains('touch'));
+  page.press('c', body, { code: 'KeyC', metaKey: true });
+  await until('the copy', () => clipboard.image);
+  assert.equal(await clipboard.image!.text(), '100 100 100 50 as 100x50');
+  clipboard.image = null;
+  await page.click('Copy an area');
+  page.press('Escape');
+  assert.equal(page.find('.area-bar'), null);
+  assert.ok(page.find('.file-body img'), 'the image is still open');
 });
