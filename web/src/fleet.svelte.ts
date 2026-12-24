@@ -173,7 +173,9 @@ export class Fleet {
       const next = parseMetrics(await api(h.url, `/api/metrics?since=${since}`));
       if (!this.stopped) this.metrics = { ...this.metrics, [h.name]: merge(this.metrics[h.name] ?? null, next) };
     } catch {
-      /* host status is reported by session polling */
+      // Host status is reported by session polling. The charts age by themselves, the free space does not.
+      const last = this.metrics[h.name];
+      if (!this.stopped && last?.disk) this.metrics = { ...this.metrics, [h.name]: { ...last, disk: null } };
     } finally {
       h.metricsBusy = false;
     }

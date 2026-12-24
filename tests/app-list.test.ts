@@ -38,6 +38,19 @@ test('a host that cannot be reached keeps its panes, marked as old', async () =>
   assert.equal(document.title, 'Overlord');
 });
 
+test('free space that can no longer be read is not shown as current', async () => {
+  page = new Page({ hosts: HOSTS });
+  const { mini } = page.hosts;
+  const disk = { available: 5e9, total: 100e9 };
+  mini!.answers['/api/metrics'] = () => ({ capacity: 4, mem_total: 8, samples: [], disk });
+  const free = (): string[] => [...document.querySelectorAll('.disk .value')].map((e) => e.textContent ?? '');
+  window.dispatchEvent(new Event('focus'));
+  await until('the reading', () => free().includes('5 GB'));
+  mini!.answers['/api/metrics'] = () => new Refusal(503, 'busy');
+  window.dispatchEvent(new Event('focus'));
+  await until('no reading', () => free().every((text) => text === '—'));
+});
+
 test('what changes on a host appears by itself, and a hidden page asks nothing', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   page = new Page({ hosts: { mac: [session('%1', { state: 'working' })] } });
