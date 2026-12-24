@@ -2,10 +2,10 @@ Overlord enforces strict static limits across Rust, TypeScript, Svelte, CSS, and
 
 ## Rust
 
-- Edition 2024, formatted with `cargo fmt` ([`rustfmt.toml`](../rustfmt.toml)) and linted with `cargo clippy --all-targets -- -D warnings`.
+- Edition 2024, formatted with `cargo fmt` ([`rustfmt.toml`](../rustfmt.toml)) and linted with `cargo clippy --workspace --all-targets -- -D warnings`.
 - Production code denies `unwrap_used`, `expect_used`, `panic`, `dbg_macro`, `todo`, and `unimplemented` ([`Cargo.toml`](../Cargo.toml)); `unwrap`/`expect` are allowed in tests ([`clippy.toml`](../clippy.toml)).
-- Size and complexity limits: `<= 30` lines per function, `<= 5` arguments, cognitive complexity `<= 12` ([`clippy.toml`](../clippy.toml)), and `<= 500` code lines per file in `src/`.
-- Dependency hygiene: `cargo machete` (no unused dependencies) and `cargo deny check advisories bans licenses sources` ([`deny.toml`](../deny.toml)).
+- Size and complexity limits: `<= 30` lines per function, `<= 5` arguments, cognitive complexity `<= 12` ([`clippy.toml`](../clippy.toml)), and `<= 500` code lines per file in `src/` and `crates/`, tests included.
+- Dependency hygiene: `cargo machete` (no unused dependencies) and `cargo deny check advisories bans licenses sources` ([`deny.toml`](../deny.toml)), for macOS and Linux alike.
 
 ## TypeScript and Svelte
 

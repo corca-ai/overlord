@@ -64,9 +64,9 @@ fi
 if [ "$need_rs" = 1 ]; then
   echo "pre-commit: running cargo fmt --check, clippy, and Rust file-size check..." >&2
   cargo fmt --check
-  cargo clippy --all-targets -- -D warnings
+  cargo clippy --workspace --all-targets -- -D warnings
   if command -v tokei >/dev/null 2>&1; then
-    tokei --output json src | python3 -c '
+    tokei --output json src crates | python3 -c '
 import json, sys
 data = json.load(sys.stdin)
 bad = [(r["name"], r["stats"]["code"]) for r in data.get("Rust", {}).get("reports", []) if r["stats"]["code"] > 500]

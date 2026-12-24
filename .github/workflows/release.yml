@@ -60,7 +60,7 @@ jobs:
 
       - name: Run Rust tests
         if: matrix.target == 'aarch64-apple-darwin'
-        run: cargo test
+        run: cargo test --workspace
 
       - name: Build and package macOS binary
         env:
