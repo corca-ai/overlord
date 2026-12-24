@@ -39,8 +39,6 @@ struct Store {
     subs: Vec<Subscription>,
 }
 
-static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
-
 fn load_or_create_vapid() -> VapidKeys {
     let path = crate::state_file("vapid.json");
     if let Ok(raw) = std::fs::read_to_string(&path)
@@ -84,13 +82,23 @@ fn save_subs(subs: &[Subscription]) {
     }
 }
 
-fn store() -> &'static Mutex<Store> {
-    STORE.get_or_init(|| {
-        Mutex::new(Store {
-            vapid: load_or_create_vapid(),
-            subs: load_subs(),
-        })
+fn load_store() -> Mutex<Store> {
+    Mutex::new(Store {
+        vapid: load_or_create_vapid(),
+        subs: load_subs(),
     })
+}
+
+#[cfg(test)]
+fn store() -> &'static Mutex<Store> {
+    thread_local!(static STORE: &'static Mutex<Store> = Box::leak(Box::new(load_store())));
+    STORE.with(|s| *s)
+}
+
+#[cfg(not(test))]
+fn store() -> &'static Mutex<Store> {
+    static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
+    STORE.get_or_init(load_store)
 }
 
 pub fn public_key() -> String {
@@ -175,10 +183,15 @@ fn send_all_with(http: &mut HttpClient, title: &str, body: &str, url: &str, tag:
     let Ok(payload) = serde_json::to_vec(&json!({ "title": title, "body": body, "url": url, "tag": tag })) else {
         return 0;
     };
+    deliver(&subs, |sub| post_push(http, &vapid, sub, &payload))
+}
+
+/// How many browsers took the message. One that has unsubscribed is forgotten.
+fn deliver(subs: &[Subscription], mut post: impl FnMut(&Subscription) -> Result<(u16, String), String>) -> usize {
     let mut expired = Vec::new();
     let mut sent = 0usize;
-    for sub in &subs {
-        match post_push(http, &vapid, sub, &payload) {
+    for sub in subs {
+        match post(sub) {
             Ok((200..=299, _)) => sent += 1,
             Ok((404 | 410, detail)) => {
                 eprintln!("overlord: push expired ({detail})");

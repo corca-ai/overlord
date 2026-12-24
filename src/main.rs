@@ -20,19 +20,28 @@ mod quota;
 mod quota_collect;
 mod quota_statusline;
 mod settings;
+#[cfg(test)]
+mod test_dir;
 mod tmux;
 mod viewport;
 
 use std::path::PathBuf;
 
 /// A file in overlord's state directory (`~/.overlord`). `OVERLORD_SOCK` names the
-/// retired hook socket; its directory still relocates all state, as tests rely on.
+/// retired hook socket; its directory still relocates all state.
+#[cfg(not(test))]
 pub fn state_file(name: &str) -> PathBuf {
     let socket = match std::env::var("OVERLORD_SOCK").ok().filter(|p| !p.is_empty()) {
         Some(p) => PathBuf::from(p),
         None => PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".overlord/hook.sock"),
     };
     socket.with_file_name(name)
+}
+
+/// Every unit test keeps its state in a folder of its own.
+#[cfg(test)]
+pub fn state_file(name: &str) -> PathBuf {
+    test_dir::path().join(name)
 }
 
 /// Wall-clock Unix time in milliseconds (0 if the clock predates the epoch).

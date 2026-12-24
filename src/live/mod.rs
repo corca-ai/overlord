@@ -394,6 +394,9 @@ pub fn valid_id(id: &str, prefix: char) -> bool {
 }
 
 #[cfg(test)]
+mod stream_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

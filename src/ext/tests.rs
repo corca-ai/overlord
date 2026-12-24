@@ -1,0 +1,227 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+/// Puts an extension on disk, its program included, without installing it.
+fn source(id: &str, manifest: Value, program: &str) -> PathBuf {
+    let dir = crate::state_file("sources").join(id);
+    std::fs::create_dir_all(dir.join("ui")).unwrap();
+    let mut full = json!({"api_version": 1, "id": id, "command": "./run"});
+    full.as_object_mut()
+        .unwrap()
+        .extend(manifest.as_object().unwrap().clone());
+    std::fs::write(dir.join("extension.json"), full.to_string()).unwrap();
+    std::fs::write(dir.join("run"), format!("#!/bin/sh\n{program}\n")).unwrap();
+    std::fs::set_permissions(dir.join("run"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("ui/index.html"), "<p>ui</p>").unwrap();
+    dir
+}
+
+fn ext(args: &[&str]) -> Result<(), String> {
+    cli::run(&args.iter().map(ToString::to_string).collect::<Vec<_>>())
+}
+
+fn install(id: &str, manifest: Value, program: &str) {
+    ext(&["add", source(id, manifest, program).to_str().unwrap()]).unwrap();
+    ext(&["enable", id]).unwrap();
+    reload();
+}
+
+fn listed(id: &str) -> Value {
+    let all = capabilities()["extensions"].as_array().unwrap().clone();
+    all.into_iter().find(|e| e["id"] == id).unwrap_or(Value::Null)
+}
+
+#[test]
+fn an_extension_is_added_disabled_then_enabled_then_gone() {
+    let dir = source("meter", json!({"kind": "quota"}), "echo '{}'");
+    ext(&["add", dir.to_str().unwrap()]).unwrap();
+    reload();
+    assert_eq!(
+        (listed("meter")["enabled"].as_bool(), is_enabled("meter")),
+        (Some(false), false)
+    );
+    assert!(
+        ext(&["add", dir.to_str().unwrap()])
+            .unwrap_err()
+            .contains("already exists")
+    );
+    ext(&["check", "meter"]).unwrap();
+    ext(&["list"]).unwrap();
+    ext(&["enable", "meter"]).unwrap();
+    reload();
+    assert!(is_enabled("meter"));
+    ext(&["disable", "meter"]).unwrap();
+    reload();
+    assert!(!is_enabled("meter"));
+    ext(&["remove", "meter"]).unwrap();
+    reload();
+    assert_eq!(listed("meter"), Value::Null);
+}
+
+#[test]
+fn an_extension_that_cannot_work_is_not_added() {
+    let taken = source("claude", json!({"kind": "quota"}), "");
+    assert!(ext(&["add", taken.to_str().unwrap()]).unwrap_err().contains("built-in"));
+    let missing = source("lost", json!({"kind": "quota", "command": "./none"}), "");
+    assert!(
+        ext(&["add", missing.to_str().unwrap()])
+            .unwrap_err()
+            .contains("not executable")
+    );
+    let escape = json!({"kind": "previewer", "entry": "ui/none.html", "globs": ["*.x"]});
+    let escape = source("escape", escape, "");
+    assert!(
+        ext(&["add", escape.to_str().unwrap()])
+            .unwrap_err()
+            .contains("not found")
+    );
+    let left: Vec<_> = std::fs::read_dir(extensions_dir()).unwrap().collect();
+    assert!(left.is_empty(), "nothing half-installed stays: {left:?}");
+    for args in [
+        &["check", "../x"][..],
+        &["remove", "../x"],
+        &["enable", "../x"],
+        &["remove", "none"],
+        &["add"],
+        &[],
+    ] {
+        assert!(ext(args).is_err(), "{args:?}");
+    }
+}
+
+#[test]
+fn an_extension_whose_program_is_missing_cannot_be_enabled() {
+    let needs = json!({"kind": "quota", "requires": ["no-such-program-anywhere"]});
+    ext(&["add", source("needy", needs, "").to_str().unwrap()]).unwrap();
+    assert!(
+        ext(&["enable", "needy"])
+            .unwrap_err()
+            .contains("no-such-program-anywhere")
+    );
+    reload();
+    let refused = update_extension("needy", Some(true), BTreeMap::new(), BTreeMap::new());
+    assert!(refused.unwrap_err().contains("missing dependencies"));
+}
+
+#[test]
+fn a_built_in_adapter_can_be_switched_off() {
+    assert!(is_enabled("codex"));
+    update_extension("codex", Some(false), BTreeMap::new(), BTreeMap::new()).unwrap();
+    assert!(!is_enabled("codex") && is_enabled("claude"));
+    let field = BTreeMap::from([("a".to_string(), json!(1))]);
+    assert!(update_extension("codex", None, field, BTreeMap::new()).is_err());
+    assert!(update_extension("none", Some(true), BTreeMap::new(), BTreeMap::new()).is_err());
+}
+
+fn configured() -> Value {
+    let field = |kind: &str, secret: bool| json!({"type": kind, "secret": secret});
+    json!({"kind": "quota", "config": {"limit": field("number", false), "token": field("string", true)}})
+}
+
+#[test]
+fn a_secret_reaches_the_program_but_never_the_browser() {
+    let program = r#"in=$(cat); case "$in" in *hunter2*) echo "$in" >&2; echo '{"id":"ok"}';; *) echo '[]';; esac"#;
+    install("meter", configured(), program);
+    assert_eq!(collect_external_quotas(), Vec::<Value>::new());
+    assert!(listed("meter")["last_error"].as_str().unwrap().contains("JSON object"));
+    let secret = BTreeMap::from([("token".to_string(), "hunter2".to_string())]);
+    let limit = BTreeMap::from([("limit".to_string(), json!(5))]);
+    let shown = update_extension("meter", None, limit, secret).unwrap();
+    assert!(!shown.to_string().contains("hunter2"), "{shown}");
+    assert_eq!(collect_external_quotas(), [json!({"id": "ok"})]);
+    assert_eq!(listed("meter")["last_error"], Value::Null);
+    let mode = std::fs::metadata(secrets_path()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0, "only its owner reads the file");
+}
+
+#[test]
+fn a_program_that_fails_does_not_tell_its_secret() {
+    install("meter", configured(), "echo 'bad token hunter2' >&2; exit 3");
+    let secret = BTreeMap::from([("token".to_string(), "hunter2".to_string())]);
+    update_extension("meter", None, BTreeMap::new(), secret).unwrap();
+    collect_external_quotas();
+    let error = listed("meter")["last_error"].to_string();
+    assert!(error.contains("[REDACTED]") && !error.contains("hunter2"), "{error}");
+}
+
+#[test]
+fn settings_of_the_wrong_kind_are_refused() {
+    install("meter", configured(), "echo '{}'");
+    let try_value = |key: &str, value: Value| {
+        update_extension("meter", None, BTreeMap::from([(key.into(), value)]), BTreeMap::new()).unwrap_err()
+    };
+    assert!(try_value("limit", json!("five")).contains("wrong value type"));
+    assert!(try_value("token", json!("hunter2")).contains("is secret"));
+    assert!(try_value("other", json!(1)).contains("unknown"));
+    let plain = BTreeMap::from([("limit".to_string(), "5".to_string())]);
+    assert!(
+        update_extension("meter", None, BTreeMap::new(), plain)
+            .unwrap_err()
+            .contains("not declared secret")
+    );
+}
+
+#[test]
+fn a_notifier_is_told_what_happened() {
+    assert!(!has_external_notifiers());
+    install("bell", json!({"kind": "notifier"}), "cat > told; echo '{}'");
+    assert!(has_external_notifiers());
+    let text = |s: &str| s.to_string();
+    notify_external(&StateTransition {
+        host: text("mac"),
+        pane: text("%1"),
+        agent: text("claude"),
+        cwd: text("/repo"),
+        from: text("working"),
+        to: text("idle"),
+        message: Some(text("done")),
+        timestamp: 7,
+    });
+    let told = std::fs::read_to_string(extensions_dir().join("bell/told")).unwrap();
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(
+        (told["event"].as_str(), told["pane"].as_str()),
+        (Some("idle"), Some("%1"))
+    );
+}
+
+#[test]
+fn a_previewer_serves_its_own_files_only() {
+    let manifest = json!({"kind": "previewer", "entry": "ui/index.html", "globs": ["*.x"]});
+    install("viewer", manifest, "");
+    let root = extensions_dir().join("viewer");
+    std::fs::write(root.join(".hidden"), "").unwrap();
+    std::os::unix::fs::symlink("/etc/hosts", root.join("ui/way-out")).unwrap();
+    assert_eq!(
+        resolve_previewer_asset("viewer", "ui/index.html"),
+        Some(root.join("ui/index.html"))
+    );
+    for path in ["", "/etc/hosts", "../viewer/run", ".hidden", "ui/way-out", "ui", "none"] {
+        assert_eq!(resolve_previewer_asset("viewer", path), None, "{path:?}");
+    }
+    assert_eq!(resolve_previewer_asset("../viewer", "run"), None);
+    ext(&["disable", "viewer"]).unwrap();
+    reload();
+    assert_eq!(resolve_previewer_asset("viewer", "ui/index.html"), None);
+}
+
+#[test]
+fn an_agent_is_observed_where_its_program_runs() {
+    let own = i32::try_from(std::process::id()).unwrap();
+    let observed = |pid| agent::observe_external_agent("%1", pid, "/repo");
+    assert!(observed(own).is_none(), "none is installed");
+    // The test's own command line holds the name of its binary.
+    let manifest = json!({"kind": "agent", "poll_ms": 5000, "process_match": {"argv_contains": ["overlord"]}});
+    install("robot", manifest, r#"echo '{"state":"working","activity":"Dig"}'"#);
+    let seen = observed(own).unwrap();
+    assert_eq!(
+        (seen.agent_id.as_str(), seen.obs.activity.as_deref()),
+        ("robot", Some("Dig"))
+    );
+    assert_eq!(seen.obs.state.unwrap().kind, "working");
+    let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    let elsewhere = observed(i32::try_from(other.id()).unwrap());
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(elsewhere.is_none(), "another program runs there");
+}

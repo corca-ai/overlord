@@ -337,3 +337,6 @@ pub fn list_files(cwd: &Path, dir: &str, query: &str) -> Result<Value, String> {
         .into_owned();
     Ok(json!({ "root": root.to_string_lossy(), "dir": rel_dir, "entries": entries }))
 }
+
+#[cfg(test)]
+mod tests;

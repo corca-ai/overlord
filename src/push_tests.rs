@@ -224,3 +224,51 @@ fn stale_peer_reseeds_without_firing_phantom_transition() {
     assert!(watcher.dedup.turn_notified.is_empty());
     assert_eq!(watcher.seen["m2|%1"].state, "idle");
 }
+
+fn subscription(endpoint: &str) -> Subscription {
+    let (_, public) = generate_p256().unwrap();
+    Subscription {
+        endpoint: endpoint.into(),
+        p256dh: B64.encode(public),
+        auth: B64.encode([7; 16]),
+    }
+}
+
+#[test]
+fn a_browser_subscribes_once_and_can_leave() {
+    assert!(!has_subscriptions());
+    subscribe(subscription("https://push.example/a")).unwrap();
+    subscribe(subscription("https://push.example/a")).unwrap();
+    subscribe(subscription("https://push.example/b")).unwrap();
+    assert_eq!(load_subs().len(), 2, "kept for the next start");
+    unsubscribe("https://push.example/a");
+    unsubscribe("https://push.example/b");
+    assert!(!has_subscriptions() && load_subs().is_empty());
+    let mut short = subscription("https://push.example/c");
+    short.auth = B64.encode([7; 3]);
+    for wrong in [subscription("http://push.example/c"), short] {
+        assert!(subscribe(wrong).is_err());
+    }
+    assert_eq!(
+        public_key(),
+        load_or_create_vapid().public_key,
+        "the key outlives a restart"
+    );
+}
+
+#[test]
+fn only_a_browser_that_left_is_forgotten() {
+    for name in ["here", "left", "broken", "offline"] {
+        subscribe(subscription(&format!("https://push.example/{name}"))).unwrap();
+    }
+    let (_, subs) = load_push_targets().unwrap();
+    let sent = deliver(&subs, |sub| match sub.endpoint.rsplit('/').next().unwrap() {
+        "here" => Ok((201, String::new())),
+        "left" => Ok((410, "gone".into())),
+        "broken" => Ok((500, "later".into())),
+        _ => Err("no route".into()),
+    });
+    let left: Vec<_> = load_subs().into_iter().map(|s| s.endpoint).collect();
+    let kept = ["here", "broken", "offline"].map(|name| format!("https://push.example/{name}"));
+    assert_eq!((sent, left), (1, kept.to_vec()));
+}

@@ -340,7 +340,7 @@ mod tests {
             Some("local user not allowed")
         );
         assert_eq!(
-            Access::proxy_refusal(&Peer::Proxy, Some("172.17.0.2")),
+            Access::proxy_refusal(&Peer::Proxy, Some("192.0.2.7")),
             Some("source is not a tailnet address")
         );
         // Without the header the request did not pass the HTTP proxy: nothing says where it began.

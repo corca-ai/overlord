@@ -199,23 +199,5 @@ pub fn cleanup_target(viewer: &str, target: Option<live::Target>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn mouse_encodings() {
-        let mut info = tmux::ScreenInfo {
-            sgr: true,
-            ..Default::default()
-        };
-        assert_eq!(report(&info, 0, 94, 8, false).unwrap(), b"\x1b[<0;95;9M");
-        assert_eq!(report(&info, 0, 94, 8, true).unwrap(), b"\x1b[<0;95;9m");
-        info.sgr = false;
-        assert_eq!(report(&info, 64, 2, 3, false).unwrap(), b"\x1b[M`#$");
-        assert!(report(&info, 0, 223, 0, false).is_err());
-        info.utf8 = true;
-        assert_eq!(
-            String::from_utf8(report(&info, 0, 94, 159, false).unwrap()).unwrap(),
-            "\x1b[M \u{7f}\u{c0}"
-        );
-    }
-}
+#[path = "pointer_tests.rs"]
+mod tests;

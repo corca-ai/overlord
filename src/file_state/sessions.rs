@@ -11,6 +11,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+pub(super) fn home(_var: &str, default: &str) -> PathBuf {
+    crate::state_file("home").join(default)
+}
+
+#[cfg(not(test))]
 pub(super) fn home(var: &str, default: &str) -> PathBuf {
     std::env::var_os(var)
         .map(PathBuf::from)

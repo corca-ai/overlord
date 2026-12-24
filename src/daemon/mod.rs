@@ -116,30 +116,37 @@ fn build_allowed_sets(cfg: &Config) -> (HashSet<String>, HashSet<String>) {
     (hosts, origins)
 }
 
+impl Http {
+    fn new(cfg: Config, states: States, quotas: crate::quota::Cache) -> Self {
+        let (allowed_hosts, allowed_origins) = build_allowed_sets(&cfg);
+        Self {
+            access: peer::Access::from_env(&cfg.listen),
+            cfg,
+            states,
+            scan_cache: Mutex::new(ScanCache::default()),
+            scan_flight: Mutex::new(()),
+            seen: Mutex::new(load_seen()),
+            idle_settle: Mutex::new(IdleSettle::default()),
+            input: Mutex::new(HashMap::new()),
+            prefix: Mutex::new(HashMap::new()),
+            quotas,
+            tailnet_cache: Mutex::new(None),
+            allowed_hosts,
+            allowed_origins,
+            view_token: generate_view_token(),
+        }
+    }
+}
+
 fn build_http(cfg: Config, states: States) -> Arc<Http> {
-    let (allowed_hosts, allowed_origins) = build_allowed_sets(&cfg);
     let quota_peers = cfg
         .peers
         .iter()
         .filter(|(name, _)| name != &cfg.name)
         .map(|(_, url)| url.clone())
         .collect();
-    Arc::new(Http {
-        access: peer::Access::from_env(&cfg.listen),
-        cfg,
-        states,
-        scan_cache: Mutex::new(ScanCache::default()),
-        scan_flight: Mutex::new(()),
-        seen: Mutex::new(load_seen()),
-        idle_settle: Mutex::new(IdleSettle::default()),
-        input: Mutex::new(HashMap::new()),
-        prefix: Mutex::new(HashMap::new()),
-        quotas: crate::quota::start(quota_peers),
-        tailnet_cache: Mutex::new(None),
-        allowed_hosts,
-        allowed_origins,
-        view_token: generate_view_token(),
-    })
+    let quotas = crate::quota::start(quota_peers);
+    Arc::new(Http::new(cfg, states, quotas))
 }
 
 fn raise_nofile_limit() {
