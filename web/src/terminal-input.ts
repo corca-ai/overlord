@@ -170,7 +170,9 @@ class TerminalInputController {
 
   private scheduleRetry(): void {
     this.reportQueue(this.queue.length);
-    const delay = Math.min(2000, 300 * 2 ** Math.min(this.retries++, 3));
+    // One failure is mostly one dropped packet, and typing waits behind it.
+    const delay = this.retries ? Math.min(2000, 300 * 2 ** (this.retries - 1)) : 50;
+    this.retries++;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
       void this.drain();

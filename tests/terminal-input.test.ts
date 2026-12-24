@@ -550,3 +550,28 @@ test('text inserted while a syllable is being composed leaves the syllable whole
     f.controller.destroy();
   }
 });
+
+test('a single failed send is retried before typing stalls, and later ones back off', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let sends = 0;
+  const controller = terminalInput(new Input() as unknown as HTMLTextAreaElement, {
+    enabled: () => true,
+    send: () => Promise.resolve(++sends < 4 ? 'retry' : true),
+    focus: () => {},
+    composition: () => {},
+  });
+  t.after(() => controller.destroy());
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  controller.text('a');
+  await settle();
+  for (const [index, delay] of [50, 300, 600].entries()) {
+    t.mock.timers.tick(delay - 1);
+    await settle();
+    assert.equal(sends, index + 1, `not before ${delay} ms`);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(sends, index + 2, `at ${delay} ms`);
+  }
+});
