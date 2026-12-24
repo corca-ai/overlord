@@ -1,16 +1,8 @@
 <script lang="ts">
+  import type { LinkMenu } from './links';
   import CloseIcon from './CloseIcon.svelte';
-  import type { Link } from './links';
   import { onEscapeCapture } from './dom-guards';
   import { copyLabel, type CopyNote } from './terminal-copy';
-
-  export interface LinkMenu {
-    link: Link;
-    left: number;
-    top: number;
-    below: boolean;
-    note: string;
-  }
 
   interface Props {
     linkMenu: LinkMenu | null;
