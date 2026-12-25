@@ -211,14 +211,19 @@ mod tests {
         run(&["select-pane", "-t", "%0", "-T", "%end 1 | 한글 ' \""]);
         let format = super::super::PANE_FORMAT;
         let new_client = || run(&["list-panes", "-a", "-F", format]);
-        let before = new_client();
         let mut link = Link::open().unwrap();
-        assert_eq!(link.list_panes(format).unwrap(), before);
+        // A new pane has no directory until its program starts, maybe between two looks.
+        let mut agreed = |panes: usize| {
+            (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                let listed = link.list_panes(format).unwrap();
+                listed.lines().count() == panes && listed == new_client()
+            })
+        };
+        assert!(agreed(1), "it lists the same");
         run(&["new-session", "-d", "-s", "other", "sleep 600"]);
         run(&["split-window", "-t", "%0", "sleep 600"]);
-        let after = link.list_panes(format).unwrap();
-        assert_eq!(after, new_client(), "it sees what changed since");
-        assert_eq!(after.lines().count(), 3);
+        assert!(agreed(3), "it sees what changed since");
         assert_eq!(
             run(&["display-message", "-p", "-t", "%0", "#{window_width}x#{window_height}"]),
             "120x40\n"
