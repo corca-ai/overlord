@@ -1,19 +1,28 @@
-//! One tmux client that stays to list the panes. Starting a tmux process for every look costs
-//! several times as much CPU as all the rest of the look. It attaches in control mode, like
-//! the live view, without a size, without output, and only while somebody looks.
+//! One tmux client that stays to list the panes, read them and type into them. Starting a
+//! tmux process each time costs several times as much CPU as all the rest of a look or a key.
+//! It attaches in control mode, like the live view, without a size, without output, and only
+//! while somebody looks.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use crate::fs_util::lock;
 
 /// tmux answers within a millisecond; one that does not is asked through a new process.
 const PATIENCE: Duration = Duration::from_secs(1);
+/// What must not be sent again is waited for longer.
+const WRITE_PATIENCE: Duration = Duration::from_secs(5);
 /// How long to do without the link after it broke, such as when its session was closed.
 const RETRY: Duration = Duration::from_secs(20);
+
+/// The frequent commands. Each names its target, so it does the same whoever sends it. What
+/// arranges windows is rare and may end the very session the link is attached to.
+const READS: [&str; 4] = ["display-message", "capture-pane", "list-panes", "show-options"];
+/// These must not run twice.
+const WRITES: [&str; 2] = ["send-keys", "paste-buffer"];
 
 type Answer = Result<String, String>;
 
@@ -32,6 +41,12 @@ static SLOT: Mutex<Slot> = Mutex::new(Slot {
     link: None,
     retry: None,
 });
+
+/// As tmux's own parser reads it: nothing is special between single quotes.
+fn command_line(args: &[&str]) -> String {
+    let quoted: Vec<_> = args.iter().map(|a| format!("'{}'", a.replace('\'', r"'\''"))).collect();
+    quoted.join(" ") + "\n"
+}
 
 /// Passes on what each command answers. Everything between the answers is notifications.
 fn read_answers(output: ChildStdout, answers: &Sender<Answer>) {
@@ -64,7 +79,7 @@ fn read_answers(output: ChildStdout, answers: &Sender<Answer>) {
 impl Link {
     pub(super) fn open() -> io::Result<Self> {
         // The session tmux itself would choose, so the order of the user's sessions stays.
-        let chosen = super::run(&["display-message", "-p", "#{session_id} #{destroy-unattached}"]);
+        let chosen = super::run_new(&["display-message", "-p", "#{session_id} #{destroy-unattached}"]);
         let chosen = chosen.map_err(io::Error::other)?;
         let (session, destroy) = chosen.trim().split_once(' ').unwrap_or((chosen.trim(), ""));
         // Such a session ends when its user leaves it, but not while this client is there.
@@ -90,22 +105,26 @@ impl Link {
             .stack_size(256 * 1024)
             .spawn(move || read_answers(output, &sender))?;
         // The first answer is that of attaching.
-        link.answer()?;
+        link.answer(PATIENCE)?.map_err(io::Error::other)?;
         Ok(link)
     }
 
-    fn answer(&self) -> io::Result<String> {
-        self.answers
-            .recv_timeout(PATIENCE)
-            .map_err(io::Error::other)?
-            .map_err(io::Error::other)
+    fn answer(&self, patience: Duration) -> io::Result<Answer> {
+        self.answers.recv_timeout(patience).map_err(io::Error::other)
     }
 
-    /// `format` is one of this program's own and has no quotes.
-    pub(super) fn list_panes(&mut self, format: &str) -> io::Result<String> {
-        writeln!(self.input, "list-panes -a -F '{format}'")?;
-        self.input.flush()?;
-        self.answer()
+    fn send(&mut self, line: &str) -> io::Result<()> {
+        // An ended client has closed its output, which its reader notices.
+        if matches!(self.answers.try_recv(), Err(TryRecvError::Disconnected)) {
+            return Err(io::Error::other("tmux client ended"));
+        }
+        self.input.write_all(line.as_bytes())?;
+        self.input.flush()
+    }
+
+    fn list_panes(&mut self, format: &str) -> io::Result<String> {
+        self.send(&command_line(&["list-panes", "-a", "-F", format]))?;
+        self.answer(PATIENCE)?.map_err(io::Error::other)
     }
 }
 
@@ -116,17 +135,53 @@ impl Drop for Link {
     }
 }
 
+impl Slot {
+    /// A link that failed once is given up: its late answer would pass for the next one.
+    fn broken(&mut self) {
+        self.link = None;
+        self.retry = Some(Instant::now() + RETRY);
+    }
+
+    fn list_panes(&mut self, format: &str) -> Option<String> {
+        let panes = self.link.as_mut()?.list_panes(format);
+        if panes.is_err() {
+            self.broken();
+        }
+        panes.ok()
+    }
+}
+
+/// Whether the link does the same with these as a new process. A line break would end the
+/// command, and only a process takes a `;` at the end of an argument for the next command.
+fn may_run(args: &[&str]) -> bool {
+    args.first().is_some_and(|c| READS.contains(c) || WRITES.contains(c))
+        && !args.iter().any(|a| a.contains('\n') || a.ends_with(';'))
+}
+
+/// What tmux answers, or nothing where a new process has to ask it.
+pub(super) fn run(args: &[&str]) -> Option<Answer> {
+    if !may_run(args) {
+        return None;
+    }
+    let writes = WRITES.contains(args.first()?);
+    let mut slot = lock(&SLOT);
+    let link = slot.link.as_mut()?;
+    let sent = link.send(&command_line(args)).is_ok();
+    if sent && let Ok(answer) = link.answer(if writes { WRITE_PATIENCE } else { PATIENCE }) {
+        return Some(answer);
+    }
+    slot.broken();
+    // It may have arrived, and a key must not be pressed twice.
+    (writes && sent).then(|| Err("tmux did not answer".into()))
+}
+
 /// Lists the panes, through the link if there is one.
 pub(super) fn list_panes(format: &str) -> Result<String, String> {
     let mut slot = lock(&SLOT);
-    if let Some(link) = &mut slot.link {
-        if let Ok(panes) = link.list_panes(format) {
-            return Ok(panes);
-        }
-        slot.link = None;
-        slot.retry = Some(Instant::now() + RETRY);
+    if let Some(panes) = slot.list_panes(format) {
+        return Ok(panes);
     }
-    let panes = super::run(&["list-panes", "-a", "-F", format])?;
+    let panes = super::run_new(&["list-panes", "-a", "-F", format])?;
     // Only now is there certainly a server: attaching would start one.
     if crate::lookers::anyone() && slot.retry.is_none_or(|at| at <= Instant::now()) {
         slot.link = Link::open().ok();
@@ -137,7 +192,7 @@ pub(super) fn list_panes(format: &str) -> Result<String, String> {
 
 /// The same, but nothing where it would take a new process.
 pub(super) fn list_panes_if_open(format: &str) -> Option<String> {
-    lock(&SLOT).link.as_mut()?.list_panes(format).ok()
+    lock(&SLOT).list_panes(format)
 }
 
 pub fn close() {
@@ -170,6 +225,79 @@ mod tests {
         );
         drop(link);
         assert_eq!(run(&["list-clients"]), "");
+        drop(server);
+    }
+
+    /// Asks through a link and through a new client, which have to agree.
+    fn both(link: &mut Link, args: &[&str]) -> Answer {
+        link.send(&command_line(args)).unwrap();
+        let answer = link.answer(PATIENCE).unwrap();
+        assert_eq!(answer, crate::tmux::run_new(args), "{args:?}");
+        answer
+    }
+
+    /// A server with the pane `%1` in a session the link is not attached to.
+    fn beside(test: &str, program: &str) -> Option<(Server, Link)> {
+        let server = Server::start(test)?;
+        let link = Link::open().unwrap();
+        let start = ["new-session", "-d", "-s", "other", "-x", "40", "-y", "9", program];
+        crate::tmux::run_new(&start).unwrap();
+        Some((server, link))
+    }
+
+    #[test]
+    fn only_what_means_the_same_goes_through_a_link() {
+        assert!(may_run(&["send-keys", "-H", "-t", "%1", "3b"]));
+        assert!(may_run(&["capture-pane", "-p", "-t", "%1"]));
+        assert!(!may_run(&["kill-pane", "-t", "%1"]));
+        assert!(!may_run(&["send-keys", "-t", "%1", "a\nkill-server"]));
+        assert!(!may_run(&["send-keys", "-t", "%1", ";"]));
+        assert!(!may_run(&[]));
+    }
+
+    #[test]
+    fn a_link_answers_as_a_new_client_does() {
+        let Some((server, mut link)) = beside("link-same", "sleep 600") else {
+            return;
+        };
+        let odd = "it's \"#{pane_id}\" ; $HOME ~ {a} \\ 한글";
+        for args in [
+            &["display-message", "-p", "-t", "%1", crate::tmux::SCREEN_FORMAT][..],
+            &["display-message", "-p", "-t", "%1", "#{pane_mode}"],
+            &["display-message", "-p", "-t", "%1", odd],
+            &["show-options", "-wqv", "-t", "%1", "window-size"],
+            &["capture-pane", "-p", "-t", "%1"],
+            &["capture-pane", "-p", "-t", "%99"],
+            &["send-keys", "-t", "%99", "Up"],
+        ] {
+            let _ = both(&mut link, args);
+        }
+        drop(server);
+    }
+
+    #[test]
+    fn a_link_types_and_scrolls_as_a_new_client_does() {
+        let Some((server, mut link)) = beside("link-keys", "seq 50; exec cat") else {
+            return;
+        };
+        let new_client = |args: &[&str]| crate::tmux::run_new(args).unwrap();
+        let screen = || new_client(&["capture-pane", "-p", "-t", "%1"]);
+        let soon = |text: &str| {
+            (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                screen().contains(text)
+            })
+        };
+        assert!(soon("50"), "the program runs");
+        both(&mut link, &["send-keys", "-H", "-t", "%1", "27", "c3", "a9"]).unwrap();
+        assert!(soon("'é'é"), "both clients typed");
+        // The keys of a mode are found through the client that sends them.
+        new_client(&["copy-mode", "-t", "%1"]);
+        both(&mut link, &["send-keys", "-X", "-N", "2", "-t", "%1", "scroll-up"]).unwrap();
+        let place = ["display-message", "-p", "-t", "%1", "#{pane_mode} #{scroll_position}"];
+        assert_eq!(both(&mut link, &place).unwrap(), "copy-mode 4\n");
+        both(&mut link, &["send-keys", "-t", "%1", "PPage"]).unwrap();
+        assert_ne!(both(&mut link, &place).unwrap(), "copy-mode 4\n");
         drop(server);
     }
 

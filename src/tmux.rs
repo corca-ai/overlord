@@ -52,13 +52,19 @@ pub(crate) fn tmux_bin() -> &'static str {
     })
 }
 
-#[cfg(test)]
+/// Runs a tmux command: through the lasting client if there is one and it may, which costs a
+/// small part of a new process.
 pub(crate) fn run(args: &[&str]) -> Result<String, String> {
+    link::run(args).unwrap_or_else(|| run_new(args))
+}
+
+#[cfg(test)]
+fn run_new(args: &[&str]) -> Result<String, String> {
     fake::answer(args)
 }
 
 #[cfg(not(test))]
-pub(crate) fn run(args: &[&str]) -> Result<String, String> {
+fn run_new(args: &[&str]) -> Result<String, String> {
     // -u: a launchd or systemd service has no UTF-8 locale; without it tmux rewrites tabs/non-ASCII to '_'.
     let out = Command::new(tmux_bin())
         .arg("-u")

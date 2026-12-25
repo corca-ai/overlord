@@ -274,7 +274,8 @@ impl Log {
     fn read_forward(&mut self, f: &mut File, len: u64, single_chunk: bool) -> std::io::Result<Vec<u8>> {
         f.seek(SeekFrom::Start(self.offset))?;
         let chunk_cap = if single_chunk { TAIL } else { CHUNK as u64 };
-        let mut bytes = Vec::new();
+        // All at once: a buffer that grows is copied, and takes twice as much.
+        let mut bytes = Vec::with_capacity(len.saturating_sub(self.offset).min(chunk_cap) as usize);
         loop {
             let want = len.saturating_sub(self.offset).min(chunk_cap);
             bytes.clear();
@@ -516,7 +517,7 @@ fn previous_context(
     loop {
         let start = end.saturating_sub(TAIL).max(floor);
         f.seek(SeekFrom::Start(start))?;
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity((end - start) as usize);
         (&mut *f).take(end - start).read_to_end(&mut bytes)?;
         if scan_window(&bytes, start, &mut seen, &mut needs, &mut found) || start == floor {
             return Ok(found);

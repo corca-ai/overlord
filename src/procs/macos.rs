@@ -3,6 +3,9 @@
 use std::ffi::CStr;
 use std::mem::{size_of, zeroed};
 use std::os::raw::{c_int, c_void};
+use std::sync::Mutex;
+
+use crate::fs_util::lock;
 
 pub fn start_secs(pid: i32) -> Option<u64> {
     unsafe {
@@ -148,17 +151,13 @@ fn sysctl_procargs(pid: i32, buf: &mut Vec<u8>) -> Option<usize> {
     None
 }
 
-/// argv of a process (KERN_PROCARGS2). Reuses a thread-local scratch buffer to avoid
-/// per-call 64 KiB heap allocations on hot process-tree scans.
+/// argv of a process (KERN_PROCARGS2). Reuses one scratch buffer to avoid per-call 64 KiB
+/// heap allocations on hot process-tree scans, and one for each of the many threads.
 pub fn argv(pid: i32) -> Option<Vec<String>> {
-    thread_local! {
-        static BUF: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![0u8; 64 * 1024]);
-    }
-    BUF.with(|cell| {
-        let mut buf = cell.borrow_mut();
-        let size = sysctl_procargs(pid, &mut buf)?;
-        parse_procargs(&buf[..size])
-    })
+    static BUF: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+    let mut buf = lock(&BUF);
+    let size = sysctl_procargs(pid, &mut buf)?;
+    parse_procargs(&buf[..size])
 }
 
 fn parse_procargs(block: &[u8]) -> Option<Vec<String>> {

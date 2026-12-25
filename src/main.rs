@@ -10,6 +10,7 @@ mod hook;
 mod install;
 mod live;
 mod lookers;
+mod memory;
 mod metrics;
 mod pointer;
 mod procs;
@@ -28,6 +29,9 @@ mod tmux;
 mod viewport;
 
 use std::path::PathBuf;
+
+#[global_allocator]
+static ALLOCATOR: memory::Returning = memory::Returning;
 
 /// A file in overlord's state directory (`~/.overlord`). `OVERLORD_SOCK` names the
 /// retired hook socket; its directory still relocates all state.
