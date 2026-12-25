@@ -1,5 +1,5 @@
-// Shared ResizeObserver and IntersectionObserver singletons for FlipLine tickers.
-// Avoids allocating N separate observer instances across all session rows.
+// Shared ResizeObserver and IntersectionObserver singletons for what moves in session rows.
+// Avoids allocating N separate observer instances across all of them.
 
 type ResizeCb = (width: number) => void;
 type VisibleCb = (visible: boolean) => void;
@@ -26,17 +26,24 @@ function getIntersectionObserver(): IntersectionObserver | null {
   return sharedIo;
 }
 
-export function observeTickerBox(el: Element, onResize: ResizeCb, onVisible: VisibleCb): () => void {
-  const ro = getResizeObserver();
+export function observeVisible(el: Element, onVisible: VisibleCb): () => void {
   const io = getIntersectionObserver();
-  resizeMap.set(el, onResize);
   visibleMap.set(el, onVisible);
-  ro?.observe(el);
   io?.observe(el);
   return () => {
-    ro?.unobserve(el);
     io?.unobserve(el);
-    resizeMap.delete(el);
     visibleMap.delete(el);
+  };
+}
+
+export function observeTickerBox(el: Element, onResize: ResizeCb, onVisible: VisibleCb): () => void {
+  const ro = getResizeObserver();
+  const stop = observeVisible(el, onVisible);
+  resizeMap.set(el, onResize);
+  ro?.observe(el);
+  return () => {
+    stop();
+    ro?.unobserve(el);
+    resizeMap.delete(el);
   };
 }

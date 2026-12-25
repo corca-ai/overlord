@@ -2,6 +2,7 @@
 
 mod assets;
 mod ext_api;
+mod feed;
 mod files_api;
 mod http_util;
 mod images;
@@ -58,6 +59,8 @@ struct Http {
     input: Mutex<HashMap<String, Arc<Mutex<VecDeque<String>>>>>,
     /// Per-pane pending tmux `Ctrl+B` prefix timestamp.
     prefix: Mutex<HashMap<String, Instant>>,
+    /// Dashboards that are told of session changes as they happen.
+    feed: feed::Feed,
     quotas: crate::quota::Cache,
     tailnet_cache: Mutex<Option<(Instant, Value)>>,
     allowed_hosts: HashSet<String>,
@@ -130,6 +133,7 @@ impl Http {
             idle_settle: Mutex::new(IdleSettle::default()),
             input: Mutex::new(HashMap::new()),
             prefix: Mutex::new(HashMap::new()),
+            feed: feed::Feed::default(),
             quotas,
             tailnet_cache: Mutex::new(None),
             allowed_hosts,
@@ -167,6 +171,17 @@ fn raise_nofile_limit() {
     rl.rlim_cur = next;
     // SAFETY: `rl` is a valid `libc::rlimit` pointer with `rlim_cur <= rlim_max`.
     let _ = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &rl) };
+}
+
+fn spawn_feed(http: Arc<Http>) {
+    let feed = std::thread::Builder::new().name("feed".into());
+    if let Err(e) = feed.spawn(move || {
+        loop {
+            http.feed_once();
+        }
+    }) {
+        eprintln!("overlord: feed: {e}");
+    }
 }
 
 fn spawn_workers(server: Arc<Server>, http: Arc<Http>) {
@@ -221,5 +236,6 @@ pub fn run(cfg: Config) {
         push_peers,
         Arc::new(move || push_http.local_session_values()),
     );
+    spawn_feed(Arc::clone(&http));
     spawn_workers(Arc::new(server), http);
 }

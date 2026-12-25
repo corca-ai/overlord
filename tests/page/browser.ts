@@ -48,6 +48,29 @@ define(globalThis, 'devicePixelRatio', 2);
 define(globalThis, 'visualViewport', null);
 define(globalThis, 'scrollTo', () => undefined);
 
+type Sighting = { target: Element; isIntersecting: boolean };
+const lookouts = new Map<Element, (entries: Sighting[]) => void>();
+class Lookout {
+  private readonly report: (entries: Sighting[]) => void;
+  constructor(report: (entries: Sighting[]) => void) {
+    this.report = report;
+  }
+  observe(target: Element): void {
+    lookouts.set(target, this.report);
+  }
+  unobserve(target: Element): void {
+    lookouts.delete(target);
+  }
+  disconnect(): void {
+    for (const [target, report] of lookouts) if (report === this.report) lookouts.delete(target);
+  }
+}
+define(globalThis, 'IntersectionObserver', Lookout);
+/** Scrolls something into sight, or out of it, and tells whoever watches it. */
+export function sight(target: Element, isIntersecting: boolean): void {
+  lookouts.get(target)?.([{ target, isIntersecting }]);
+}
+
 const box = HTMLElement.prototype;
 for (const [name, side] of [
   ['clientWidth', 'width'],

@@ -8,6 +8,7 @@ use tiny_http::{Method, Request, Response};
 
 use super::Http;
 use super::assets::{GHOSTTY_EXT, GHOSTTY_JS, serve_static, serve_web_asset};
+use super::feed::Asked;
 use super::http_util::{
     Resp, add_cors_headers, add_header, add_security_headers, err, gzip_text, header, json_resp, query, with_headers,
     with_mutation,
@@ -92,6 +93,15 @@ fn validate_pane_move(m: &MoveReq) -> Result<(), Resp> {
 /// a server-side client, and nobody is watching those panes.
 pub(super) fn shows_user_presence(path: &str, has_origin: bool) -> bool {
     matches!(path, "/api/file" | "/api/seen" | "/api/pointer") || (path == "/api/keys" && has_origin)
+}
+
+fn refuse_stream(req: Request, origin: Option<&str>, mut response: Resp) {
+    add_header(&mut response, "Cache-Control", "no-store");
+    add_header(&mut response, "Vary", "Origin");
+    if let Some(origin) = origin {
+        add_header(&mut response, "Access-Control-Allow-Origin", origin);
+    }
+    let _ = req.respond(response);
 }
 
 impl Http {
@@ -186,9 +196,12 @@ impl Http {
 
     pub(super) fn handle(&self, mut req: Request) {
         let (allowed_origin, refusal) = self.admit(&req);
-        if refusal.is_none() && req.method() == &Method::Get && req.url().split('?').next() == Some("/api/live") {
-            self.start_live(req, allowed_origin);
-            return;
+        if refusal.is_none() && req.method() == &Method::Get {
+            match req.url().split('?').next() {
+                Some("/api/live") => return self.start_live(req, allowed_origin),
+                Some("/api/sessions/live") => return self.start_feed(req, allowed_origin),
+                _ => {}
+            }
         }
         if refusal.is_none()
             && let Some(file_resp) = self.try_respond_file(&req, allowed_origin.as_deref())
@@ -203,22 +216,24 @@ impl Http {
     fn start_live(&self, req: Request, origin: Option<String>) {
         match prepare_live(req.url()) {
             Ok((target, slot)) => {
+                let pace = live::pace(query(req.url()).get("pace").map(String::as_str));
                 // Long-lived responses must never occupy the regular API worker.
                 if let Err(e) = std::thread::Builder::new()
                     .name("screen-live".into())
-                    .spawn(move || live::serve(req, origin, target, slot))
+                    .spawn(move || live::serve(req, origin, target, pace, slot))
                 {
                     eprintln!("overlord: live worker: {e}");
                 }
             }
-            Err(mut response) => {
-                add_header(&mut response, "Cache-Control", "no-store");
-                add_header(&mut response, "Vary", "Origin");
-                if let Some(origin) = origin {
-                    add_header(&mut response, "Access-Control-Allow-Origin", &origin);
-                }
-                let _ = req.respond(response);
-            }
+            Err(response) => refuse_stream(req, origin.as_deref(), response),
+        }
+    }
+
+    fn start_feed(&self, req: Request, origin: Option<String>) {
+        match self.feed.admit(Asked::parse(req.url())) {
+            // The feed's own thread writes to it from here on.
+            Ok(asked) => self.feed.join(asked, live::Sse::open(req, origin)),
+            Err(response) => refuse_stream(req, origin.as_deref(), response),
         }
     }
 
@@ -255,6 +270,7 @@ impl Http {
             "/api/quotas" => self.api_quotas(),
             "/api/settings" => json_resp(200, &json!(crate::settings::get())),
             "/api/sessions" => self.api_sessions_get(req, url),
+            "/api/sessions/keep" => self.api_sessions_keep(url),
             "/api/screen" => self.api_screen(url),
             p if p.starts_with("/view/") => self.serve_view(p),
             p if p.starts_with("/ext/") => self.serve_ext(p),

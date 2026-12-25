@@ -48,7 +48,7 @@ export function session(pane: string, more: Partial<FakeSession> = {}): FakeSess
   };
 }
 
-/** One pane's live stream, as far as a page has one open. */
+/** A live stream, of one pane or of the session list, as far as a page has one open. */
 export class Stream extends EventTarget {
   static readonly open = new Set<Stream>();
   readonly url: string;
@@ -81,6 +81,8 @@ export class FakeHost {
   readonly text = new Map<string, string>();
   sessions: FakeSession[];
   online = true;
+  /** Sends its sessions as they change. A daemon from before that is asked again and again. */
+  feeds = false;
   size: Size = { cols: 120, rows: 40 };
   peers: { name: string; url: string }[] = [];
   answers: Record<string, Answer>;
@@ -92,6 +94,7 @@ export class FakeHost {
     this.answers = {
       '/api/peers': () => ({ self: this.name, peers: this.peers }),
       '/api/sessions': () => ({ host: this.name, sessions: this.sessions }),
+      '/api/sessions/keep': () => (this.feeds ? { ok: true } : new Refusal(404, 'not found')),
       '/api/screen': (_, query) => this.screen(query.get('pane') ?? ''),
       '/api/viewport': (body) => this.resize(body),
       '/api/seen': (body) => {
@@ -121,9 +124,25 @@ export class FakeHost {
     return [...Stream.open].find((s) => FakeHost.of(s.url) === this && s.pane === pane);
   }
 
+  /** The stream of the session list. */
+  feed(): Stream | undefined {
+    return [...Stream.open].find((s) => FakeHost.of(s.url) === this && s.url.includes('/api/sessions/live'));
+  }
+
+  /** The sessions change, and whoever follows them is told. */
+  update(sessions: FakeSession[]): void {
+    this.sessions = sessions;
+    this.feed()?.send('sessions', { sessions });
+  }
+
   connected(stream: Stream): void {
-    if (!this.online) {
+    const feed = stream === this.feed();
+    if (!this.online || (feed && !this.feeds)) {
       stream.onerror?.();
+      return;
+    }
+    if (feed) {
+      this.update(this.sessions);
       return;
     }
     stream.send('viewer', { viewer: VIEWER });
@@ -131,7 +150,7 @@ export class FakeHost {
   }
 
   private redraw(): void {
-    for (const s of Stream.open) if (FakeHost.of(s.url) === this) s.send('screen', this.screen(s.pane));
+    for (const s of Stream.open) if (FakeHost.of(s.url) === this && s.pane) s.send('screen', this.screen(s.pane));
   }
 
   private resize(body: Record<string, unknown>): unknown {

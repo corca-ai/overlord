@@ -1,0 +1,287 @@
+//! The session list, sent to open dashboards when it changes (`/api/sessions/live`).
+//!
+//! One thread looks for all of them, and sleeps while there are none. A dashboard renews its
+//! stream now and then (`/api/sessions/keep`): that tells it that the host is still there, and
+//! tells the host that somebody still looks, so neither side has to send anything else.
+
+use std::collections::HashMap;
+use std::io;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::Http;
+use super::http_util::{Resp, err, json_resp, query};
+use crate::fs_util::lock;
+use crate::live::Sse;
+
+/// How long a dashboard counts as looking after it last said so. It says so every 30 s.
+const LEASE: Duration = Duration::from_secs(45);
+/// How often a host without a busy agent is looked at, however often a dashboard asks.
+const QUIET: Duration = Duration::from_secs(10);
+const DEFAULT_EVERY: u64 = 5000;
+const MAX_VIEWERS: usize = 32;
+
+/// What a dashboard says of itself, as it opens its stream and as it renews it.
+pub(super) struct Asked {
+    viewer: String,
+    /// The least time between two looks at the sessions.
+    every: Duration,
+    /// A person is at this dashboard, so Web Push need not call them.
+    active: bool,
+    close: bool,
+}
+
+impl Asked {
+    pub(super) fn parse(url: &str) -> Self {
+        let q: HashMap<String, String> = query(url);
+        let flag = |name: &str| q.get(name).is_some_and(|v| v == "1");
+        let every = q.get("every").and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_EVERY);
+        Self {
+            viewer: q.get("viewer").cloned().unwrap_or_default(),
+            every: Duration::from_millis(every.clamp(2000, 60_000)),
+            active: flag("active"),
+            close: flag("close"),
+        }
+    }
+}
+
+struct Viewer {
+    id: String,
+    out: Sse,
+    every: Duration,
+    active: bool,
+    renewed: Instant,
+    due: Instant,
+    sent: Option<Vec<Value>>,
+}
+
+#[derive(Default)]
+pub(super) struct Feed {
+    viewers: Mutex<Vec<Viewer>>,
+    wake: Condvar,
+}
+
+fn is_busy(session: &Value) -> bool {
+    matches!(session["state"].as_str(), Some("working" | "needs_you"))
+        || session["pending_questions"].as_u64().is_some_and(|n| n > 0)
+}
+
+impl Feed {
+    pub(super) fn admit(&self, asked: Asked) -> Result<Asked, Resp> {
+        if asked.viewer.len() != 32 || !asked.viewer.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(err(400, "invalid viewer"));
+        }
+        if lock(&self.viewers).len() >= MAX_VIEWERS {
+            return Err(err(429, "too many dashboards"));
+        }
+        Ok(asked)
+    }
+
+    pub(super) fn join(&self, asked: Asked, out: io::Result<Sse>) {
+        let Ok(out) = out else { return };
+        let now = Instant::now();
+        let mut viewers = lock(&self.viewers);
+        viewers.retain(|v| v.id != asked.viewer);
+        viewers.push(Viewer {
+            id: asked.viewer,
+            out,
+            every: asked.every,
+            active: asked.active,
+            renewed: now,
+            due: now,
+            sent: None,
+        });
+        self.wake.notify_one();
+    }
+
+    /// Whether the stream is still there, now for another while.
+    fn renew(&self, asked: &Asked, now: Instant) -> bool {
+        let mut viewers = lock(&self.viewers);
+        if asked.close {
+            viewers.retain(|v| v.id != asked.viewer);
+            return true;
+        }
+        let Some(viewer) = viewers.iter_mut().find(|v| v.id == asked.viewer) else {
+            return false;
+        };
+        // Whoever wants to know sooner than before has just started to look.
+        if asked.every < viewer.every {
+            viewer.due = now;
+            self.wake.notify_one();
+        }
+        viewer.every = asked.every;
+        viewer.active = asked.active;
+        viewer.renewed = now;
+        true
+    }
+
+    /// Returns once a dashboard is due to be told, and says whether a person is at one.
+    fn wait(&self) -> bool {
+        let mut viewers = lock(&self.viewers);
+        loop {
+            let now = Instant::now();
+            viewers.retain(|v| now.saturating_duration_since(v.renewed) < LEASE);
+            let Some(due) = viewers.iter().map(|v| v.due).min() else {
+                viewers = self.wake.wait(viewers).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            };
+            if due <= now {
+                return viewers.iter().any(|v| v.active);
+            }
+            let sleep = self.wake.wait_timeout(viewers, due - now);
+            viewers = sleep.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    fn publish(&self, host: &str, sessions: &[Value], now: Instant) {
+        let rest = if sessions.iter().any(is_busy) {
+            Duration::ZERO
+        } else {
+            QUIET
+        };
+        lock(&self.viewers).retain_mut(|v| {
+            if v.due > now {
+                return true;
+            }
+            v.due = now + v.every.max(rest);
+            if v.sent.as_deref() == Some(sessions) {
+                return true;
+            }
+            v.sent = Some(sessions.to_vec());
+            // A repeated list costs next to nothing: the stream is packed as a whole.
+            let list = json!({ "host": host, "sessions": sessions });
+            v.out.event("sessions", &list).is_ok()
+        });
+    }
+}
+
+impl Http {
+    /// One look at the sessions for everyone who is due.
+    pub(super) fn feed_once(&self) {
+        if self.feed.wait() {
+            crate::push::note_client_active();
+        }
+        crate::quota::touch();
+        let sessions = self.local_session_values();
+        self.feed.publish(&self.cfg.name, &sessions, Instant::now());
+    }
+
+    pub(super) fn api_sessions_keep(&self, url: &str) -> Resp {
+        let asked = Asked::parse(url);
+        if !self.feed.renew(&asked, Instant::now()) {
+            return err(410, "stream ended");
+        }
+        if asked.active && !asked.close {
+            crate::push::note_client_active();
+        }
+        json_resp(200, &json!({ "ok": true }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+
+    struct Wire(Sender<String>);
+
+    impl Write for Wire {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0
+                .send(String::from_utf8_lossy(buf).into_owned())
+                .map_err(io::Error::other)?;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn asked(more: &str) -> Asked {
+        Asked::parse(&format!("/x?viewer={ID}{more}"))
+    }
+
+    fn join(feed: &Feed, more: &str) -> Receiver<String> {
+        let (tx, events) = channel();
+        feed.join(asked(more), Sse::from_writer(Box::new(Wire(tx))));
+        events
+    }
+
+    fn next(events: &Receiver<String>) -> Option<String> {
+        events.recv_timeout(Duration::from_millis(300)).ok()
+    }
+
+    #[test]
+    fn a_dashboard_hears_only_of_changes_and_not_before_it_is_due() {
+        let feed = Feed::default();
+        let events = join(&feed, "&every=5000&active=1");
+        assert!(feed.wait(), "a person looks");
+        let start = Instant::now();
+        let list = |state: &str| [json!({"pane": "%0", "state": state})];
+        feed.publish("mac", &list("working"), start);
+        assert!(next(&events).unwrap().contains(r#""state":"working""#));
+        feed.publish("mac", &list("working"), start + Duration::from_secs(5));
+        feed.publish("mac", &list("idle"), start + Duration::from_secs(6));
+        assert_eq!(next(&events), None, "the same list, then one too soon");
+        feed.publish("mac", &list("idle"), start + Duration::from_secs(10));
+        assert!(next(&events).unwrap().contains(r#""state":"idle""#));
+        feed.publish("mac", &list("error"), start + Duration::from_secs(16));
+        assert_eq!(next(&events), None, "a quiet host is looked at less often");
+        feed.publish("mac", &list("error"), start + Duration::from_secs(20));
+        assert!(next(&events).is_some());
+    }
+
+    #[test]
+    fn a_dashboard_that_returns_to_the_list_is_told_at_once() {
+        let feed = Feed::default();
+        let events = join(&feed, "&every=15000");
+        assert!(!feed.wait(), "nobody is at it");
+        let now = Instant::now();
+        feed.publish("mac", &[], now);
+        next(&events).unwrap();
+        assert!(feed.renew(&asked("&every=5000&active=1"), now));
+        assert!(feed.wait());
+        feed.publish("mac", &[json!({"pane": "%1"})], Instant::now());
+        assert!(next(&events).is_some());
+    }
+
+    #[test]
+    fn a_stream_ends_when_closed_replaced_or_forgotten() {
+        let feed = Feed::default();
+        let first = join(&feed, "");
+        let _second = join(&feed, "");
+        assert_eq!(lock(&feed.viewers).len(), 1, "one stream for each dashboard");
+        assert!(first.recv().is_err());
+        let now = Instant::now();
+        assert!(feed.renew(&asked("&close=1"), now));
+        assert!(!feed.renew(&asked(""), now), "it has to open a new one");
+
+        let forgotten = join(&feed, "");
+        lock(&feed.viewers)[0].renewed = now.checked_sub(LEASE).unwrap();
+        std::thread::scope(|s| {
+            let waiting = s.spawn(|| feed.wait());
+            assert!(forgotten.recv().is_err(), "nobody renewed it");
+            let _new = join(&feed, "&active=1");
+            assert!(waiting.join().unwrap());
+        });
+    }
+
+    #[test]
+    fn strangers_and_crowds_are_turned_away() {
+        let feed = Feed::default();
+        let status = |url: &str| feed.admit(Asked::parse(url)).err().map(|r| r.status_code().0);
+        assert_eq!(status("/x"), Some(400));
+        assert_eq!(status("/x?viewer=0123456789abcdef0123456789abcde%2f"), Some(400));
+        for n in 0..MAX_VIEWERS {
+            let url = format!("/x?viewer={n:032x}");
+            assert_eq!(status(&url), None);
+            feed.join(Asked::parse(&url), Sse::from_writer(Box::new(io::sink())));
+        }
+        assert_eq!(status(&format!("/x?viewer={ID}")), Some(429));
+    }
+}

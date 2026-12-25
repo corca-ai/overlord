@@ -99,7 +99,8 @@
     if (!revealed) revealLimit = setTimeout(() => { if (mounted) revealed = true; }, 1800);
     const version = generation;
     const active = (): boolean => mounted && version === generation && !document.hidden;
-    watcher = watchScreen({ url, pane,
+    // A phone need not draw every step of an agent's spinner. After input the daemon is as quick as ever.
+    watcher = watchScreen({ url, pane, pace: touch ? 150 : undefined,
       onScreen(r) { if (active()) { unechoed = awaitingEcho(unechoed, snapshot?.cursor, r.cursor); snapshot = r; } },
       // A recovered stream supersedes the errors left by the outage, except the
       // notice that explains why only plain text is shown.

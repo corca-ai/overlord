@@ -234,7 +234,7 @@
     window.addEventListener('pagehide', release, { signal });
     window.addEventListener('pageshow', (e) => { if (e.persisted) wake(); }, { signal });
     window.addEventListener('focus', () => { focused = true; if (!document.hidden) wake(); }, { signal });
-    window.addEventListener('blur', () => { focused = false; }, { signal });
+    window.addEventListener('blur', () => { focused = false; fleet.lookedAway(); }, { signal });
     window.addEventListener('popstate', () => { applyRoute(false); }, { signal });
     const detachViewport = attachViewportFit({
       onFit: () => {

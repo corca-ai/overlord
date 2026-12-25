@@ -243,6 +243,14 @@ fn sessions_are_listed_once_per_change() {
 }
 
 #[test]
+fn a_dashboard_whose_stream_is_gone_is_told_so() {
+    let daemon = Daemon::new();
+    let keep = |more: &str| daemon.get(&format!("/api/sessions/keep?viewer={}{more}", "a".repeat(32)));
+    assert_eq!(keep("").error(), (410, "stream ended".into()));
+    assert_eq!(keep("&close=1").status, 200);
+}
+
+#[test]
 fn a_screen_is_read_from_a_pane_that_exists() {
     let daemon = Daemon::new();
     assert_eq!(daemon.get("/api/screen").error(), (400, "pane required".into()));

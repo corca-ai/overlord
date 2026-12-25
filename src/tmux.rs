@@ -91,7 +91,7 @@ fn ensure_bell_hook(server_pid: u64) {
 
 pub fn list_panes() -> Vec<Pane> {
     let fmt = "#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_name}\t#{session_id}\t#{pane_top}\t#{pane_left}\t#{@overlord_bell}\t#{pid}\t#{pane_title}";
-    // Polled every two seconds per dashboard: report a failure (e.g. no server
+    // Run every few seconds while a dashboard is open: report a failure (e.g. no server
     // running) when it starts or changes, not on every poll into an unrotated log.
     static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
     let out = run(&["list-panes", "-a", "-F", fmt]);

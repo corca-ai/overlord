@@ -13,6 +13,7 @@ import {
   type Host,
 } from './host-state';
 import { releaseStickyViewports } from './live-screen';
+import { SessionFeed } from './session-feed';
 import { merge, parseMetrics, type Metrics } from './metrics';
 import type { DropMode } from './pane-drop';
 import {
@@ -59,6 +60,9 @@ export class Fleet {
   private tailnet = $state<Record<string, TailPeer>>({});
   private tailnetAt = 0;
   private readonly lastOkAt = new Map<string, number>();
+  private readonly feeds = new Map<string, SessionFeed>();
+  /** When to try for a stream again at a host that gave none, or whose stream broke. */
+  private readonly feedAt = new Map<string, number>();
   private clock: ReturnType<typeof setTimeout> | undefined;
   private moveErrorTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly looking: Looking;
@@ -125,20 +129,64 @@ export class Fleet {
 
   private pollInterval(h: Host): number {
     if (h.error) return backoffMs(h.fails);
+    return this.interest(h, hasActiveSessions(this.sessions[h.name]?.sessions));
+  }
+
+  private interest(h: Host, anyBusy: boolean): number {
     return sessionPollInterval({
       listVisible: this.looking.listVisible(),
       focused: this.looking.focused(),
       hasActive: this.looking.selected()?.host.name === h.name,
-      anyBusy: hasActiveSessions(this.sessions[h.name]?.sessions),
+      anyBusy,
     });
+  }
+
+  private present(): boolean {
+    return this.looking.touch || navigator.maxTouchPoints > 0 || document.hasFocus();
+  }
+
+  /** Keeps a host's sessions current: by a stream, or by asking while there is none. */
+  private follow(h: Host): void {
+    if (this.stopped || document.hidden) return;
+    const feed = this.feeds.get(h.name);
+    if (feed) feed.renew();
+    else if (h.error || Date.now() < (this.feedAt.get(h.name) ?? 0)) void this.poll(h);
+    else this.openFeed(h);
+  }
+
+  private openFeed(h: Host): void {
+    clearTimeout(h.timer);
+    const feed = new SessionFeed({
+      url: h.url,
+      // The daemon itself slows down while its agents rest.
+      every: () => this.interest(h, true),
+      active: () => this.present(),
+      onSessions: (data) => {
+        this.apply(h, data);
+      },
+      onAlive: () => {
+        this.markOk(h);
+      },
+      onEnd: (worked) => {
+        this.feeds.delete(h.name);
+        this.feedAt.set(h.name, Date.now() + (worked ? 5000 : 60_000));
+        void this.poll(h);
+      },
+    });
+    this.feeds.set(h.name, feed);
+    feed.open();
+  }
+
+  private closeFeeds(): void {
+    for (const feed of this.feeds.values()) feed.close();
+    this.feeds.clear();
   }
 
   private async ask(h: Host): Promise<void> {
     const revision = h.mutation;
     const current = (): boolean => !this.stopped && revision === h.mutation;
     try {
-      const active = this.looking.touch || navigator.maxTouchPoints > 0 || document.hasFocus();
-      const res = await fetchHostSessions(h.url, h.connected ? h.etag : '', active);
+      const res = await fetchHostSessions(h.url, h.connected ? h.etag : '', this.present());
       if (!current()) return;
       h.etag = res.etag;
       if (res.data) this.apply(h, res.data);
@@ -150,7 +198,7 @@ export class Fleet {
     }
   }
 
-  async poll(h: Host): Promise<void> {
+  private async poll(h: Host): Promise<void> {
     clearTimeout(h.timer);
     h.timer = undefined;
     if (this.stopped || document.hidden || h.polling) return;
@@ -158,7 +206,10 @@ export class Fleet {
     await this.ask(h);
     h.polling = false;
     void this.lookupTailnet();
-    if (!this.stopped && !document.hidden) h.timer = setTimeout(() => void this.poll(h), this.pollInterval(h));
+    if (this.stopped || document.hidden || this.feeds.has(h.name)) return;
+    h.timer = setTimeout(() => {
+      this.follow(h);
+    }, this.pollInterval(h));
   }
 
   // Load history: one full hour on first contact, then only new 5 s samples.
@@ -178,7 +229,7 @@ export class Fleet {
       h.metricsBusy = false;
     }
     if (this.stopped || document.hidden || !this.looking.statsVisible()) return;
-    const delay = h.error ? backoffMs(h.fails) : metricsPollInterval(this.looking.focused());
+    const delay = h.error ? backoffMs(h.fails) : metricsPollInterval(this.looking.focused(), this.looking.touch);
     h.metricsTimer = setTimeout(() => void this.pollMetrics(h), delay);
   }
 
@@ -210,7 +261,8 @@ export class Fleet {
     if (!isHostOnline(host)) return;
     const body = JSON.stringify({ pane });
     void api(host.url, '/api/seen', { method: 'POST', headers, body }).catch(() => {
-      /* best-effort */
+      // Best effort. But a stream does not repeat what the host still believes.
+      if (this.feeds.has(host.name)) void this.refresh(host);
     });
   }
 
@@ -277,13 +329,19 @@ export class Fleet {
   askAll(): void {
     this.now = Date.now();
     for (const h of this.hosts) {
-      void this.poll(h);
+      this.follow(h);
       void this.pollMetrics(h);
     }
   }
 
+  /** Nobody looks for now, though the page may still be in sight. */
+  lookedAway(): void {
+    for (const feed of this.feeds.values()) feed.renew();
+  }
+
   pause(): void {
     this.stopClock();
+    this.closeFeeds();
     for (const h of this.hosts) {
       clearTimeout(h.timer);
       clearTimeout(h.metricsTimer);

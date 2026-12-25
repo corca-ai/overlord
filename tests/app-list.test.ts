@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
+import { sight } from './page/browser';
 import { Refusal, session } from './page/host';
 import { Page, pause, until } from './page/page';
 
@@ -160,4 +161,94 @@ test("a phone's own keyboard stays away: Overlord's types into a field", async (
   await page.tap('a', 'b', 'Backspace');
   await until('the text', () => field.value === '/repo/project2a');
   assert.equal(field.getAttribute('inputmode'), 'none');
+});
+
+test('a host that sends its sessions is not asked for them', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  page = new Page({ hosts: { mac: [session('%1', { state: 'working' })] }, feeds: true });
+  const mac = page.hosts['mac']!;
+  await until('the row', () => page.row('mac|%1')?.classList.contains('working'));
+  assert.match(mac.feed()!.url, /viewer=[0-9a-f]{32}&every=5000&active=1$/);
+  mac.update([session('%1'), session('%5')]);
+  await until('the new pane', () => page.rows().length === 2);
+  mock.timers.tick(29_000);
+  await pause(20);
+  assert.equal(mac.sent('/api/sessions').length + mac.sent('/api/sessions/keep').length, 0);
+  mock.timers.tick(1000);
+  await until('a sign of life', () => mac.sent('/api/sessions/keep').length === 1);
+  page.hide(true);
+  assert.equal(mac.feed(), undefined);
+  await until('a goodbye', () => mac.sent('/api/sessions/keep').length === 2);
+  page.hide(false);
+  await until('a new stream', () => mac.feed());
+});
+
+test('a broken stream is replaced by questions until the host answers again', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  page = new Page({ hosts: HOSTS, feeds: true });
+  await until('all hosts', () => page.rows().length === 3);
+  const mini = page.hosts['mini']!;
+  mini.online = false;
+  // Nothing tells of a host that went to sleep, except that it does not answer.
+  mock.timers.tick(30_000);
+  await until('the stream given up', () => !mini.feed());
+  for (const wait of [5000, 10_000]) {
+    await pause(20);
+    mock.timers.tick(wait);
+  }
+  await until('the pane marked', () => page.row('mini|%1')!.classList.contains('stale'));
+  mini.online = true;
+  await pause(20);
+  mock.timers.tick(20_000);
+  await until('the pane back', () => !page.row('mini|%1')!.classList.contains('stale'));
+  await pause(20);
+  mock.timers.tick(5000);
+  await until('its stream back', () => mini.feed());
+  assert.ok(page.hosts['mac']!.feed(), 'the other host was never disturbed');
+  assert.equal(page.hosts['mac']!.sent('/api/sessions').length, 0);
+});
+
+test('a daemon that has no stream of sessions is asked, and only now and then for a stream', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  page = new Page({ hosts: { mac: [session('%1', { state: 'working' })] } });
+  const mac = page.hosts['mac']!;
+  await until('the row', () => page.row('mac|%1'));
+  for (let asked = 1; asked < 4; asked++) {
+    await until('a question', () => mac.sent('/api/sessions').length === asked);
+    await pause(10);
+    mock.timers.tick(5000);
+  }
+  assert.equal(mac.feed(), undefined);
+  mac.feeds = true;
+  await pause(10);
+  mock.timers.tick(50_000);
+  await until('a stream', () => mac.feed());
+});
+
+test('a pane that could not be marked as read is shown unread again', async () => {
+  page = new Page({ hosts: { mac: [session('%1', { unseen: true })] }, feeds: true, desktop: true });
+  const mac = page.hosts['mac']!;
+  await until('an unread row', () => page.row('mac|%1')?.classList.contains('ind-unseen'));
+  mac.answers['/api/seen'] = () => new Refusal(500, 'disk full');
+  await page.click('mac|%1');
+  await until('the host was told', () => mac.sent('/api/seen').length > 0);
+  await until('its own view again', () => page.row('mac|%1')!.classList.contains('ind-unseen'));
+});
+
+test('a page that nobody looks at says so', async () => {
+  page = new Page({ hosts: HOSTS, feeds: true, desktop: true });
+  const mac = page.hosts['mac']!;
+  await until('all hosts', () => page.rows().length === 3);
+  window.dispatchEvent(new Event('blur'));
+  await until('told', () => mac.sent('/api/sessions/keep').length === 1);
+});
+
+test('the ring of a working agent rests while it is scrolled out of sight', async () => {
+  page = new Page({ hosts: HOSTS });
+  const ring = await until('a ring', () => page.find('.agent-chip.working'));
+  assert.ok(!ring.classList.contains('away'));
+  sight(ring, false);
+  await until('it rests', () => ring.classList.contains('away'));
+  sight(ring, true);
+  await until('it turns', () => !ring.classList.contains('away'));
 });

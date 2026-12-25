@@ -1,32 +1,35 @@
 //! Demand-only HTTP/2 SSE (through Tailscale Serve) backed by tmux control mode.
 //! No screen polling or persistent observer when nobody is watching. One bounded
-//! worker/control client per viewer; only changed snapshots, at most 20 fps.
+//! worker/control client per viewer; only changed snapshots, at most 20 fps, or as few
+//! as the viewer asks for while nobody types.
 
 mod control;
 mod copied;
+mod sse;
 
-use std::io::{self, Write};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tiny_http::Request;
 
-use crate::{gzip, procs, tmux};
+use crate::{procs, tmux};
 use control::{Control, Kind, Parser, dirty_event, output_of};
 use copied::{Osc52, changed_buffer, read_buffer};
 
 pub use control::{close, expect_copy, invalidate};
+pub(crate) use sse::Sse;
 
 const FRAME: Duration = Duration::from_millis(50);
+const SLOWEST_FRAME: Duration = Duration::from_secs(1);
+/// After input the screen follows at full speed for this long, whatever the viewer's pace.
+const ANSWERING: Duration = Duration::from_secs(1);
 const SETTLE: Duration = Duration::from_millis(8);
 const MAX_SETTLE: Duration = Duration::from_millis(32);
 const HEARTBEAT: Duration = Duration::from_secs(20);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_VIEWERS: usize = 8;
-const WRITE_QUEUE: usize = 4;
 static VIEWERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone)]
@@ -35,6 +38,14 @@ pub struct Target {
     pub session: String,
     pub pid: i32,
     pub started: u64,
+}
+
+/// The least time between two screens while the pane keeps changing by itself, from a
+/// request in milliseconds. A phone asks for fewer screens than a desktop.
+pub fn pace(asked: Option<&str>) -> Duration {
+    asked
+        .and_then(|ms| ms.parse().ok())
+        .map_or(FRAME, |ms| Duration::from_millis(ms).clamp(FRAME, SLOWEST_FRAME))
 }
 
 impl Target {
@@ -64,115 +75,7 @@ impl Drop for Slot {
     }
 }
 
-// tiny_http's normal Response reader may buffer small chunks. Write and flush
-// chunked HTTP/1.1 explicitly on loopback; Serve forwards SSE immediately over h2.
-// Writes are decoupled onto a bounded writer thread so a stalled mobile client
-// cannot block the live watcher, hold MAX_VIEWERS slots, or leak tmux -C children.
-struct Sse {
-    tx: SyncSender<Vec<u8>>,
-    closed: Arc<AtomicBool>,
-    buf: Vec<u8>,
-    gzip: Option<gzip::Stream>,
-}
-
-impl Sse {
-    fn from_writer(mut writer: Box<dyn Write + Send>) -> io::Result<Self> {
-        let (tx, rx) = sync_channel::<Vec<u8>>(WRITE_QUEUE);
-        let closed = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&closed);
-        std::thread::Builder::new()
-            .name("sse-writer".into())
-            .stack_size(128 * 1024)
-            .spawn(move || {
-                while let Ok(frame) = rx.recv() {
-                    if writer.write_all(&frame).is_err() || writer.flush().is_err() {
-                        flag.store(true, Ordering::Release);
-                        break;
-                    }
-                }
-            })?;
-        Ok(Self {
-            tx,
-            closed,
-            buf: Vec::with_capacity(4096),
-            gzip: None,
-        })
-    }
-
-    fn send(&self, wire: Vec<u8>) -> io::Result<()> {
-        if self.closed.load(Ordering::Acquire) {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "sse writer closed"));
-        }
-        match self.tx.try_send(wire) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Err(io::Error::new(io::ErrorKind::TimedOut, "sse client stalled")),
-            Err(TrySendError::Disconnected(_)) => Err(io::Error::new(io::ErrorKind::BrokenPipe, "sse writer closed")),
-        }
-    }
-
-    fn open(req: Request, origin: Option<String>) -> io::Result<Self> {
-        let gzip = gzip::accepted(&req);
-        let mut out = Self::from_writer(req.into_writer())?;
-        let mut head = Vec::with_capacity(512);
-        write!(
-            head,
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nVary: Origin, Accept-Encoding\r\n"
-        )?;
-        if let Some(origin) = origin {
-            write!(head, "Access-Control-Allow-Origin: {origin}\r\n")?;
-        }
-        if gzip {
-            write!(head, "Content-Encoding: gzip\r\n")?;
-            out.gzip = Some(gzip::Stream::new());
-        }
-        write!(head, "\r\n")?;
-        out.send(head)?;
-        out.chunk(": connected\n\n")?;
-        Ok(out)
-    }
-
-    fn send_chunk(&self, data: &[u8]) -> io::Result<()> {
-        let mut wire = Vec::with_capacity(data.len() + 16);
-        write!(wire, "{:x}\r\n", data.len())?;
-        wire.extend_from_slice(data);
-        wire.extend_from_slice(b"\r\n");
-        self.send(wire)
-    }
-
-    fn send_buf(&mut self) -> io::Result<()> {
-        match &mut self.gzip {
-            Some(stream) => {
-                let packed = stream.frame(&self.buf)?;
-                self.send_chunk(&packed)
-            }
-            None => self.send_chunk(&self.buf),
-        }
-    }
-
-    fn chunk(&mut self, data: &str) -> io::Result<()> {
-        self.buf.clear();
-        self.buf.extend_from_slice(data.as_bytes());
-        self.send_buf()
-    }
-
-    fn event(&mut self, name: &str, data: &impl serde::Serialize) -> io::Result<()> {
-        self.buf.clear();
-        write!(self.buf, "event: {name}\ndata: ")?;
-        serde_json::to_writer(&mut self.buf, data)?;
-        self.buf.extend_from_slice(b"\n\n");
-        self.send_buf()
-    }
-
-    fn finish(&mut self) {
-        // A gzip stream without its trailer reads as a broken download.
-        if let Some(rest) = self.gzip.take().and_then(|mut stream| stream.finish().ok()) {
-            let _ = self.send_chunk(&rest);
-        }
-        let _ = self.tx.try_send(b"0\r\n\r\n".to_vec());
-    }
-}
-
-pub fn serve(req: Request, origin: Option<String>, target: Target, _slot: Slot) {
+pub fn serve(req: Request, origin: Option<String>, target: Target, pace: Duration, _slot: Slot) {
     let Ok(mut out) = Sse::open(req, origin) else { return };
     let Ok(viewer) = crate::viewport::Viewer::new(&target) else {
         return;
@@ -190,7 +93,7 @@ pub fn serve(req: Request, origin: Option<String>, target: Target, _slot: Slot) 
     if out.event("viewer", &json!({"viewer": viewer.0})).is_err() {
         return;
     }
-    if let Err(e) = watch(control, &target, &mut out) {
+    if let Err(e) = watch(control, &target, pace, &mut out) {
         // Named fault (not EventSource's transport error), so the browser can
         // fall back instead of reconnecting in a hot loop to a missing pane.
         let _ = out.event("fault", &json!({"error": e.to_string()}));
@@ -320,13 +223,17 @@ struct WatchSchedule {
     dirty_first: Option<Instant>,
     dirty_last: Instant,
     last_request: Instant,
+    pace: Duration,
+    answering_until: Instant,
     deadline: Instant,
     ping: Instant,
 }
 
 impl WatchSchedule {
-    fn new(start: Instant) -> Self {
+    fn new(start: Instant, pace: Duration) -> Self {
         Self {
+            pace,
+            answering_until: start,
             dirty_first: Some(start - MAX_SETTLE),
             dirty_last: start - SETTLE,
             last_request: start - FRAME,
@@ -338,8 +245,23 @@ impl WatchSchedule {
     fn capture_at(&self) -> Option<Instant> {
         self.dirty_first.map(|first| {
             let settled = (self.dirty_last + SETTLE).min(first + MAX_SETTLE);
-            (self.last_request + FRAME).max(settled)
+            let input_frame = (self.last_request + FRAME).max(settled);
+            if input_frame < self.answering_until {
+                input_frame
+            } else {
+                (self.last_request + self.pace).max(settled)
+            }
         })
+    }
+
+    /// The pane changed at `now`, or `asked` says that its viewer has just sent it input.
+    fn changed(&mut self, now: Instant, asked: bool) {
+        self.dirty_first.get_or_insert(now);
+        // User input / scroll invalidation skips the settle window for snappier echo.
+        self.dirty_last = if asked { now - SETTLE } else { now };
+        if asked {
+            self.answering_until = now + ANSWERING;
+        }
     }
 
     fn step(&mut self, c: &mut Control, state: &mut FrameState, target: &Target, out: &mut Sse) -> io::Result<Instant> {
@@ -373,17 +295,14 @@ impl WatchSchedule {
     }
 }
 
-fn watch(mut c: Control, target: &Target, out: &mut Sse) -> io::Result<()> {
+fn watch(mut c: Control, target: &Target, pace: Duration, out: &mut Sse) -> io::Result<()> {
     let mut state = FrameState::new();
-    let mut sched = WatchSchedule::new(Instant::now());
+    let mut sched = WatchSchedule::new(Instant::now(), pace);
     loop {
         let until = sched.step(&mut c, &mut state, target, out)?;
         let (lines, invalidated) = c.read_lines(until.saturating_duration_since(Instant::now()))?;
         if state.process_lines(&mut c, target, out, lines)? || invalidated {
-            let t = Instant::now();
-            sched.dirty_first.get_or_insert(t);
-            // User input / scroll invalidation skips the settle window for snappier echo.
-            sched.dirty_last = if invalidated { t - SETTLE } else { t };
+            sched.changed(Instant::now(), invalidated);
         }
     }
 }
@@ -457,46 +376,38 @@ mod tests {
         assert!(!valid_id("$", '$'));
     }
 
-    struct Stalled {
-        entered: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
-        release: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
-    }
-
-    impl Write for Stalled {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            *self.entered.0.lock().unwrap() = true;
-            self.entered.1.notify_all();
-            let mut released = self.release.0.lock().unwrap();
-            while !*released {
-                released = self.release.1.wait(released).unwrap();
-            }
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
+    #[test]
+    fn a_phone_gets_fewer_screens_except_while_it_types() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut sched = WatchSchedule::new(start, pace(Some("150")));
+        sched.dirty_first = None;
+        sched.last_request = start;
+        sched.changed(start + ms(10), false);
+        assert_eq!(sched.capture_at(), Some(start + ms(150)), "output that goes on");
+        sched.changed(start + ms(20), true);
+        assert_eq!(sched.capture_at(), Some(start + FRAME), "an echo");
+        sched.last_request = start + ms(2000);
+        assert_eq!(sched.capture_at(), Some(start + ms(2150)), "long after the input");
+        sched.dirty_first = None;
+        sched.changed(start + ms(9000), false);
+        assert_eq!(
+            sched.capture_at(),
+            Some(start + ms(9000) + SETTLE),
+            "output after a rest"
+        );
     }
 
     #[test]
-    fn stalled_writer_returns_timed_out_instead_of_blocking() {
-        let entered = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
-        let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
-        let writer = Stalled {
-            entered: Arc::clone(&entered),
-            release: Arc::clone(&release),
-        };
-        let mut out = Sse::from_writer(Box::new(writer)).unwrap();
-        out.chunk("first").unwrap();
-        let mut guard = entered.0.lock().unwrap();
-        while !*guard {
-            guard = entered.1.wait(guard).unwrap();
+    fn a_pace_stays_within_reason() {
+        for (asked, ms) in [
+            (None, 50),
+            (Some("x"), 50),
+            (Some("0"), 50),
+            (Some("150"), 150),
+            (Some("99999"), 1000),
+        ] {
+            assert_eq!(pace(asked), Duration::from_millis(ms), "{asked:?}");
         }
-        drop(guard);
-        for _ in 0..WRITE_QUEUE {
-            out.chunk("queued").unwrap();
-        }
-        assert_eq!(out.chunk("overflow").unwrap_err().kind(), io::ErrorKind::TimedOut);
-        *release.0.lock().unwrap() = true;
-        release.1.notify_all();
     }
 }

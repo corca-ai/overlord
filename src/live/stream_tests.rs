@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::tmux::fake;
+use std::io::Write;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 struct Wire(Sender<String>);
@@ -48,7 +49,7 @@ fn a_viewer_sees_the_screen_what_is_typed_and_what_is_copied() {
         fake::install(fake::Backend::Socket(socket));
         let control = Control::open(&target, "phone").unwrap();
         let mut out = Sse::from_writer(Box::new(Wire(tx))).unwrap();
-        watch(control, &target, &mut out).unwrap_err().to_string()
+        watch(control, &target, FRAME, &mut out).unwrap_err().to_string()
     });
     wait_for(&events, &["event: screen", "\"width\":120", "\"height\":40"]);
     // The terminal echoes it: the program itself only sleeps.

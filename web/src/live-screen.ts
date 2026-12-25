@@ -3,6 +3,8 @@ import type { Gesture, Size, Snapshot, StreamStatus } from './protocol';
 interface Options {
   url: string;
   pane: string;
+  /** The least time in milliseconds between screens of a pane that changes by itself. */
+  pace?: number | undefined;
   onScreen: (screen: Snapshot) => void;
   onStatus: (status: StreamStatus) => void;
   onViewportError?: (error: string) => void;
@@ -61,7 +63,7 @@ class ScreenWatcher {
   constructor(opts: Options) {
     this.url = opts.url;
     this.pane = opts.pane;
-    this.target = `${opts.url}/api/live?pane=${encodeURIComponent(opts.pane)}`;
+    this.target = `${opts.url}/api/live?pane=${encodeURIComponent(opts.pane)}${opts.pace ? `&pace=${opts.pace}` : ''}`;
     // Every physical row, or the cell grid no longer matches the pane. Current daemons
     // send them all for ansi=1; `lines` keeps an older peer from truncating to 60.
     this.screenUrl = `${opts.url}/api/screen?pane=${encodeURIComponent(opts.pane)}&lines=500&ansi=1`;

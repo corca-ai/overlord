@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { observeVisible } from './flip-observers';
   import claude from '../vendor/lobe-icons-5034719d/claude.svg?url';
   import codex from '../vendor/lobe-icons-5034719d/codex.svg?url';
   import pi from '../vendor/lobe-icons-5034719d/pi.svg?url';
@@ -12,13 +13,19 @@
   };
   const icon = $derived(icons[agent]);
   const label = $derived(icon ? icon.name + (account ? ` ${account}` : '') : agent);
+  let chip = $state<HTMLSpanElement>(), visible = $state(true);
+  // A ring that turns out of sight still keeps the compositor awake.
+  $effect(() => {
+    if (working && chip) return observeVisible(chip, (seen) => { visible = seen; });
+    return undefined;
+  });
 </script>
 {#if agent === 'shell'}
   <span class="agent-chip shell" role="img" aria-label="Shell" title="Shell">
     <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4 6 2 2-2 2m4 0h3"/></svg>
   </span>
 {:else if icon}
-  <span class="agent-chip {agent}" class:working role="img" aria-label={label} title={label}>
+  <span class="agent-chip {agent}" class:working class:away={!visible} bind:this={chip} role="img" aria-label={label} title={label}>
     <span class="mark" style:--logo={`url("${icon.src}")`} aria-hidden="true"></span>
     {#if account}<span class="account" aria-hidden="true">{account}</span>{/if}
   </span>
@@ -42,6 +49,7 @@
     pointer-events:none;
     animation:agent-spin 2.2s linear infinite;
   }
+  .agent-chip.working.away::before { animation-play-state:paused; }
   @keyframes agent-spin {
     from { transform:translate(-50%,-50%) rotate(0deg); }
     to { transform:translate(-50%,-50%) rotate(360deg); }

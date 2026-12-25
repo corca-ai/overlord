@@ -4,7 +4,7 @@ Architecture specification for splitting Overlord into a minimal core kernel and
 
 - **Performance & battery first**: Preserve demand-only execution (zero background work when idle), single-binary speed, and Vite lazy-loaded frontend chunks; never put high-frequency hot paths behind subprocess IPC.
 - **Small, agnostic core**: Core knows only `tmux` panes, Tailscale peers, loopback security guards, synced settings, the abstract `Observation` model, and generic extension contracts — never specific agent, quota, previewer, or IME names.
-- **Performance-driven execution boundary**: Hot paths (2s session polling, live `tmux -C` streaming, terminal rendering) run in-process via Rust traits or lazy Svelte components; cold paths (quotas, notifications, custom previewers, low-frequency external agents) support drop-in runtime extensions.
+- **Performance-driven execution boundary**: Hot paths (session scans every 5–10 s, live `tmux -C` streaming, terminal rendering) run in-process via Rust traits or lazy Svelte components; cold paths (quotas, notifications, custom previewers, low-frequency external agents) support drop-in runtime extensions.
 - **Single-binary built-ins, identical contracts**: Built-in extensions are statically linked into the single release binary via Cargo features, while the external runtime runner implements the exact same core traits.
 - **Zero new config formats**: Use JSON (`extension.json`, `extensions.json`, `ext-secrets.json`) across manifests, config, and stdio payloads — reusing `serde_json` with zero extra crates.
 

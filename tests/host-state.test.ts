@@ -145,8 +145,9 @@ test('sessionPollInterval and metricsPollInterval reflect visibility, focus, and
   assert.equal(sessionPollInterval({ listVisible: false, focused: false, hasActive: true }), 12_000);
   assert.equal(sessionPollInterval({ listVisible: false, focused: true, hasActive: false }), 15_000);
 
-  assert.equal(metricsPollInterval(true), 5000);
-  assert.equal(metricsPollInterval(false), 20_000);
+  assert.equal(metricsPollInterval(true, false), 5000);
+  assert.equal(metricsPollInterval(false, false), 20_000);
+  assert.equal(metricsPollInterval(true, true), 30_000);
 });
 
 test('hasShortRunningTask detects live unfinished tasks younger than 60s', () => {

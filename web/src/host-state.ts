@@ -119,7 +119,9 @@ export async function fetchHostSessions(
   }
 }
 
-export function metricsPollInterval(focused: boolean): number {
+/** The daemon keeps every sample, so asking less often only delays the graphs. */
+export function metricsPollInterval(focused: boolean, touch: boolean): number {
+  if (touch) return 30_000;
   return focused ? 5000 : 20_000;
 }
 

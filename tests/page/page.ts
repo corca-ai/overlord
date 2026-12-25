@@ -13,6 +13,8 @@ export interface PageOptions {
   hosts: Record<string, FakeSession[]>;
   path?: string;
   desktop?: boolean;
+  /** The hosts send their sessions as they change. */
+  feeds?: boolean;
   /** Terminals turn as they are switched. Off, as if the reader had asked for less motion. */
   motion?: boolean;
 }
@@ -45,6 +47,7 @@ export class Page {
     history.replaceState(null, '', options.path ?? '/');
     Object.entries(options.hosts).forEach(([name, sessions], index) => {
       this.hosts[name] = new FakeHost(name, index ? `https://${name}.example` : '', sessions);
+      this.hosts[name].feeds = options.feeds ?? false;
     });
     const [first, ...others] = Object.values(this.hosts);
     first!.peers = [first!, ...others].map(({ name, url }) => ({ name, url }));
