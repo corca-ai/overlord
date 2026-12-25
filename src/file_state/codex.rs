@@ -44,6 +44,14 @@ pub(super) fn title_action_required(title: &str) -> bool {
     matches!(status, Some("[ . ] Action Required" | "[ ! ] Action Required"))
 }
 
+/// What a pane's title says of a state. Codex writes it at once, its files a little later.
+pub(crate) fn title_state_word(title: &str) -> Option<&'static str> {
+    if title_action_required(title) {
+        return Some("needs_you");
+    }
+    title_run_state(title)
+}
+
 const TITLE_IDLE_QUIET_MS: u64 = 15_000;
 const ORPHAN_ROLLOUT_QUIET_MS: u64 = 10 * 60 * 1000;
 
@@ -144,6 +152,35 @@ pub(super) fn codex_log<'a>(
 /// the new thread; only a title that carries the thread id changes at once.
 pub(super) fn is_current_thread(path: &Path, exact: Option<&HashSet<PathBuf>>, title: &str) -> bool {
     exact.is_some_and(|open| open.contains(path)) && title_thread(title).is_some()
+}
+
+/// What Codex's server last said of a pane's thread, where the files say something else.
+pub(super) struct Served {
+    kind: &'static str,
+    since: u64,
+}
+
+/// The server's word is final. The rollout still tells since when, if it agrees.
+pub(super) fn apply_served(
+    served: &mut HashMap<i32, Served>,
+    pid: i32,
+    kind: &'static str,
+    state: &mut Option<State>,
+    now: u64,
+) {
+    if state.as_ref().is_some_and(|st| st.kind == kind) {
+        served.remove(&pid);
+        return;
+    }
+    let since = served.get(&pid).filter(|s| s.kind == kind).map_or(now, |s| s.since);
+    served.insert(pid, Served { kind, since });
+    *state = Some(State {
+        kind,
+        since,
+        approx: true,
+        source: "codex_server",
+        session_id: state.take().and_then(|st| st.session_id),
+    });
 }
 
 fn rollout_modified_ms(found: Option<(&PathBuf, &Log)>) -> Option<u64> {

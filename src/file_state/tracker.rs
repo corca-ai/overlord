@@ -1,10 +1,13 @@
 use super::checkpoint::Checkpoint;
-use super::codex::{CodexTitleTrack, codex_log, is_current_thread, reconcile_codex_title_state};
+use super::codex::{
+    CodexTitleTrack, Served, apply_served, codex_log, is_current_thread, reconcile_codex_title_state, title_thread,
+};
 use super::log::Log;
 use super::sessions::{
     PiBridge, active_activity, claude, claude_between_turns, claude_task, collect_codex_daemon_files,
     collect_direct_open_files, find_claude_project_log, home, is_valid_claude_session_id, pi_request, pi_transcript,
 };
+use super::watch::{STATE, STATE_LOG, TRANSCRIPT, Watched};
 use super::{CHECKPOINT_VERSION, KEEP_UNUSED, Observation, SAVE_EVERY, State, subagents};
 use crate::fs_util::write_atomic_private;
 use crate::procs::{self, Agent};
@@ -27,6 +30,7 @@ pub struct Tracker {
     claude_paths: HashMap<String, PathBuf>,
     pi_paths: HashMap<String, PathBuf>,
     codex_titles: HashMap<i32, CodexTitleTrack>,
+    codex_served: HashMap<i32, Served>,
     agy: crate::agy::Tracker,
     /// Where checkpoints are kept; `None` keeps nothing between runs.
     store: Option<PathBuf>,
@@ -75,6 +79,26 @@ fn sync_checkpoint(checkpoints: &mut HashMap<PathBuf, Checkpoint>, path: &Path, 
             true
         }
         None => checkpoints.remove(path).is_some(),
+    }
+}
+
+/// `thread` is that of the rollout found for the pane.
+fn ask_codex(
+    served: &mut HashMap<i32, Served>,
+    pid: i32,
+    title: &str,
+    thread: Option<&str>,
+    state: &mut Option<State>,
+) {
+    let named = title_thread(title);
+    let Some(id) = thread.or(named) else { return };
+    let Some(kind) = crate::codex_server::thread_state(&home("CODEX_HOME", ".codex"), id) else {
+        return;
+    };
+    apply_served(served, pid, kind, state, crate::now_ms());
+    // Without its name in the title, the thread itself is only a guess.
+    if let Some(state) = state.as_mut().filter(|_| named.is_some()) {
+        state.approx = false;
     }
 }
 
@@ -286,6 +310,8 @@ impl Tracker {
             state.approx = !found.is_some_and(|(path, _)| is_current_thread(path, exact, title));
         }
         reconcile_codex_title_state(&mut self.codex_titles, *pid, title, found, &mut state);
+        let thread = found.and_then(|(_, log)| log.session_id.as_deref());
+        ask_codex(&mut self.codex_served, *pid, title, thread, &mut state);
         let log = found.map(|(_, l)| l);
         let pending_questions = log.map_or(0, |l| l.questions.count());
         let task = claude_task(log, state.as_ref());
@@ -387,8 +413,33 @@ impl Tracker {
                 .filter(|(_, a, _, _)| *a == Agent::Agy)
                 .map(|(p, _, _, _)| *p),
         );
-        self.codex_titles
-            .retain(|pid, _| agents.iter().any(|(p, a, _, _)| p == pid && *a == Agent::Codex));
+        let is_codex = |pid: &i32| agents.iter().any(|(p, a, _, _)| p == pid && *a == Agent::Codex);
+        self.codex_titles.retain(|pid, _| is_codex(pid));
+        self.codex_served.retain(|pid, _| is_codex(pid));
+    }
+
+    /// The files whose change may change what the next scan of these panes finds.
+    pub fn watched(&self, agents: impl Iterator<Item = (i32, Agent)>) -> Vec<Watched> {
+        let sessions = home("CLAUDE_CONFIG_DIR", ".claude").join("sessions");
+        let mut files: Vec<_> = agents
+            .filter_map(|(pid, agent)| match agent {
+                Agent::Claude => Some((sessions.join(format!("{pid}.json")), STATE)),
+                Agent::Pi => Some((crate::state_file("pi").join(format!("{pid}.json")), STATE)),
+                Agent::Codex | Agent::Agy => None,
+            })
+            .collect();
+        // Also a session that starts.
+        files.push((sessions, STATE));
+        files.extend(self.logs.iter().map(|(path, log)| {
+            let gap = if log.agent == Some(Agent::Claude) {
+                TRANSCRIPT
+            } else {
+                STATE_LOG
+            };
+            (path.clone(), gap)
+        }));
+        files.extend(self.agy.watched().map(|path| (path, STATE_LOG)));
+        files
     }
 
     /// Input contains every visible pane, so cwd fallback can reject ambiguous matches.

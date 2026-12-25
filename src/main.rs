@@ -1,4 +1,5 @@
 mod agy;
+mod codex_server;
 mod daemon;
 mod ext;
 mod file_state;
@@ -8,6 +9,7 @@ mod gzip;
 mod hook;
 mod install;
 mod live;
+mod lookers;
 mod metrics;
 mod pointer;
 mod procs;

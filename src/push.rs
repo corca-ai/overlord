@@ -1,5 +1,6 @@
 //! Web Push notification subscription persistence, multi-host watcher, and delivery.
 use crate::fs_util::{lock, write_atomic_private};
+use crate::lookers::{self, Looker};
 pub use crate::push_crypto::Subscription;
 use crate::push_crypto::{VapidKeys, encrypt_payload, generate_p256, vapid_auth_header};
 use crate::push_http::HttpClient;
@@ -534,8 +535,10 @@ pub fn spawn_watcher(
             loop {
                 if !should_watch() {
                     state.reset();
+                    lookers::end(Looker::WebPush);
                     wait_for_subscriptions();
                 }
+                lookers::begin(Looker::WebPush);
                 state.poll_once(&self_name, &peers, &*local_sessions);
                 let any_active = state.seen.values().any(|s| is_active_state(&s.state));
                 let delay = poll_delay(any_active);

@@ -1,5 +1,5 @@
 use super::{claude_user_event, event, feed_json};
-use crate::file_state::codex::{codex_initial_state, codex_log};
+use crate::file_state::codex::{apply_served, codex_initial_state, codex_log};
 use crate::file_state::log::Log;
 use crate::file_state::parse::timestamp;
 use crate::file_state::sessions::{claude_between_turns, claude_task};
@@ -478,4 +478,28 @@ fn pi_error_stop_reason_marks_error_state() {
         json!({"type":"message","timestamp":"2026-12-02T01:00:10Z","message":{"role":"user","content":[{"type":"text","text":"retry"}]}}),
     );
     assert!(!log.last_stop_error);
+}
+
+#[test]
+fn the_word_of_codex_s_server_is_final_but_the_rollout_tells_since_when() {
+    let state = |kind| State {
+        kind,
+        since: 100,
+        approx: true,
+        source: "codex_rollout",
+        session_id: Some("t".into()),
+    };
+    let mut served = HashMap::new();
+    let mut asked = |kind, rollout: Option<State>, now| {
+        let mut shown = rollout;
+        apply_served(&mut served, 7, kind, &mut shown, now);
+        let shown = shown.unwrap();
+        (shown.kind, shown.since, shown.source)
+    };
+    let working = || Some(state("working"));
+    assert_eq!(asked("working", working(), 500), ("working", 100, "codex_rollout"));
+    assert_eq!(asked("needs_you", working(), 600), ("needs_you", 600, "codex_server"));
+    assert_eq!(asked("needs_you", working(), 700), ("needs_you", 600, "codex_server"));
+    assert_eq!(asked("working", working(), 800), ("working", 100, "codex_rollout"));
+    assert_eq!(asked("needs_you", None, 900), ("needs_you", 900, "codex_server"));
 }

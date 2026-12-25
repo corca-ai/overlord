@@ -11,15 +11,18 @@ mod sessions;
 mod subagents;
 mod tracker;
 mod url_host;
+mod watch;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use activity::{clip_activity, format_activity, short_tool_name};
+pub(crate) use codex::title_state_word;
 pub(crate) use links::sanitize_links;
 pub use overlord_core::RecentLink;
 pub(crate) use parse::request_prefix;
 pub use tracker::Tracker;
+pub use watch::{Watch, Watched};
 
 pub(super) const TAIL: u64 = 4 * 1024 * 1024;
 /// The most transcript read in one go to bring a log up to date: forward from where

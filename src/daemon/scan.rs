@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::seen::stop_fingerprint;
 use super::{Http, States};
+use crate::file_state::Watched;
 use crate::fs_util::lock;
 use crate::{live, procs, tmux};
 
@@ -219,6 +220,13 @@ impl Http {
         let mut cache = lock(&self.scan_cache);
         cache.version = cache.version.wrapping_add(1);
         cache.entry = None;
+    }
+
+    /// The files behind the agents' states, as the last scan found them.
+    pub(super) fn watched_files(&self) -> Vec<Watched> {
+        let sessions = self.cached_scan();
+        let agents = sessions.iter().filter_map(|s| Some((s.pid, s.agent?)));
+        lock(&self.states).watched(agents)
     }
 
     fn fresh_cached_scan(&self, ttl: Duration) -> Result<Arc<Vec<Session>>, u64> {

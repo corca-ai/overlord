@@ -133,6 +133,15 @@ impl Tracker {
         self.db_cache.retain(&active_ids);
     }
 
+    /// The files that tell a state: each log, and the summaries with their journal.
+    pub fn watched(&self) -> impl Iterator<Item = PathBuf> {
+        self.pinned_logs.values().flat_map(|(_, log)| {
+            let home = log.parent().and_then(Path::parent).unwrap_or(log);
+            let summaries = ["conversation_summaries.db", "conversation_summaries.db-wal"];
+            std::iter::once(log.clone()).chain(summaries.map(|name| home.join(name)))
+        })
+    }
+
     pub fn observe(&mut self, pid: i32) -> Observation {
         let Some(born) = procs::bsd_info(pid).map(|i| i.start_secs) else {
             return Observation::default();

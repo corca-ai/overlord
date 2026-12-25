@@ -17,9 +17,9 @@ pub(super) fn stop_fingerprint(s: &Session) -> Option<String> {
         return (state == "running" && s.bell > 0).then(|| format!("bell|running|{}", s.bell));
     }
     let source = s.state.as_ref().map_or("", |x| x.source);
-    // `codex_title` synthesizes `since` in memory (reset on restart or title resize),
-    // so exclude it from the fingerprint to prevent false unseen re-triggers.
-    let since = if source == "codex_title" {
+    // These synthesize `since` in memory (reset on restart or title resize), so exclude it
+    // from the fingerprint to prevent false unseen re-triggers.
+    let since = if matches!(source, "codex_title" | "codex_server") {
         0
     } else {
         s.state.as_ref().map_or(0, |x| x.since)

@@ -1,10 +1,12 @@
 //! The session list, sent to open dashboards when it changes (`/api/sessions/live`).
 //!
-//! One thread looks for all of them, and sleeps while there are none. A dashboard renews its
+//! One thread looks for all of them, and sleeps while there are none. It looks again when an
+//! agent's files change, and now and then for what no file tells. A dashboard renews its
 //! stream now and then (`/api/sessions/keep`): that tells it that the host is still there, and
 //! tells the host that somebody still looks, so neither side has to send anything else.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -13,14 +15,21 @@ use serde_json::{Value, json};
 
 use super::Http;
 use super::http_util::{Resp, err, json_resp, query};
+use crate::file_state::{Watch, title_state_word};
 use crate::fs_util::lock;
 use crate::live::Sse;
+use crate::lookers::{self, Looker};
+use crate::tmux;
 
 /// How long a dashboard counts as looking after it last said so. It says so every 30 s.
 const LEASE: Duration = Duration::from_secs(45);
-/// How often a host without a busy agent is looked at, however often a dashboard asks.
+/// How often a host is looked at while nothing happens there, however often a dashboard asks.
 const QUIET: Duration = Duration::from_secs(10);
+/// How often the agents' files are checked for a change, and half as often the panes.
+const TICK: Duration = Duration::from_millis(500);
 const DEFAULT_EVERY: u64 = 5000;
+/// A dashboard that asks less often than this is not watched closely enough to hurry for.
+const CLOSELY: Duration = Duration::from_secs(10);
 const MAX_VIEWERS: usize = 32;
 
 /// What a dashboard says of itself, as it opens its stream and as it renews it.
@@ -53,6 +62,7 @@ struct Viewer {
     every: Duration,
     active: bool,
     renewed: Instant,
+    looked: Instant,
     due: Instant,
     sent: Option<Vec<Value>>,
 }
@@ -61,11 +71,45 @@ struct Viewer {
 pub(super) struct Feed {
     viewers: Mutex<Vec<Viewer>>,
     wake: Condvar,
+    watch: Mutex<Watch>,
+    panes: Mutex<Panes>,
 }
 
-fn is_busy(session: &Value) -> bool {
-    matches!(session["state"].as_str(), Some("working" | "needs_you"))
-        || session["pending_questions"].as_u64().is_some_and(|n| n > 0)
+/// What the panes look like without reading any file: which there are, where they are, and
+/// the state in Codex's title.
+#[derive(Default)]
+struct Panes {
+    seen: Option<u64>,
+    skip: bool,
+}
+
+impl Panes {
+    /// Looks at every second call.
+    fn changed(&mut self) -> bool {
+        self.skip = !self.skip;
+        if self.skip {
+            return false;
+        }
+        let Some(panes) = tmux::glance() else { return false };
+        self.is_new(&panes)
+    }
+
+    fn is_new(&mut self, panes: &[tmux::Pane]) -> bool {
+        let mut hash = DefaultHasher::new();
+        for p in panes {
+            (&p.id, p.pid, &p.session, &p.window, &p.pane, &p.path, p.bell).hash(&mut hash);
+            title_state_word(&p.title).hash(&mut hash);
+        }
+        let now = hash.finish();
+        self.seen.replace(now).is_some_and(|before| before != now)
+    }
+}
+
+/// Something changed: whoever watches closely is told once `gap` has passed since the last look.
+fn hurry(viewers: &mut [Viewer], gap: Duration) {
+    for viewer in viewers.iter_mut().filter(|v| v.every <= CLOSELY) {
+        viewer.due = viewer.due.min(viewer.looked + gap);
+    }
 }
 
 impl Feed {
@@ -90,6 +134,7 @@ impl Feed {
             every: asked.every,
             active: asked.active,
             renewed: now,
+            looked: now,
             due: now,
             sent: None,
         });
@@ -117,38 +162,52 @@ impl Feed {
         true
     }
 
+    fn check(&self, viewers: &mut [Viewer]) {
+        if let Some(gap) = lock(&self.watch).changed() {
+            hurry(viewers, gap);
+        }
+        if lock(&self.panes).changed() {
+            hurry(viewers, TICK);
+        }
+    }
+
     /// Returns once a dashboard is due to be told, and says whether a person is at one.
     fn wait(&self) -> bool {
         let mut viewers = lock(&self.viewers);
         loop {
             let now = Instant::now();
             viewers.retain(|v| now.saturating_duration_since(v.renewed) < LEASE);
+            let closely = viewers.iter().any(|v| v.every <= CLOSELY);
+            if closely {
+                self.check(&mut viewers);
+            }
             let Some(due) = viewers.iter().map(|v| v.due).min() else {
+                lookers::end(Looker::Dashboards);
                 viewers = self.wake.wait(viewers).unwrap_or_else(PoisonError::into_inner);
                 continue;
             };
             if due <= now {
                 return viewers.iter().any(|v| v.active);
             }
-            let sleep = self.wake.wait_timeout(viewers, due - now);
+            let sleep = self
+                .wake
+                .wait_timeout(viewers, if closely { (due - now).min(TICK) } else { due - now });
             viewers = sleep.unwrap_or_else(PoisonError::into_inner).0;
         }
     }
 
     fn publish(&self, host: &str, sessions: &[Value], now: Instant) {
-        let rest = if sessions.iter().any(is_busy) {
-            Duration::ZERO
-        } else {
-            QUIET
-        };
         lock(&self.viewers).retain_mut(|v| {
             if v.due > now {
                 return true;
             }
-            v.due = now + v.every.max(rest);
+            v.looked = now;
             if v.sent.as_deref() == Some(sessions) {
+                v.due = now + v.every.max(QUIET);
                 return true;
             }
+            // One change often brings another, such as the mark of an answer nobody has seen.
+            v.due = now + v.every;
             v.sent = Some(sessions.to_vec());
             // A repeated list costs next to nothing: the stream is packed as a whole.
             let list = json!({ "host": host, "sessions": sessions });
@@ -163,8 +222,12 @@ impl Http {
         if self.feed.wait() {
             crate::push::note_client_active();
         }
+        lookers::begin(Looker::Dashboards);
         crate::quota::touch();
+        // What was found a moment ago may be from before the change.
+        self.invalidate_scan();
         let sessions = self.local_session_values();
+        lock(&self.feed.watch).set(self.watched_files());
         self.feed.publish(&self.cfg.name, &sessions, Instant::now());
     }
 
@@ -226,12 +289,20 @@ mod tests {
         feed.publish("mac", &list("working"), start);
         assert!(next(&events).unwrap().contains(r#""state":"working""#));
         feed.publish("mac", &list("working"), start + Duration::from_secs(5));
-        feed.publish("mac", &list("idle"), start + Duration::from_secs(6));
-        assert_eq!(next(&events), None, "the same list, then one too soon");
-        feed.publish("mac", &list("idle"), start + Duration::from_secs(10));
+        feed.publish("mac", &list("idle"), start + Duration::from_secs(14));
+        assert_eq!(
+            next(&events),
+            None,
+            "the same list, then one too soon: a quiet host is looked at less often"
+        );
+        feed.publish("mac", &list("idle"), start + Duration::from_secs(15));
         assert!(next(&events).unwrap().contains(r#""state":"idle""#));
-        feed.publish("mac", &list("error"), start + Duration::from_secs(16));
-        assert_eq!(next(&events), None, "a quiet host is looked at less often");
+        feed.publish("mac", &list("error"), start + Duration::from_secs(19));
+        assert_eq!(
+            next(&events),
+            None,
+            "one change brings another, but no sooner than asked"
+        );
         feed.publish("mac", &list("error"), start + Duration::from_secs(20));
         assert!(next(&events).is_some());
     }
@@ -248,6 +319,54 @@ mod tests {
         assert!(feed.wait());
         feed.publish("mac", &[json!({"pane": "%1"})], Instant::now());
         assert!(next(&events).is_some());
+    }
+
+    #[test]
+    fn a_change_of_a_file_hurries_whoever_watches_closely() {
+        let feed = Feed::default();
+        let file = crate::state_file("1.json");
+        lock(&feed.watch).set(vec![(file.clone(), Duration::from_millis(500))]);
+        let _events = join(&feed, "&every=5000");
+        feed.wait();
+        let start = Instant::now();
+        feed.publish("mac", &[], start);
+        std::fs::write(&file, "idle").unwrap();
+        feed.wait();
+        let took = start.elapsed();
+        assert!(
+            took >= Duration::from_millis(500) && took < Duration::from_secs(3),
+            "{took:?}"
+        );
+
+        let mut viewers = lock(&feed.viewers);
+        viewers[0].every = Duration::from_secs(15);
+        viewers[0].due = start + Duration::from_secs(15);
+        hurry(&mut viewers, Duration::ZERO);
+        assert_eq!(
+            viewers[0].due,
+            start + Duration::from_secs(15),
+            "nobody watches this one"
+        );
+    }
+
+    #[test]
+    fn a_new_pane_or_state_in_a_title_is_a_change_but_a_spinner_is_not() {
+        use crate::tmux::fake::{Backend, Fake, install, with};
+        install(Backend::Model(Box::new(Fake::new())));
+        let mut panes = Panes::default();
+        let mut titled = |title: &'static str| {
+            with(|f| f.vars.insert("pane_title", title));
+            panes.is_new(&tmux::list_panes())
+        };
+        let id = "01a2a172-aaaa-7bbb-8ccc-0123456789ab";
+        let title = |word: &str| -> &'static str { format!("{word} | Fix it | {id}").leak() };
+        assert!(!titled("⠂ Fix it"), "the first look");
+        assert!(!titled("⠐ Fix it"));
+        assert!(titled(title("Working")));
+        assert!(!titled(title("Working")));
+        assert!(titled(title("Ready")));
+        tmux::run(&["new-session", "-s", "more"]).unwrap();
+        assert!(titled(title("Ready")));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 #[cfg(test)]
 pub(crate) mod fake;
+pub mod link;
 
 pub struct Pane {
     pub id: String,
@@ -89,12 +90,13 @@ fn ensure_bell_hook(server_pid: u64) {
     }
 }
 
+const PANE_FORMAT: &str = "#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_name}\t#{session_id}\t#{pane_top}\t#{pane_left}\t#{@overlord_bell}\t#{pid}\t#{pane_title}";
+
 pub fn list_panes() -> Vec<Pane> {
-    let fmt = "#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_name}\t#{session_id}\t#{pane_top}\t#{pane_left}\t#{@overlord_bell}\t#{pid}\t#{pane_title}";
     // Run every few seconds while a dashboard is open: report a failure (e.g. no server
     // running) when it starts or changes, not on every poll into an unrotated log.
     static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
-    let out = run(&["list-panes", "-a", "-F", fmt]);
+    let out = link::list_panes(PANE_FORMAT);
     let raw = {
         let mut last = LAST_ERROR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match out {
@@ -116,6 +118,11 @@ pub fn list_panes() -> Vec<Pane> {
         ensure_bell_hook(pid);
     }
     panes
+}
+
+/// The panes, if that costs next to nothing.
+pub fn glance() -> Option<Vec<Pane>> {
+    link::list_panes_if_open(PANE_FORMAT).map(|raw| parse_panes(&raw).0)
 }
 
 fn parse_panes(out: &str) -> (Vec<Pane>, Option<u64>) {

@@ -14,6 +14,10 @@ Verification combines fast Rust and TypeScript unit tests that run the real daem
 - `tests/app-*.test.ts` mount the whole `App.svelte` in Node with a virtual DOM and the real terminal engine: [`tests/page/svelte-loader.ts`](../tests/page/svelte-loader.ts) compiles the components, [`tests/page/host.ts`](../tests/page/host.ts) plays the daemons, and [`tests/page/page.ts`](../tests/page/page.ts) is the user, who opens, types, swipes, and reads what the canvas was asked to draw. They cover the list, opening and switching terminals, typing, resizing, lost connections, and files.
 - Write a unit test first. A virtual DOM has no layout and no GPU, so only questions of layout belong in a browser, and `npm run check:design` is the one check that opens one.
 
+## Accuracy of states
+
+- Run `npx tsx scripts/state-accuracy.ts <minutes> <daemon url>...` after changing how a state is found, before and after on the same hosts. [`scripts/state-accuracy.ts`](../scripts/state-accuracy.ts) follows the session stream as a dashboard does, reads each agent's screen every second, and reports how often and for how long the two disagree. It only reads, and takes the state from what the agent's own footer or prompt says, so a new release of an agent may need new signs.
+
 ## Visual verification (Design Atlas)
 
 - Open `/design` on a running daemon or `http://127.0.0.1:5173/design.html` under `npm run dev` to inspect production Svelte components rendered with privacy-safe fixtures from [`web/src/design-fixtures.ts`](../web/src/design-fixtures.ts).
