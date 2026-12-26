@@ -23,6 +23,8 @@ const STUBS: Record<string, string> = {
   // Unloading takes a moment, during which loading is refused.
   launchctl: `echo "$*" >> "$HOME/launchctl.log"
 [ "$1" != bootstrap ] || [ -n "$EASY" ] || [ "$(grep -c bootstrap "$HOME/launchctl.log")" -gt 2 ]`,
+  // Only a Mac has the real one, which then checks the file.
+  plutil: '[ ! -x /usr/bin/plutil ] || exec /usr/bin/plutil "$@"',
   npm: ':',
   cargo: 'echo "$*" >> "$HOME/cargo.log"',
   // A host is a file holding its \`uname -sm\`; without one it is offline. What it receives is kept beside it.
