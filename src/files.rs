@@ -2,6 +2,7 @@
 //! its terminal. Nothing here runs unless the dashboard asks about one path: a stat to
 //! learn whether it exists, and one bounded read when it is opened. No watching,
 //! no index, nothing kept.
+use crate::file_replace::Replacement;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -187,10 +188,26 @@ pub fn etag(bytes: &[u8]) -> String {
     format!("\"{h1:016x}{h2:016x}-{}\"", bytes.len())
 }
 
+#[derive(Debug)]
 pub enum WriteError {
     Conflict(String),
     TooLarge,
     Invalid(String),
+}
+
+impl From<std::io::Error> for WriteError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Invalid(e.to_string())
+    }
+}
+
+fn check_unchanged(found: &Found, expected: Option<&str>) -> Result<(), WriteError> {
+    let Some(expected) = expected else { return Ok(()) };
+    let current = etag(&read(found)?.ok_or(WriteError::TooLarge)?);
+    if current != expected {
+        return Err(WriteError::Conflict(current));
+    }
+    Ok(())
 }
 
 /// Overwrites an existing text file validated by `locate`, bounded by `TEXT_LIMIT`.
@@ -208,17 +225,16 @@ pub fn write(
     if bytes.len() as u64 > TEXT_LIMIT {
         return Err(WriteError::TooLarge);
     }
-    if !force && let Some(expected) = expected_etag {
-        let current_bytes = match read(found).map_err(|e| WriteError::Invalid(e.to_string()))? {
-            Some(b) => b,
-            None => return Err(WriteError::TooLarge),
-        };
-        let current = etag(&current_bytes);
-        if current != expected {
-            return Err(WriteError::Conflict(current));
+    let expected = expected_etag.filter(|_| !force);
+    check_unchanged(found, expected)?;
+    match Replacement::prepare(&found.path, bytes)? {
+        Some(replacement) => {
+            // Writing the copy took a while, in which an agent may have saved the file.
+            check_unchanged(found, expected)?;
+            replacement.commit()?;
         }
+        None => std::fs::write(&found.path, bytes)?,
     }
-    std::fs::write(&found.path, bytes).map_err(|e| WriteError::Invalid(e.to_string()))?;
     Ok((bytes.len() as u64, etag(bytes)))
 }
 
@@ -469,6 +485,21 @@ mod tests {
             etag(&(0..=255).collect::<Vec<u8>>()),
             r#""4242dc5249c33625ab8c2da1da9ac4e4-256""#
         );
+    }
+
+    #[test]
+    fn a_save_replaces_the_file_unless_it_changed_meanwhile() {
+        let f = Fixture::new();
+        f.write(&f.cwd, "docs/plan.md", b"old");
+        let found = f.find("docs/plan.md").unwrap();
+        let (size, saved) = write(&found, "new", Some(&etag(b"old")), false).unwrap();
+        assert_eq!((size, saved), (3, etag(b"new")));
+        let late = write(&found, "late", Some(&etag(b"old")), false);
+        assert!(matches!(late, Err(WriteError::Conflict(now)) if now == etag(b"new")));
+        assert_eq!(std::fs::read(&found.path).unwrap(), b"new");
+        write(&found, "forced", Some(&etag(b"old")), true).unwrap();
+        assert_eq!(std::fs::read(&found.path).unwrap(), b"forced");
+        assert_eq!(std::fs::read_dir(f.cwd.join("docs")).unwrap().count(), 1);
     }
 
     #[test]

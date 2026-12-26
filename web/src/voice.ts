@@ -24,6 +24,8 @@ export interface TranscribeResult {
   text: string;
   host: string;
   elapsedMs: number;
+  /** Some of the speech may not have reached the server. */
+  incomplete: boolean;
 }
 
 export const VOICE_LANGUAGES: readonly { value: string; label: string }[] = [

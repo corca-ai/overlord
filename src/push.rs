@@ -4,36 +4,22 @@ use crate::lookers::{self, Looker};
 pub use crate::push_crypto::Subscription;
 use crate::push_crypto::{VapidKeys, encrypt_payload, generate_p256, vapid_auth_header};
 use crate::push_http::HttpClient;
+use crate::push_presence::{Held, Presence, began, since_left};
+pub use crate::push_presence::{note_client_active, note_client_assumed, note_client_there};
+use crate::push_transition::{PaneSnapshot, PushDedup, is_active_state, snapshot_from_session};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::{
-    Arc, Condvar, Mutex, OnceLock,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const CLIENT_ACTIVE_MS: u64 = 12_000;
 const POLL_ACTIVE: Duration = Duration::from_secs(4);
 const POLL_IDLE: Duration = Duration::from_secs(12);
-const PUSH_DEDUP_WINDOW: Duration = Duration::from_secs(30);
 
 fn poll_delay(any_active: bool) -> Duration {
     if any_active { POLL_ACTIVE } else { POLL_IDLE }
 }
-static LAST_CLIENT_ACTIVE_MS: AtomicU64 = AtomicU64::new(0);
 static SUB_WAKE: Condvar = Condvar::new();
-
-/// Records explicit user interaction (keys, pointer, seen, file save) so active
-/// sessions do not buzz other devices while the user is right there.
-pub fn note_client_active() {
-    LAST_CLIENT_ACTIVE_MS.store(crate::now_ms(), Ordering::Relaxed);
-}
-
-fn client_recently_active() -> bool {
-    let last = LAST_CLIENT_ACTIVE_MS.load(Ordering::Relaxed);
-    last > 0 && crate::now_ms().saturating_sub(last) < CLIENT_ACTIVE_MS
-}
 
 struct Store {
     vapid: VapidKeys,
@@ -214,18 +200,6 @@ pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
     send_all_with(&mut http, title, body, url, tag)
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct PaneSnapshot {
-    agent: String,
-    cwd: String,
-    state: String,
-    pending: u64,
-    bell: u64,
-    is_shell: bool,
-    proj: String,
-    preview: String,
-}
-
 fn fetch_peer_sessions(http: &mut Option<HttpClient>, peer_url: &str) -> Option<Vec<Value>> {
     let target = format!("{}/api/sessions?watcher=1", peer_url.trim_end_matches('/'));
     if http.is_none() {
@@ -235,151 +209,6 @@ fn fetch_peer_sessions(http: &mut Option<HttpClient>, peer_url: &str) -> Option<
     serde_json::from_slice::<Value>(&body)
         .ok()
         .and_then(|v| v.get("sessions").and_then(Value::as_array).cloned())
-}
-
-fn session_preview(v: &Value) -> String {
-    ["activity", "latest_response", "message"]
-        .iter()
-        .find_map(|k| v.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
-        .unwrap_or("")
-        .chars()
-        .take(140)
-        .collect()
-}
-
-fn snapshot_from_session(v: &Value) -> Option<(String, PaneSnapshot)> {
-    let agent = v.get("agent").and_then(Value::as_str).unwrap_or("shell").to_string();
-    let is_shell = agent == "shell";
-    let pane = v.get("pane")?.as_str()?.to_string();
-    let state = v.get("state").and_then(Value::as_str).unwrap_or("idle").to_string();
-    let pending = v
-        .get("pending_questions")
-        .or_else(|| v.get("pendingQuestions"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let bell = v.get("bell").and_then(Value::as_u64).unwrap_or(0);
-    let cwd = v.get("cwd").and_then(Value::as_str).unwrap_or("").to_string();
-    let proj = cwd.rsplit('/').next().unwrap_or(&cwd).to_string();
-    Some((
-        pane,
-        PaneSnapshot {
-            agent,
-            cwd,
-            state,
-            pending,
-            bell,
-            is_shell,
-            proj,
-            preview: session_preview(v),
-        },
-    ))
-}
-
-fn is_active_state(state: &str) -> bool {
-    state == "working"
-}
-
-fn notif_body(preview: &str, fallback: &str) -> String {
-    if preview.is_empty() { fallback } else { preview }.to_string()
-}
-
-fn agent_transition(host: &str, prev: &PaneSnapshot, cur: &PaneSnapshot) -> Option<(&'static str, String, String)> {
-    let newly_needs = (cur.state == "needs_you" && prev.state != "needs_you") || (cur.pending > 0 && prev.pending == 0);
-    if newly_needs {
-        return Some((
-            "needs_you",
-            format!("{host} · {} needs you", cur.proj),
-            notif_body(&cur.preview, "Waiting for your response"),
-        ));
-    }
-    if cur.state == "error" && prev.state != "error" {
-        return Some((
-            "error",
-            format!("{host} · {} error", cur.proj),
-            notif_body(&cur.preview, "Agent encountered an error"),
-        ));
-    }
-    if is_active_state(&prev.state) && cur.state == "idle" {
-        return Some((
-            "idle",
-            format!("{host} · {} finished", cur.proj),
-            notif_body(&cur.preview, "Task completed"),
-        ));
-    }
-    None
-}
-
-fn transition_notification(
-    host: &str,
-    prev: &PaneSnapshot,
-    cur: &PaneSnapshot,
-) -> Option<(&'static str, String, String)> {
-    if !cur.is_shell
-        && let Some(hit) = agent_transition(host, prev, cur)
-    {
-        return Some(hit);
-    }
-    if cur.bell > prev.bell && cur.is_shell == prev.is_shell {
-        return Some((
-            "bell",
-            format!("{host} · {} finished", cur.proj),
-            notif_body(&cur.preview, "Terminal bell"),
-        ));
-    }
-    None
-}
-
-#[derive(Default)]
-struct PushDedup {
-    /// Panes that already pushed during their current turn (prevents bell + log double pushes).
-    turn_notified: HashSet<String>,
-    /// Last push timestamp per pane (coalesces rapid bells and bell/log races).
-    last_pushed: HashMap<String, Instant>,
-}
-
-impl PushDedup {
-    fn reset_if_resumed(&mut self, key: &str, prev: &PaneSnapshot, cur: &PaneSnapshot) {
-        if !is_active_state(&prev.state) && is_active_state(&cur.state) {
-            self.turn_notified.remove(key);
-            self.last_pushed.remove(key);
-        }
-    }
-
-    fn check(
-        &mut self,
-        key: &str,
-        prev: &PaneSnapshot,
-        cur: &PaneSnapshot,
-        now: Instant,
-    ) -> Option<(&'static str, String, String)> {
-        self.reset_if_resumed(key, prev, cur);
-        let host = key.split('|').next().unwrap_or("");
-        let (event, title, body) = transition_notification(host, prev, cur)?;
-        let urgent = matches!(event, "needs_you" | "error");
-        let within_cooldown = self
-            .last_pushed
-            .get(key)
-            .is_some_and(|t| now.saturating_duration_since(*t) < PUSH_DEDUP_WINDOW);
-        let idle_new_bell = prev.state == "idle" && cur.state == "idle" && cur.bell > prev.bell;
-        if !urgent && (within_cooldown || (self.turn_notified.contains(key) && !idle_new_bell)) {
-            return None;
-        }
-        if !cur.is_shell && !is_active_state(&cur.state) && cur.state != "running" {
-            self.turn_notified.insert(key.to_string());
-        }
-        self.last_pushed.insert(key.to_string(), now);
-        Some((event, title, body))
-    }
-
-    fn clear(&mut self) {
-        self.turn_notified.clear();
-        self.last_pushed.clear();
-    }
-
-    fn retain_live(&mut self, live: &HashMap<String, PaneSnapshot>) {
-        self.turn_notified.retain(|k| live.contains_key(k));
-        self.last_pushed.retain(|k, _| live.contains_key(k));
-    }
 }
 
 fn ext_notify_tx() -> &'static std::sync::mpsc::SyncSender<overlord_core::StateTransition> {
@@ -395,21 +224,37 @@ fn ext_notify_tx() -> &'static std::sync::mpsc::SyncSender<overlord_core::StateT
     })
 }
 
-fn push_send_tx() -> &'static std::sync::mpsc::SyncSender<(String, String, String, String)> {
-    static TX: OnceLock<std::sync::mpsc::SyncSender<(String, String, String, String)>> = OnceLock::new();
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Message {
+    pub title: String,
+    pub body: String,
+    pub host: String,
+    pub pane: String,
+}
+
+impl Message {
+    fn send(&self, http: &mut HttpClient) -> usize {
+        let url = format!("/t/{}/{}", self.host, self.pane.trim_start_matches('%'));
+        let tag = format!("overlord:{}:{}", self.host, self.pane);
+        send_all_with(http, &self.title, &self.body, &url, &tag)
+    }
+}
+
+fn push_send_tx() -> &'static std::sync::mpsc::SyncSender<Message> {
+    static TX: OnceLock<std::sync::mpsc::SyncSender<Message>> = OnceLock::new();
     TX.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<(String, String, String, String)>(64);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Message>(64);
         let _ = std::thread::Builder::new()
             .name("push-send".into())
             .stack_size(256 * 1024)
             .spawn(move || {
                 let mut http: Option<HttpClient> = None;
-                while let Ok((title, body, url, tag)) = rx.recv() {
+                while let Ok(m) = rx.recv() {
                     if http.is_none() {
                         http = HttpClient::new();
                     }
                     if let Some(client) = http.as_mut() {
-                        let _ = send_all_with(client, &title, &body, &url, &tag);
+                        let _ = m.send(client);
                     }
                 }
             });
@@ -417,10 +262,37 @@ fn push_send_tx() -> &'static std::sync::mpsc::SyncSender<(String, String, Strin
     })
 }
 
+fn tell_extensions(from: &str, to: &str, cur: &PaneSnapshot, message: &Message) {
+    let transition = overlord_core::StateTransition {
+        host: message.host.clone(),
+        pane: message.pane.clone(),
+        agent: cur.agent.clone(),
+        cwd: cur.cwd.clone(),
+        from: from.into(),
+        to: to.into(),
+        message: Some(message.body.clone()),
+        timestamp: crate::now_ms(),
+    };
+    let _ = ext_notify_tx().try_send(transition);
+}
+
+/// How a host's answer is compared with the one before it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Regular,
+    /// The first after a time in which the host was not asked, because somebody was at a dashboard.
+    AfterPause,
+}
+
 #[derive(Default)]
 struct WatcherState {
     seen: HashMap<String, PaneSnapshot>,
     dedup: PushDedup,
+    held: Held,
+    presence: Presence,
+    /// When each host last answered.
+    looked: HashMap<String, u64>,
+    outbox: Vec<Message>,
     stale_peers: HashSet<String>,
     http: Option<HttpClient>,
     seeded: bool,
@@ -428,48 +300,63 @@ struct WatcherState {
 
 impl WatcherState {
     fn reset(&mut self) {
-        self.seen.clear();
-        self.dedup.clear();
-        self.stale_peers.clear();
-        self.seeded = false;
+        *self = Self::default();
     }
 
-    fn check_transition(&mut self, host: &str, pane: &str, key: &str, cur: &PaneSnapshot) {
-        let Some(prev) = self.seen.get(key) else { return };
-        let Some((event, title, body)) = self.dedup.check(key, prev, cur, Instant::now()) else {
+    /// What the pane is compared with: how it was at the last look, or when somebody left.
+    fn before(&mut self, key: &str, cur: &PaneSnapshot, look: Look) -> Option<PaneSnapshot> {
+        let prev = self.seen.get(key)?;
+        if look == Look::Regular {
+            return Some(prev.clone());
+        }
+        let prev = since_left(prev, cur, self.presence.there);
+        if prev.state != cur.state {
+            self.dedup.forget(key);
+        }
+        Some(prev)
+    }
+
+    /// Announces what changed, or holds it back while somebody is at a dashboard.
+    fn check_transition(&mut self, host: &str, pane: &str, cur: &PaneSnapshot, look: Look) {
+        let key = format!("{host}|{pane}");
+        let Some(prev) = self.before(&key, cur, look) else {
             return;
         };
-        if crate::ext::has_external_notifiers() {
-            let transition = overlord_core::StateTransition {
-                host: host.into(),
-                pane: pane.into(),
-                agent: cur.agent.clone(),
-                cwd: cur.cwd.clone(),
-                from: prev.state.clone(),
-                to: event.into(),
-                message: Some(body.clone()),
-                timestamp: crate::now_ms(),
-            };
-            let _ = ext_notify_tx().try_send(transition);
-        }
-        if client_recently_active() || !crate::ext::is_enabled("web-push") || !has_subscriptions() {
+        let Some((event, title, body)) = self.dedup.check(&key, &prev, cur, Instant::now()) else {
+            self.outbox.extend(self.held.release(&key, cur, self.presence));
             return;
+        };
+        let (host, pane) = (host.to_string(), pane.to_string());
+        let looked = self.looked.get(&host).copied().unwrap_or(0);
+        let message = Message {
+            title,
+            body,
+            host,
+            pane,
+        };
+        if crate::ext::has_external_notifiers() {
+            tell_extensions(&prev.state, event, cur, &message);
+        } else if event == "bell" && self.presence.recent() {
+            // A bell nobody was told of must not silence the end of the turn that follows it.
+            self.dedup.forget(&key);
         }
-        let url = format!("/t/{host}/{}", pane.trim_start_matches('%'));
-        let tag = format!("overlord:{host}:{pane}");
-        let _ = push_send_tx().try_send((title, body, url, tag));
+        if look == Look::Regular && !self.presence.recent() {
+            self.held.drop_pane(&key);
+            self.outbox.push(message);
+        } else {
+            let at = began(&prev, cur, looked, self.presence.now);
+            self.held.hold(key, message, cur, at);
+        }
     }
 
-    fn observe_host(&mut self, host: &str, items: Vec<Value>, notify: bool, next: &mut HashMap<String, PaneSnapshot>) {
-        for item in items {
-            if let Some((pane, snap)) = snapshot_from_session(&item) {
-                let key = format!("{host}|{pane}");
-                if self.seeded && notify {
-                    self.check_transition(host, &pane, &key, &snap);
-                }
-                next.insert(key, snap);
+    fn observe_host(&mut self, host: &str, items: &[Value], look: Look, next: &mut HashMap<String, PaneSnapshot>) {
+        for (pane, snap) in items.iter().filter_map(snapshot_from_session) {
+            if self.seeded {
+                self.check_transition(host, &pane, &snap, look);
             }
+            next.insert(format!("{host}|{pane}"), snap);
         }
+        self.looked.insert(host.into(), self.presence.now);
     }
 
     fn retain_host(&self, host: &str, next: &mut HashMap<String, PaneSnapshot>) {
@@ -481,24 +368,47 @@ impl WatcherState {
         }
     }
 
+    fn observe_peer(&mut self, name: &str, url: &str, skip: bool, next: &mut HashMap<String, PaneSnapshot>) {
+        if skip {
+            self.stale_peers.insert(name.into());
+            self.retain_host(name, next);
+        } else if let Some(items) = fetch_peer_sessions(&mut self.http, url) {
+            let look = if self.stale_peers.remove(name) {
+                Look::AfterPause
+            } else {
+                Look::Regular
+            };
+            self.observe_host(name, &items, look, next);
+        } else {
+            self.retain_host(name, next);
+        }
+    }
+
     fn poll_once(&mut self, self_name: &str, peers: &[(String, String)], local_sessions: &dyn Fn() -> Vec<Value>) {
         let mut next = HashMap::new();
-        self.observe_host(self_name, local_sessions(), true, &mut next);
-        let skip_peers = client_recently_active() && !crate::ext::has_external_notifiers();
-        for (peer_name, peer_url) in peers.iter().filter(|(_, u)| !u.is_empty()) {
-            if skip_peers {
-                self.stale_peers.insert(peer_name.clone());
-                self.retain_host(peer_name, &mut next);
-            } else if let Some(items) = fetch_peer_sessions(&mut self.http, peer_url) {
-                let notify = !self.stale_peers.remove(peer_name);
-                self.observe_host(peer_name, items, notify, &mut next);
-            } else {
-                self.retain_host(peer_name, &mut next);
-            }
+        let items = local_sessions();
+        self.presence = Presence::current();
+        self.observe_host(self_name, &items, Look::Regular, &mut next);
+        let skip_peers = self.presence.recent() && !crate::ext::has_external_notifiers();
+        for (name, url) in peers.iter().filter(|(_, u)| !u.is_empty()) {
+            self.observe_peer(name, url, skip_peers, &mut next);
         }
         self.dedup.retain_live(&next);
+        self.held.retain_live(&next);
         self.seen = next;
         self.seeded = true;
+    }
+
+    fn flush(&mut self) {
+        let wanted = crate::ext::is_enabled("web-push") && has_subscriptions();
+        for message in self.outbox.drain(..).filter(|_| wanted) {
+            let _ = push_send_tx().try_send(message);
+        }
+    }
+
+    /// Whether to look again soon: an agent may stop, or somebody may have left.
+    fn expecting(&self) -> bool {
+        !self.held.is_empty() || self.seen.values().any(|s| is_active_state(&s.state))
     }
 }
 
@@ -540,9 +450,8 @@ pub fn spawn_watcher(
                 }
                 lookers::begin(Looker::WebPush);
                 state.poll_once(&self_name, &peers, &*local_sessions);
-                let any_active = state.seen.values().any(|s| is_active_state(&s.state));
-                let delay = poll_delay(any_active);
-                std::thread::sleep(delay);
+                state.flush();
+                std::thread::sleep(poll_delay(state.expecting()));
             }
         });
 }

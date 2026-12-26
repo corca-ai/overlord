@@ -125,6 +125,9 @@ impl Feed {
 
     pub(super) fn join(&self, asked: Asked, out: io::Result<Sse>) {
         let Ok(out) = out else { return };
+        if asked.active {
+            crate::push::note_client_active();
+        }
         let now = Instant::now();
         let mut viewers = lock(&self.viewers);
         viewers.retain(|v| v.id != asked.viewer);
@@ -144,6 +147,10 @@ impl Feed {
     /// Whether the stream is still there, now for another while.
     fn renew(&self, asked: &Asked, now: Instant) -> bool {
         let mut viewers = lock(&self.viewers);
+        // Whoever was looking until now has seen what came before.
+        if viewers.iter().any(|v| v.id == asked.viewer && v.active) {
+            crate::push::note_client_there();
+        }
         if asked.close {
             viewers.retain(|v| v.id != asked.viewer);
             return true;
@@ -220,7 +227,7 @@ impl Http {
     /// One look at the sessions for everyone who is due.
     pub(super) fn feed_once(&self) {
         if self.feed.wait() {
-            crate::push::note_client_active();
+            crate::push::note_client_assumed();
         }
         lookers::begin(Looker::Dashboards);
         crate::quota::touch();

@@ -233,16 +233,28 @@ fn inject_storage_shim(bytes: Vec<u8>) -> Vec<u8> {
     html.into_bytes()
 }
 
+/// The page's own script knows the address of every file it may load, so it must not be able
+/// to read one and pass it on: `connect-src` stops `fetch`, and `readable_by_page` the rest.
 fn view_csp(mime: &str, frame_ancestors: &str) -> Option<String> {
     if mime.starts_with("text/html") {
         Some(format!(
-            "sandbox allow-scripts allow-forms allow-popups allow-downloads; frame-ancestors 'self' {frame_ancestors}"
+            "sandbox allow-scripts allow-forms allow-popups allow-downloads; connect-src 'none'; frame-ancestors 'self' {frame_ancestors}"
         ))
     } else if mime == "image/svg+xml" || mime.starts_with("application/xml") || mime.starts_with("text/xml") {
         Some("sandbox; default-src 'none'; style-src 'unsafe-inline'".into())
     } else {
         None
     }
+}
+
+/// Whether a sandboxed page may be let to read a `/view/` answer. Module scripts and
+/// `crossorigin` stylesheets load only so; an image would give its pixels to a canvas.
+pub(super) fn readable_by_page(resp: &Resp) -> bool {
+    let kind = resp.headers().iter().find(|h| h.field.equiv("Content-Type"));
+    kind.is_some_and(|h| {
+        let mime = h.value.as_str();
+        mime.starts_with("text/javascript") || mime.starts_with("text/css")
+    })
 }
 
 fn view_bytes_resp(found: &crate::files::Found, frame_ancestors: &str) -> Resp {
