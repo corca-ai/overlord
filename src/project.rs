@@ -27,6 +27,8 @@ fn run_git(dir: &Path, args: &[&str]) -> Option<(bool, String)> {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
+        // Names in a diff as they are, not with every non-ASCII byte escaped.
+        .args(["-c", "core.quotePath=false"])
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -72,49 +74,60 @@ fn status_code(x: char, y: char) -> &'static str {
     }
 }
 
-fn parse_status_line(root: &Path, line: &str) -> Option<Value> {
-    let bytes = line.as_bytes();
-    if bytes.len() < 4 || line.starts_with("## ") {
-        return None;
-    }
-    let x = bytes[0] as char;
-    let y = bytes[1] as char;
-    let raw = line[3..].trim();
-    let rel = raw.rsplit_once(" -> ").map_or(raw, |(_, dest)| dest);
-    let rel = rel.trim_matches('"');
+/// `XY name`, as `status -z` gives it: the name is not quoted, whatever is in it.
+fn split_status(record: &str) -> Option<(char, char, &str)> {
+    let mut chars = record.chars();
+    let (x, y) = (chars.next()?, chars.next()?);
+    let rel = chars.as_str().strip_prefix(' ').filter(|rel| !rel.is_empty())?;
+    Some((x, y, rel))
+}
+
+fn status_entry(root: &Path, (x, y, rel): (char, char, &str)) -> Value {
     let abs = root.join(rel);
     let previewable = abs.is_file() && crate::files::kind(&abs).is_some();
-    Some(json!({
+    json!({
         "path": rel,
         "abs": abs.to_string_lossy(),
         "status": status_code(x, y),
         "staged": x != ' ' && x != '?',
         "unstaged": y != ' ',
         "previewable": previewable,
-    }))
+    })
+}
+
+/// The branch and the changed files in the output of `status -z --branch`.
+fn parse_status(root: &Path, out: &str) -> (String, Vec<Value>) {
+    let mut branch = String::new();
+    let mut files = Vec::new();
+    let mut records = out.split('\0');
+    while let Some(record) = records.next() {
+        if let Some(rest) = record.strip_prefix("## ") {
+            branch = rest.split("...").next().unwrap_or(rest).to_string();
+            continue;
+        }
+        let Some(change) = split_status(record) else { continue };
+        // The name a file was moved or copied from follows as a record of its own.
+        if matches!(change.0, 'R' | 'C') || matches!(change.1, 'R' | 'C') {
+            records.next();
+        }
+        if files.len() < MAX_STATUS_ENTRIES {
+            files.push(status_entry(root, change));
+        }
+    }
+    (branch, files)
 }
 
 pub fn git_status(cwd: &Path) -> Value {
     let Some(root) = git_root(cwd) else {
         return json!({ "is_repo": false, "root": "", "branch": "", "files": [] });
     };
-    let Some((ok, out)) = run_git(&root, &["status", "--porcelain=v1", "-uall", "--branch"]) else {
+    let Some((ok, out)) = run_git(&root, &["status", "--porcelain=v1", "-z", "-uall", "--branch"]) else {
         return json!({ "is_repo": true, "root": root.to_string_lossy(), "branch": "", "files": [] });
     };
     if !ok {
         return json!({ "is_repo": true, "root": root.to_string_lossy(), "branch": "", "files": [] });
     }
-    let mut branch = String::new();
-    let mut files = Vec::new();
-    for line in out.lines() {
-        if let Some(rest) = line.strip_prefix("## ") {
-            branch = rest.split("...").next().unwrap_or(rest).to_string();
-        } else if files.len() < MAX_STATUS_ENTRIES
-            && let Some(entry) = parse_status_line(&root, line)
-        {
-            files.push(entry);
-        }
-    }
+    let (branch, files) = parse_status(&root, &out);
     json!({
         "is_repo": true,
         "root": root.to_string_lossy(),
@@ -195,21 +208,26 @@ fn committed_diff_since(root: &Path, rel_str: &str, since_ms: u64) -> Option<Str
     (!diff.is_empty()).then_some(diff)
 }
 
-pub fn git_diff(cwd: &Path, rel: &str, since_ms: Option<u64>) -> Result<Value, String> {
+fn uncommitted_diff(root: &Path, clean: &Path, rel_str: &str) -> String {
+    let diff = |args: &[&str]| run_git(root, args).map(|(_, s)| s).unwrap_or_default();
+    let tracked = diff(&["diff", "HEAD", "--", rel_str]);
+    if tracked.is_empty() && is_untracked_previewable(root, clean, rel_str) {
+        return diff(&["diff", "--no-index", "--", "/dev/null", rel_str]);
+    }
+    tracked
+}
+
+/// How `rel` changed. A relative one is looked for in `cwd` first, as an agent names
+/// files; with `from_root` it is one that `git_status` listed, and starts at the root.
+pub fn git_diff(cwd: &Path, rel: &str, since_ms: Option<u64>, from_root: bool) -> Result<Value, String> {
     let root = git_root(cwd).ok_or_else(|| "not a git repository".to_string())?;
-    let clean = resolve_git_rel(&root, cwd, rel).ok_or_else(|| "invalid file path".to_string())?;
+    let clean = resolve_git_rel(&root, if from_root { &root } else { cwd }, rel)
+        .ok_or_else(|| "invalid file path".to_string())?;
     let rel_str = clean.to_string_lossy();
     let abs = root.join(&clean);
     let previewable = abs.is_file() && crate::files::kind(&abs).is_some();
     let mut committed = false;
-    let mut diff = run_git(&root, &["diff", "HEAD", "--", &rel_str])
-        .map(|(_, s)| s)
-        .unwrap_or_default();
-    if diff.is_empty() && is_untracked_previewable(&root, &clean, &rel_str) {
-        diff = run_git(&root, &["diff", "--no-index", "--", "/dev/null", &rel_str])
-            .map(|(_, s)| s)
-            .unwrap_or_default();
-    }
+    let mut diff = uncommitted_diff(&root, &clean, &rel_str);
     if diff.is_empty()
         && let Some(ms) = since_ms.filter(|&v| v > 0)
         && let Some(since_diff) = committed_diff_since(&root, &rel_str, ms)

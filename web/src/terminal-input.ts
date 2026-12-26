@@ -5,6 +5,8 @@ import { pasted } from './clipboard-paste';
 // replaying it, and makes compositionend + the final input event idempotent.
 export type TerminalCommand = { key: string } | { text: string; submit: false; raw?: true };
 export type SendResult = boolean | 'retry';
+/** The longest paste a host takes, in bytes of UTF-8. */
+const MAX_PASTE = 1024 * 1024;
 interface Options {
   enabled: () => boolean;
   control?: () => boolean;
@@ -18,6 +20,10 @@ interface Options {
   image?: (image: Blob) => void;
   /** Called with the number of buffered inputs when retrying after a transient failure (0 once flushed). */
   onQueue?: (count: number) => void;
+  /** A paste was too long, and nothing of it was sent. */
+  tooLong?: () => void;
+  /** Typing goes nowhere since an input was refused, until the terminal is tapped (false again). */
+  onStop?: (stopped: boolean) => void;
 }
 export function shiftedKey(key: string, shift: boolean): string {
   if (!shift) return key;
@@ -122,6 +128,12 @@ class TerminalInputController {
     node.addEventListener('blur', this.blur);
   }
 
+  private stop(stopped: boolean): void {
+    if (stopped === this.failed) return;
+    this.failed = stopped;
+    this.options.onStop?.(stopped);
+  }
+
   private reportQueue(count: number): void {
     if (count !== this.buffered) {
       this.buffered = count;
@@ -191,7 +203,7 @@ class TerminalInputController {
     }
     this.queue.shift();
     item.done?.(false);
-    this.failed = true;
+    this.stop(true);
     this.discard();
     return false;
   }
@@ -268,7 +280,7 @@ class TerminalInputController {
 
   private rearm(): void {
     if (!this.failed || this.composing) return;
-    this.failed = false;
+    this.stop(false);
     this.reset();
   }
 
@@ -398,6 +410,10 @@ class TerminalInputController {
   /** Hands over text as one paste, which a program can tell from typing. */
   readonly insert = (text: string): void => {
     if (!text) return;
+    if (text.length > MAX_PASTE / 4 && new TextEncoder().encode(text).length > MAX_PASTE) {
+      this.options.tooLong?.();
+      return;
+    }
     this.rearm();
     // A syllable the IME still holds is left alone and follows the paste.
     if (this.composing) {
@@ -411,7 +427,7 @@ class TerminalInputController {
   };
 
   private readonly focus = (): void => {
-    this.failed = false;
+    this.stop(false);
     this.reset();
     this.options.focus(true);
   };
@@ -437,7 +453,7 @@ class TerminalInputController {
   readonly shifted = (): boolean => this.shiftDown;
 
   readonly cancel = (): void => {
-    this.failed = false;
+    this.stop(false);
     this.shiftDown = false;
     this.discard();
     clearTimeout(this.finish);

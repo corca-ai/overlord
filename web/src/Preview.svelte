@@ -13,6 +13,7 @@
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import { attachMarkdownInspect } from './md-inspect';
   import type { EditorHandle } from './cm-editor';
+  import { draftOf, dropDraft, keepDraft } from './drafts';
   import { findPreviewerExtension, getHostCapabilities, linkedPaths, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
   import PanelExpand from './PanelExpand.svelte';
   import ExtPreviewFrame from './ExtPreviewFrame.svelte';
@@ -63,7 +64,7 @@
   const extRendered = $derived(extFrameUrl !== null && previewing);
   const htmlSourceAllowed = $derived(shown.view === 'html' && ready && shown.text.length <= 2 * 1024 * 1024);
   const codeViewable = $derived(ready && !!shown.path && (shown.view === 'markdown' || shown.view === 'code' || shown.view === 'text' || htmlSourceAllowed));
-  const editable = $derived(codeViewable && Boolean(onsave));
+  const editable = $derived(codeViewable && Boolean(onsave) && !shown.locked);
   const canTogglePreview = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed || extFrameUrl !== null));
   const showCode = $derived(codeViewable && !previewing);
   const editing = $derived(editable && !previewing);
@@ -77,31 +78,55 @@
   const touch = isCoarsePointer();
   let trackedSrc = '';
   $effect(() => {
-    if (shown.src !== trackedSrc) {
-      trackedSrc = shown.src;
-      userToggledPreview = false;
-      zoom = FIT;
-      selecting = false;
-      previewing = initialPreview ?? shown.view === 'html';
-      draft = '';
-      savedText = '';
-      etag = '';
-      saveState = '';
-      editorError = '';
-      conflict = false;
-      confirmDiscard = false;
-      inspecting = false;
-      reloadNonce = Date.now();
-      const savedY = shown.path ? (previewScrolls.get(`${shown.path}|${previewing ? 'p' : 'e'}`) ?? 0) : 0;
-      headerHidden = savedY > 8;
-      iframeRestoring = shown.view === 'html' && previewing && savedY > 0;
-    }
+    const opened = shown.src !== trackedSrc;
+    if (opened) startOver();
     if (ready && savedText !== shown.text && !dirty) {
       draft = shown.text;
       savedText = shown.text;
       etag = shown.etag ?? '';
     }
+    if (opened) restoreDraft();
   });
+  function startOver(): void {
+    trackedSrc = shown.src;
+    userToggledPreview = false;
+    zoom = FIT;
+    selecting = false;
+    previewing = initialPreview ?? shown.view === 'html';
+    draft = '';
+    savedText = '';
+    etag = shown.etag ?? '';
+    saveState = '';
+    editorError = '';
+    conflict = false;
+    confirmDiscard = false;
+    inspecting = false;
+    reloadNonce = Date.now();
+    const savedY = shown.path ? (previewScrolls.get(`${shown.path}|${previewing ? 'p' : 'e'}`) ?? 0) : 0;
+    headerHidden = savedY > 8;
+    iframeRestoring = shown.view === 'html' && previewing && savedY > 0;
+  }
+  /** What was typed into this file before the panel showed something else. */
+  function restoreDraft(): void {
+    const kept = editable ? draftOf(hostUrl, shown.path) : undefined;
+    if (!kept) return;
+    if (kept.text === shown.text) { dropDraft(hostUrl, shown.path); return; }
+    draft = kept.text;
+    savedText = shown.text;
+    etag = kept.etag;
+    flashSaveState('Unsaved changes restored', 2500);
+  }
+  function edited(next: string): void {
+    if (!editable) return;
+    draft = next;
+    if (dirty) keepDraft(hostUrl, shown.path, { text: next, etag }); else dropDraft(hostUrl, shown.path);
+  }
+  function discard(): void {
+    confirmDiscard = false;
+    if (editable) dropDraft(hostUrl, shown.path);
+    clearSavedScroll();
+    onclose();
+  }
   $effect(() => {
     if (initialPreview === undefined && extFrameUrl !== null && !userToggledPreview && !dirty) previewing = true;
   });
@@ -191,14 +216,27 @@
   }
   function requestClose(): void {
     if (dirty && !confirmDiscard) { confirmDiscard = true; return; }
-    confirmDiscard = false;
-    clearSavedScroll();
-    onclose();
+    discard();
   }
   function flashSaveState(msg: string, ms = 1400): void {
     saveState = msg;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { saveState = ''; }, ms);
+  }
+  function answered(path: string, content: string, result: SaveResult): void {
+    if (result.ok) dropDraft(hostUrl, path, content);
+    if (shown.path !== path) return;
+    if (!result.ok) {
+      conflict = true;
+      saveState = 'Changed on disk';
+      return;
+    }
+    conflict = false; confirmDiscard = false;
+    savedText = content;
+    etag = result.etag;
+    // Typed while the save was on its way.
+    if (dirty) keepDraft(hostUrl, path, { text: draft, etag });
+    flashSaveState('Saved');
   }
   async function saveDraft(force = false): Promise<void> {
     const path = shown.path;
@@ -206,17 +244,7 @@
     if (!onsave || !path || saving || (!dirty && !force)) return;
     saving = true; saveState = '';
     try {
-      const result = await onsave(path, content, etag || undefined, force);
-      if (shown.path !== path) return;
-      if (!result.ok) {
-        conflict = true;
-        saveState = 'Changed on disk';
-        return;
-      }
-      conflict = false; confirmDiscard = false;
-      savedText = content;
-      etag = result.etag;
-      flashSaveState('Saved');
+      answered(path, content, await onsave(path, content, etag || undefined, force));
     } catch (e: unknown) {
       if (shown.path === path) saveState = e instanceof Error ? e.message : 'Save failed';
     } finally {
@@ -234,6 +262,7 @@
     saving = true; saveState = 'Reloading…';
     try {
       const fresh = await onreload(path);
+      dropDraft(hostUrl, path);
       if (shown.path !== path) return;
       draft = fresh.text;
       savedText = fresh.text;
@@ -262,7 +291,7 @@
         touch,
         line: shown.line,
         readOnly: !editable,
-        onChange: (next) => { if (editable) draft = next; },
+        onChange: edited,
         onSave: () => { void saveDraft(); },
         onOpenWikilink: openWikilink,
       });
@@ -271,6 +300,8 @@
       if (!active) { created.destroy(); return; }
       handle = created;
       localEditor = created;
+      // Read again from the disk while the editor was on its way.
+      if (editable && created.getValue() !== draft) created.setValue(draft);
       editorLoading = false;
       oneditor?.(created);
       const y = previewScrolls.get(scrollKey());
@@ -433,10 +464,12 @@
     </div>
   {:else if rendered}<div class="file-body" use:restoreScroll onscroll={onBodyScroll}><article class="markdown" bind:this={mdArticle}>{@render blocks(rendered)}</article></div>
   {:else if showCode}
+    {#key editable}
     <div class="file-body editor" role="presentation" onpointerdown={() => { if (touch && editable) onvkbopen?.(); }} use:mountEditor>
       {#if editorLoading}<p class="editor-status" role="status">Loading editor…</p>{/if}
       {#if editorError}<p class="editor-status" role="alert">{editorError}</p>{/if}
     </div>
+    {/key}
   {:else}<div class="file-body" use:place onscroll={onBodyScroll}><pre>{shown.text}</pre></div>
   {/if}
   {#if conflict}
@@ -452,7 +485,7 @@
       <span>Discard unsaved changes?</span>
       <div class="banner-actions">
         <button type="button" onclick={() => { confirmDiscard = false; }}>Keep</button>
-        <button type="button" class="danger" onclick={() => { confirmDiscard = false; clearSavedScroll(); onclose(); }}>Discard</button>
+        <button type="button" class="danger" onclick={discard}>Discard</button>
       </div>
     </div>
   {/if}

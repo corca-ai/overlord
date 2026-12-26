@@ -324,13 +324,32 @@ fn a_repeated_request_types_once() {
 }
 
 #[test]
+fn every_control_key_of_a_keyboard_is_passed_on() {
+    let daemon = Daemon::new();
+    let keys = ["C-]", "C-\\", "C-^", "C-Space"];
+    for key in keys {
+        assert_eq!(daemon.keys(json!({"pane": "%0", "key": key})).0, 200, "{key}");
+    }
+    assert_eq!(typed(), keys.map(|key| format!("send-keys -t %0 {key}")));
+}
+
+#[test]
+fn a_long_paste_is_taken_whole() {
+    let daemon = Daemon::new();
+    let long = "한글\n".repeat(140_000);
+    assert_eq!(daemon.keys(json!({"pane": "%0", "text": long})).0, 200);
+}
+
+#[test]
 fn input_that_is_not_allowed_never_reaches_tmux() {
     let daemon = Daemon::new();
     let long = "x".repeat(16 * 1024 + 1);
+    let huge = "x".repeat(1024 * 1024 + 1);
     for (body, refusal) in [
         (json!({"pane": "%9", "key": "Enter"}), (404, "unknown pane")),
         (json!({"pane": "%0", "key": "F12"}), (400, "key not allowed")),
-        (json!({"pane": "%0", "text": long}), (400, "text too long")),
+        (json!({"pane": "%0", "text": long, "raw": true}), (400, "text too long")),
+        (json!({"pane": "%0", "text": huge}), (400, "text too long")),
         // For an agent, and the pane is a shell: it would run what it is sent.
         (
             json!({"pane": "%0", "text": "rm", "expect_idle": true}),

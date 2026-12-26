@@ -106,7 +106,7 @@
     diffTruncated = false;
     diffCommitted = false;
     try {
-      const q = `pane=${encodeURIComponent(pane)}&path=${encodeURIComponent(file.path)}${since ? `&since=${since}` : ''}`;
+      const q = `pane=${encodeURIComponent(pane)}&path=${encodeURIComponent(file.path)}&root=1${since ? `&since=${since}` : ''}`;
       const res = record(await api(url, `/api/git-diff?${q}`));
       if (seq !== diffSeq) return;
       diffText = String(res['diff'] ?? '');

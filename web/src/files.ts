@@ -2,6 +2,7 @@
 // shown. Pure, so it can be unit tested.
 import { record, text, number } from './protocol';
 import { fileClass } from './links';
+import type { TextFormat } from './file-text';
 
 /** Persisted scroll offsets for open file previews across terminal switches. */
 export const previewScrolls = new Map<string, number>();
@@ -85,6 +86,10 @@ export interface Shown {
   text: string;
   /** Content ETag from GET /api/file for optimistic concurrency checks on save. */
   etag?: string;
+  /** What `text` leaves out of the file's bytes, put back on save. */
+  format?: TextFormat;
+  /** Why the text may not be edited, when it may not. */
+  locked?: string;
   /** The line to show first in source, from 1; 0 for none. */
   line: number;
   /** Whether `src` may be opened as a page of its own. */

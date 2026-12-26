@@ -60,7 +60,7 @@
   const touch = isCoarsePointer();
   const virtualKeyboard = touch;
   let pasteSheet = $state(false);
-  let message = $state(''), queued = $state(0);
+  let message = $state(''), queued = $state(0), stopped = $state(false);
   let marks = $state.raw<readonly Mark[]>([]), copyNote = $state.raw<CopyNote | null>(null);
   const copier = new TerminalCopy({ screen: () => view, mark: (next) => { marks = next; }, note: (next) => { copyNote = next; } });
   let face = $state<HTMLDivElement>(), termCol = $state<HTMLDivElement>();
@@ -78,7 +78,7 @@
   const sidePanelOpen = $derived(wide && !preview && (panel.shown !== null || routeDrawer !== null));
   const hasSideContent = $derived((routeDrawer !== null && !preview && !panel.shown) || panel.shown !== null);
   let rightPct = $state(loadRightPct()), panelFull = $state(false); const setPanelFull = (full: boolean): void => { panelFull = full; };
-  const notice = $derived(detailNotice(connectionNotice, host, queued, message));
+  const notice = $derived(detailNotice(connectionNotice, host, queued, stopped ? `${message || 'An input was refused'} · tap the terminal to go on typing` : message));
   let box = $state<HTMLDivElement>(), root = $state<HTMLDivElement>(), canvas = $state<HTMLCanvasElement>(), textarea = $state<HTMLTextAreaElement>();
   let watcher: ScreenWatch | null = null, controller: ReturnType<typeof gestures> | null = null;
   // The canvas renderer keeps the device pixel ratio it was created with.
@@ -246,7 +246,7 @@
     requestAnimationFrame(focusDesktop);
   });
   function takeClip(clip: Clip): void {
-    if (typeof clip === 'string') keyboard?.text(clip);
+    if (typeof clip === 'string') keyboard?.insert(clip);
     else void sendImage(clip);
   }
   /** Pastes the path of the image on the host, which agents attach as the image itself. */
@@ -282,6 +282,7 @@
       focus: (focused) => { composing = focused; if (!focused) unechoed = ''; },
       image: (image) => { void sendImage(image); },
       onQueue: (count) => { queued = count; },
+      onStop: (now) => { stopped = now; }, tooLong: () => { setMessage('Too long to paste (1 MB at most)'); },
       composition: (text, sent = '') => {
         compositionText = text;
         if (!sent) return;
@@ -350,7 +351,9 @@
       if (snapshot?.mode === 'copy-mode' && watcher) {
         await watcher.pointer({ action:'follow', x:0, y:0, delta:0, width:snapshot.width, height:snapshot.height });
       }
-      await api(url, '/api/keys', { method: 'POST', headers, body: JSON.stringify({ pane, id, ...body }) });
+      // A long paste may take a phone longer to upload than a key ever needs.
+      const limit = 'text' in body && body.text.length > 16_384 ? 60_000 : 6000;
+      await api(url, '/api/keys', { method: 'POST', headers, body: JSON.stringify({ pane, id, ...body }) }, limit);
       if (mounted) { setMessage(''); watcher?.refresh(); } return true;
     } catch (e) {
       if (isTransientError(e)) return 'retry';

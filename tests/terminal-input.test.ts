@@ -550,3 +550,30 @@ test('text inserted while a syllable is being composed leaves the syllable whole
     f.controller.destroy();
   }
 });
+
+test('it is told when typing stops and goes on, and a paste too long for the host stops nothing', async () => {
+  const node = new Input(),
+    told: unknown[] = [],
+    sent: TerminalCommand[] = [];
+  let accept = false;
+  const controller = terminalInput(node as unknown as HTMLTextAreaElement, {
+    enabled: () => true,
+    send: async (c) => {
+      sent.push(c);
+      return accept;
+    },
+    focus: () => {},
+    composition: () => {},
+    tooLong: () => told.push('too long'),
+    onStop: (stopped) => told.push(stopped),
+  });
+  controller.insert('한'.repeat(400_000));
+  assert.deepEqual([told, sent], [['too long'], []]);
+  controller.insert('한'.repeat(300_000));
+  await pause();
+  assert.deepEqual([told, sent.length], [['too long', true], 1]);
+  accept = true;
+  node.dispatchEvent(new Event('click'));
+  assert.deepEqual(told, ['too long', true, false]);
+  controller.destroy();
+});

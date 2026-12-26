@@ -18,9 +18,15 @@ use crate::tmux;
 const ALLOWED_KEYS: &[&str] = &[
     "Enter", "Escape", "C-c", "Up", "Down", "Left", "Right", "S-Up", "S-Down", "S-Left", "S-Right", "Home", "End",
     "PPage", "NPage", "BSpace", "DC", "C-a", "C-b", "C-d", "C-e", "C-f", "C-g", "C-h", "C-i", "C-j", "C-k", "C-l",
-    "C-m", "C-n", "C-o", "C-p", "C-q", "C-r", "C-s", "C-t", "C-u", "C-v", "C-w", "C-x", "C-y", "C-z", "Tab", "BTab",
-    "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "C-m", "C-n", "C-o", "C-p", "C-q", "C-r", "C-s", "C-t", "C-u", "C-v", "C-w", "C-x", "C-y", "C-z", "C-]", "C-\\",
+    "C-^", "C-Space", "Tab", "BTab", "1", "2", "3", "4", "5", "6", "7", "8", "9",
 ];
+/// Raw text becomes the arguments of one tmux command, so it stays short.
+const MAX_RAW_BYTES: usize = 16 * 1024;
+/// A paste goes through a tmux buffer instead. The dashboard refuses a longer one itself.
+const MAX_PASTE_BYTES: usize = 1024 * 1024;
+/// Room for a paste of that size once JSON has escaped its line breaks and quotes.
+const MAX_BODY_BYTES: usize = 4 * MAX_PASTE_BYTES;
 
 #[derive(Deserialize)]
 struct KeysReq {
@@ -106,7 +112,7 @@ fn send_text(pane: &str, text: &str, raw: bool, submit: bool) -> (bool, Result<(
 
 impl Http {
     pub(super) fn api_keys(&self, req: &mut Request) -> Resp {
-        with_mutation(req, 64 * 1024, |k: KeysReq| {
+        with_mutation(req, MAX_BODY_BYTES, |k: KeysReq| {
             if !self.is_known_pane(&k.pane) {
                 return err(404, "unknown pane");
             }
@@ -206,7 +212,8 @@ impl Http {
 
     fn send(&self, k: &KeysReq) -> (bool, Result<(), String>) {
         let text = k.text.as_deref().filter(|t| !t.is_empty());
-        if text.is_some_and(|t| t.len() > 16 * 1024) {
+        let limit = if k.raw { MAX_RAW_BYTES } else { MAX_PASTE_BYTES };
+        if text.is_some_and(|t| t.len() > limit) {
             return (false, Err("text too long".into()));
         }
         if k.key.as_deref().is_some_and(|key| !ALLOWED_KEYS.contains(&key)) {

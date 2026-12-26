@@ -111,7 +111,7 @@ fn a_diff_covers_edited_new_and_just_committed_files() {
     let dir = repo();
     fs::write(dir.join("changed.rs"), "new\n").unwrap();
     fs::write(dir.join("loose.rs"), "loose\n").unwrap();
-    let diff = |cwd: &Path, path: &str, since| git_diff(cwd, path, since).unwrap();
+    let diff = |cwd: &Path, path: &str, since| git_diff(cwd, path, since, false).unwrap();
     assert!(
         diff(&dir, "changed.rs", None)["diff"]
             .as_str()
@@ -144,7 +144,7 @@ fn a_diff_covers_edited_new_and_just_committed_files() {
 fn paths_outside_the_project_are_refused() {
     let dir = repo();
     for path in ["", "../x", "/etc/hosts", ".git/config", "a\0b", "."] {
-        assert!(git_diff(&dir, path, None).is_err(), "{path:?}");
+        assert!(git_diff(&dir, path, None, false).is_err(), "{path:?}");
     }
     for folder in ["..", "/etc", "none", "kept.rs", "sub/../.."] {
         assert!(list_files(&dir, folder, "").is_err(), "{folder:?}");
@@ -182,4 +182,52 @@ fn a_search_looks_everywhere_but_in_what_was_generated() {
 fn a_long_diff_is_cut_between_characters() {
     assert_eq!(truncate_utf8("가나다", 4), ("가", true));
     assert_eq!(truncate_utf8("abc", 3), ("abc", false));
+}
+
+#[test]
+fn a_changed_file_is_listed_by_its_own_name_and_its_diff_is_found_by_it() {
+    let dir = repo();
+    let awkward = ["한글.rs", "sp ace.rs", "q\"uote.rs", "a -> b.rs"];
+    for name in awkward {
+        fs::write(dir.join(name), "old\n").unwrap();
+    }
+    commit(&dir, "2026-01-02T00:00:00Z");
+    for name in awkward {
+        fs::write(dir.join(name), "new\n").unwrap();
+        fs::write(dir.join("sub").join(name), "loose\n").unwrap();
+    }
+    git(&dir, &["mv", "kept.rs", "옮긴 -> 것.rs"]);
+    let status = git_status(&dir);
+    let mut listed = names(&status["files"], "path");
+    listed.sort();
+    let mut expected: Vec<String> = awkward.iter().map(|n| (*n).to_string()).collect();
+    expected.extend(awkward.iter().map(|n| format!("sub/{n}")));
+    expected.push("옮긴 -> 것.rs".into());
+    expected.sort();
+    assert_eq!(listed, expected);
+    for file in status["files"].as_array().unwrap() {
+        let name = file["path"].as_str().unwrap();
+        let diff = git_diff(&dir, name, None, true).unwrap();
+        assert!(file["previewable"] == true, "{name}");
+        assert!(diff["diff"].as_str().unwrap().contains("\n+"), "{name}: {diff}");
+    }
+    let korean = git_diff(&dir, "한글.rs", None, true).unwrap();
+    assert!(korean["diff"].as_str().unwrap().contains("+++ b/한글.rs"), "{korean}");
+}
+
+#[test]
+fn a_listed_file_is_not_taken_for_its_namesake_in_the_terminals_folder() {
+    let dir = repo();
+    fs::write(dir.join("inner.rs"), "at the root\n").unwrap();
+    fs::write(dir.join("sub/inner.rs"), "below\n").unwrap();
+    let diff = |path, from_root| git_diff(&dir.join("sub"), path, None, from_root).unwrap();
+    assert!(
+        diff("inner.rs", true)["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+at the root")
+    );
+    assert!(diff("sub/inner.rs", true)["diff"].as_str().unwrap().contains("+below"));
+    // Named by an agent that works in the folder, it is the file there.
+    assert_eq!(diff("inner.rs", false)["path"], "sub/inner.rs");
 }

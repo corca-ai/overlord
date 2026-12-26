@@ -3,6 +3,7 @@
 import { tick } from 'svelte';
 import type { EditorHandle } from './cm-editor';
 import { fetchFileText, findGitDiffPath, httpFileError, postFileSave } from './detail-logic';
+import { decodeFile, encodeFile, type FileText } from './file-text';
 import type { KnownFiles } from './file-links.svelte.ts';
 import {
   baseName,
@@ -36,6 +37,9 @@ interface Terminal {
   ondrawer: (drawer: DrawerRoute) => void;
   error: (message: string) => void;
 }
+
+const NO_TEXT: Omit<FileText, 'format'> = { text: '', locked: '' };
+const sizeNote = (bytes: number, locked = ''): string => fileSize(bytes) + (locked ? ` · ${locked}` : '');
 
 export class FilePanel {
   shown = $state.raw<Shown | null>(null);
@@ -84,10 +88,12 @@ export class FilePanel {
   }
 
   readonly save = async (path: string, content: string, expectedEtag?: string, force = false): Promise<SaveResult> => {
+    const file = this.shown;
+    if (file?.path !== path || file.locked) throw new Error('This file cannot be saved');
     const { result, size } = await postFileSave(this.over.url(), {
       pane: this.over.pane(),
       path,
-      content,
+      content: encodeFile(content, file.format),
       expectedEtag,
       force,
     });
@@ -97,8 +103,9 @@ export class FilePanel {
   };
 
   readonly reload = async (path: string): Promise<{ text: string; etag: string }> => {
-    const { text, etag, bytes } = await fetchFileText(this.over.url(), this.over.pane(), path);
-    if (this.shown?.path === path) this.shown = { ...this.shown, text, etag, detail: fileSize(bytes) };
+    const { text, format, locked, etag, bytes } = await fetchFileText(this.over.url(), this.over.pane(), path);
+    if (this.shown?.path === path)
+      this.shown = { ...this.shown, text, format, locked, etag, detail: sizeNote(bytes, locked) };
     return { text, etag };
   };
 
@@ -125,10 +132,11 @@ export class FilePanel {
       if (!response.ok) throw new Error(httpFileError(response.status));
       const bytes = await response.arrayBuffer(),
         blob = new Blob([bytes], { type: shownType(info) });
-      const text = info.kind === 'text' ? new TextDecoder().decode(bytes) : '';
+      const read = info.kind === 'text' ? decodeFile(bytes) : NO_TEXT;
+      const detail = sizeNote(bytes.byteLength, read.locked);
       const etag = response.headers.get('ETag') ?? '';
       if (this.shown === opened)
-        this.shown = { ...opened, status: 'ready', src: URL.createObjectURL(blob), blob, text, etag };
+        this.shown = { ...opened, status: 'ready', src: URL.createObjectURL(blob), blob, ...read, detail, etag };
     } catch (e) {
       this.fail(opened, request.signal.aborted ? 'Timed out' : errorMessage(e));
     } finally {

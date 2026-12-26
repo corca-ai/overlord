@@ -1,3 +1,4 @@
+import { decodeFile, type FileText } from './file-text';
 import { fileQuery } from './files';
 import type { SaveResult } from './files';
 import { api, headers, record } from './protocol';
@@ -174,11 +175,11 @@ export async function fetchFileText(
   url: string,
   pane: string,
   path: string,
-): Promise<{ text: string; etag: string; bytes: number }> {
+): Promise<FileText & { etag: string; bytes: number }> {
   const response = await fetch(url + fileQuery(pane, path));
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const buf = await response.arrayBuffer();
-  return { text: new TextDecoder().decode(buf), etag: response.headers.get('ETag') ?? '', bytes: buf.byteLength };
+  return { ...decodeFile(buf), etag: response.headers.get('ETag') ?? '', bytes: buf.byteLength };
 }
 
 const NON_DIFF_EXT = /\.(?:png|jpe?g|gif|webp|svg|pdf)$/i;

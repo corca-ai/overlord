@@ -63,6 +63,18 @@ test('the browser goes from the changes to a diff to the file, and back the same
   await until('the changes', () => !page.find('.diff-pre') && button('src/main.rs'));
 });
 
+test('a listed change is asked for as a path from the root of the repository', async () => {
+  start('/t/mac/1?drawer=changes');
+  let asked: string | null = null;
+  mac.answers['/api/git-diff'] = (_, query) => {
+    asked = `${query.get('path') ?? ''} root=${query.get('root') ?? ''}`;
+    return { path: 'src/main.rs', diff: '+new' };
+  };
+  (await until('the changed file', () => button('src/main.rs'))).click();
+  await until('the diff', () => page.find('.diff-pre')?.textContent.includes('+new'));
+  assert.equal(asked, 'src/main.rs root=1');
+});
+
 test('a document is read in place, and closing it returns to its folder', async () => {
   start('/t/mac/1?drawer=files');
   (await until('the document', () => button('README.md'))).click();

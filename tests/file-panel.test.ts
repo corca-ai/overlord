@@ -17,7 +17,7 @@ function start(): { host: FakeHost; panel: InstanceType<typeof FilePanel>; addre
   const info = { exists: true, path: '/repo/a.txt', kind: 'text', mime: 'text/plain', size: 3, previewable: true };
   host.answers['/api/file'] = (body, query) => {
     if (query.has('meta')) return info;
-    if (!('content' in body)) return new Response(text, { headers: { ETag: `"${text}"` } });
+    if (!('content' in body)) return new Response(text, { headers: { ETag: `"${encodeURIComponent(text)}"` } });
     if (!body['force'] && body['expected_etag'] !== `"${text}"`)
       return Response.json({ error: 'changed', etag: `"${text}"` }, { status: 409 });
     text = String(body['content']);
@@ -73,4 +73,19 @@ test('a file somebody else changed is not overwritten unasked', async () => {
   assert.equal(panel.shown?.text, 'one', 'what is shown stays');
   assert.equal((await panel.reload('/repo/a.txt')).text, 'theirs');
   assert.equal((await panel.save('/repo/a.txt', 'mine', '"old"', true)).ok, true);
+});
+
+test('a save keeps the line endings and the mark a file began with, and refuses one it cannot keep', async () => {
+  const { panel, host } = start();
+  const write = host.answers['/api/file']!;
+  write({ content: '\uFEFFa\r\nb\r\n', force: true }, new URLSearchParams());
+  await panel.openProjectFile('a.txt');
+  await loaded(panel);
+  assert.equal(panel.shown?.text, 'a\nb\n');
+  await panel.save('/repo/a.txt', 'a\nB\n', undefined, true);
+  assert.equal(host.sent('/api/file').at(-1)?.['content'], '\uFEFFa\r\nB\r\n');
+  write({ content: 'a\r\nb\n', force: true }, new URLSearchParams());
+  await panel.reload('/repo/a.txt');
+  assert.match(panel.shown?.detail ?? '', /mixed line endings, read-only/);
+  await assert.rejects(panel.save('/repo/a.txt', 'x', undefined, true), /cannot be saved/);
 });
