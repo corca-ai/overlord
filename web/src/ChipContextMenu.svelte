@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { onEscapeCapture } from './dom-guards';
+  import { isCoarsePointer, onEscapeCapture, returnFocus } from './dom-guards';
   import { portalToBody } from './chip-drag';
   import { clampMenuPosition, type RailLink } from './recent-links';
 
@@ -15,6 +15,7 @@
 
   let { item, x, y, oninsert, ontogglepin, onclose }: Props = $props();
   let copied = $state<'' | 'done' | 'failed'>('');
+  let menu = $state<HTMLDivElement>();
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
   const pos = $derived(
@@ -41,7 +42,18 @@
     }, ok ? 650 : 1600);
   }
 
+  function onArrow(e: KeyboardEvent): void {
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (!step || !menu) return;
+    e.preventDefault();
+    const items = [...menu.querySelectorAll<HTMLElement>('[role=menuitem]')];
+    const at = items.findIndex((el) => el === document.activeElement);
+    items.at(at < 0 && step < 0 ? -1 : (at + step) % items.length)?.focus();
+  }
+
   onMount(() => {
+    const giveBack = returnFocus();
+    if (!isCoarsePointer()) menu?.focus({ preventScroll: true });
     const outside = (e: Event): void => {
       if (!(e.target instanceof Element && e.target.closest('.chip-ctx-menu'))) onclose();
     };
@@ -55,6 +67,7 @@
       clearTimeout(copyTimer);
       document.removeEventListener('pointerdown', outside, true);
       stopEsc();
+      giveBack();
     };
   });
 </script>
@@ -64,6 +77,8 @@
   role="menu"
   aria-label="Chip actions"
   tabindex="-1"
+  bind:this={menu}
+  onkeydown={onArrow}
   use:portalToBody
   style:left="{pos.left}px"
   style:top="{pos.top}px"

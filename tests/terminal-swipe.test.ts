@@ -256,3 +256,16 @@ test('WebKit (0,0) touch pointerup falls back to last seen X instead of invertin
     controller.destroy();
   }
 });
+
+test('a second finger that ends a swipe is no tap for the program behind', () => {
+  const node = new EventTarget() as unknown as HTMLElement;
+  const seen: number[] = [];
+  Object.assign(node, { getBoundingClientRect: () => ({ left: 0, right: 400, top: 0, bottom: 800, width: 400 }) });
+  terminalSwipe(node, { cancel: () => {}, navigate: () => {} });
+  node.addEventListener('pointerdown', (e) => seen.push(e.pointerId));
+  dispatchPointer(node, 'pointerdown', 200);
+  dispatchPointer(node, 'pointermove', 160);
+  dispatchPointer(node, 'pointermove', 140);
+  dispatchPointer(node, 'pointerdown', 60, 100, 'touch', 2);
+  assert.deepEqual(seen, [1]);
+});

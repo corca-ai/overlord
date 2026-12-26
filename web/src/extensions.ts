@@ -164,7 +164,7 @@ export async function reloadExtensions(baseUrl = ''): Promise<Capabilities> {
 export interface ExtensionPatch {
   id: string;
   enabled?: boolean;
-  config?: Record<string, boolean | string | number>;
+  config?: Record<string, boolean | string | number | null>;
   secrets?: Record<string, string>;
 }
 
@@ -200,13 +200,15 @@ function matchSegment(pattern: string, text: string): boolean {
   return pi === pattern.length;
 }
 
-/** Linear-time `*` / `?` glob matcher where `*` stays within a single path segment. */
+/** Linear-time `*` / `?` glob matcher where `*` stays within a single path segment. A pattern that
+ *  does not start at the root is about the end of the path. */
 export function matchGlob(pattern: string, path: string): boolean {
   const p = pattern.toLowerCase();
   const t = path.toLowerCase();
   if (!p.includes('/')) return matchSegment(p, t.split('/').at(-1) ?? t);
   const pParts = p.split('/');
   const tParts = t.split('/');
+  if (!p.startsWith('/')) tParts.splice(0, tParts.length - pParts.length);
   return pParts.length === tParts.length && pParts.every((seg, i) => matchSegment(seg, tParts[i] ?? ''));
 }
 

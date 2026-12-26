@@ -84,5 +84,8 @@ export function followTheme(): void {
   };
   refresh();
   matchMedia(SYSTEM_LIGHT).addEventListener('change', refresh);
-  addEventListener('storage', refresh);
+  addEventListener('storage', ({ key }) => {
+    // Without a name when everything was cleared.
+    if (key === null || key === STORAGE_KEY || key === TERMINAL_KEY) refresh();
+  });
 }

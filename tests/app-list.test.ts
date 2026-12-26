@@ -303,3 +303,39 @@ test('a new pane is not put beside another terminal when the chosen one closes',
   dialog.querySelector('form')!.requestSubmit();
   assert.deepEqual(mac.sent('/api/terminal-create'), []);
 });
+
+test('an answer that the stream has overtaken does not bring the old state back', async () => {
+  page = new Page({ hosts: { mac: [session('%1'), session('%2')] }, feeds: true, desktop: true });
+  const mac = page.hosts['mac']!;
+  await until('the rows', () => page.rows().length === 2);
+  mac.answers['/api/sessions'] = async () => {
+    const { sessions } = mac;
+    await pause(60);
+    return { sessions };
+  };
+  mac.answers['/api/seen'] = () => new Refusal(503, 'busy');
+  mac.update([session('%1', { unseen: true }), session('%2')]);
+  await until('unread', () => page.row('mac|%1')!.classList.contains('ind-unseen'));
+  page.row('mac|%1')!.click();
+  await until('the question', () => mac.sent('/api/sessions').length > 0);
+  mac.update([session('%1', { unseen: false }), session('%2', { state: 'needs_you', unseen: true })]);
+  await until('the news', () => page.row('mac|%2')!.classList.contains('needs_you'));
+  await pause(200);
+  await until('the page', () => true);
+  assert.ok(page.row('mac|%2')!.classList.contains('needs_you'));
+});
+
+test('who reads a file on a page of its own is not taken to look at the terminals', async () => {
+  page = new Page({ hosts: HOSTS, feeds: true, path: '/f/mac?file=%2Frepo%2FREADME.md', desktop: true });
+  const mac = page.hosts['mac']!;
+  let active: string | null = null;
+  mac.answers['/api/sessions/keep'] = (_, query) => {
+    active = query.get('active');
+    return { ok: true };
+  };
+  await until('the sessions', () => mac.feed());
+  assert.doesNotMatch(mac.feed()!.url, /active=1/);
+  window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+  await pause(50);
+  assert.notEqual(active, '1');
+});

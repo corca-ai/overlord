@@ -220,6 +220,24 @@ test('who comes back to the window by the keyboard is there', async () => {
   }
 });
 
+test('what ended while the window was in the background is read on the return to it', async () => {
+  await open({ desktop: true });
+  const real = Object.getOwnPropertyDescriptor(document, 'hasFocus');
+  document.hasFocus = () => true;
+  try {
+    dispatchEvent(new Event('focus'));
+    dispatchEvent(new Event('blur'));
+    mac.update([session('%1', { unseen: true }), session('%2')]);
+    await until('the unread mark', () => page.row('mac|%1')?.classList.contains('ind-unseen'));
+    assert.equal(mac.sent('/api/seen').length, 0);
+    dispatchEvent(new Event('focus'));
+    await until('the pane read', () => mac.sent('/api/seen').length);
+  } finally {
+    if (real) Object.defineProperty(document, 'hasFocus', real);
+    else Reflect.deleteProperty(document, 'hasFocus');
+  }
+});
+
 test('a terminal that was swiped away faces front when it is back', async () => {
   await open();
   page.swipe(300, 100);
@@ -268,4 +286,77 @@ test('Forward goes on from under the settings, and the address and the page agre
   history.forward();
   await until('the third', () => location.pathname === '/t/mac/3' && page.screen().includes('screen of %3'));
   assert.equal(page.find('.settings-backdrop'), null);
+});
+
+test('the search among the links keeps the keyboard when the page is looked at again', async () => {
+  await open({ desktop: true });
+  page.find('.rail-menu-btn')!.click();
+  const search = (await until('the search', () => page.find('.chip-menu-search input'))) as HTMLInputElement;
+  search.focus();
+  page.hide(true);
+  page.hide(false);
+  await until('the terminal again', () => page.find('#screen.remote'));
+  await pause(60);
+  assert.ok(document.activeElement === search);
+});
+
+test('the menu of a chip does not lie over the next terminal', async () => {
+  const links = [{ kind: 'file', target: '/repo/a.md' }];
+  await open({ desktop: true, hosts: { mac: [session('%1'), session('%2', { recent_links: links })] } });
+  await goTo('%2');
+  const chip = await until('the chip', () => page.find('.recent-link-chip'));
+  chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  await until('its menu', () => page.find('.chip-ctx-menu'));
+  history.back();
+  await until('the first terminal', () => location.pathname === '/t/mac/1');
+  await until('no menu', () => !page.find('.chip-ctx-menu'));
+});
+
+test('Home shows the list also where the browser takes its time to go back', async (t) => {
+  page = new Page({ hosts: { mac: [session('%1'), session('%2')] } });
+  await goTo('%1');
+  await goTo('%2');
+  const back = history.back.bind(history);
+  t.mock.method(history, 'back', () => setTimeout(back, 150));
+  await page.click('Home');
+  await pause(400);
+  await until('the page', () => true);
+  assert.equal(location.pathname, '/');
+});
+
+test('a terminal opened soon after Home stays open', async () => {
+  page = new Page({ hosts: { mac: [session('%1'), session('%2')] } });
+  await goTo('%1');
+  await page.click('Home');
+  await until('the list', () => location.pathname === '/' && !page.terminal());
+  await goTo('%2');
+  await pause(1100);
+  await until('the same terminal', () => location.pathname === '/t/mac/2' && page.screen().includes('screen of %2'));
+});
+
+test('a link is dropped on the terminal in front, not on one that is kept open behind it', async () => {
+  const links = [{ kind: 'file', target: '/repo/notes.md' }];
+  const at = (pane: string): ReturnType<typeof session> => session(pane, { cwd: '/repo', recent_links: links });
+  await open({ desktop: true, hosts: { mac: [at('%1'), at('%2')] } });
+  await page.click('mac|%1');
+  await until('the first terminal', () => page.find('#screen.remote'));
+  await page.click('mac|%2');
+  await until('both', () => document.querySelectorAll('.terminal-surface').length === 2);
+  await page.click('mac|%1');
+  await until('the first again', () => location.pathname === '/t/mac/1' && page.find('#screen.remote'));
+  const rect = { left: 0, right: 500, top: 0, bottom: 500, width: 500, height: 500 };
+  for (const surface of document.querySelectorAll('.terminal-surface'))
+    surface.getBoundingClientRect = (): DOMRect => rect as DOMRect;
+  const chip = await until('the link', () => page.terminal()?.querySelector('.recent-link-chip'));
+  const mouse = (type: string, node: EventTarget, clientY: number): void => {
+    const pointer = { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY };
+    node.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, ...pointer }));
+  };
+  mouse('pointerdown', chip, 480);
+  mouse('pointermove', window, 200);
+  assert.equal(page.terminal()!.querySelector('[data-chip-drop]') === null, false);
+  assert.equal(document.querySelectorAll('[data-chip-drop]').length, 1);
+  mouse('pointerup', window, 200);
+  await until('the path', () => page.hosts['mac']!.typed('%1').includes('notes.md'));
+  assert.equal(page.hosts['mac']!.typed('%2'), '');
 });

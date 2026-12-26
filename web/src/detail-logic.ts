@@ -185,11 +185,11 @@ export async function fetchFileText(
   url: string,
   pane: string,
   path: string,
-): Promise<FileText & { etag: string; bytes: number }> {
-  const response = await fetch(url + fileQuery(pane, path));
+): Promise<FileText & { etag: string; bytes: ArrayBuffer }> {
+  const response = await fetch(url + fileQuery(pane, path), { signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const buf = await response.arrayBuffer();
-  return { ...decodeFile(buf), etag: response.headers.get('ETag') ?? '', bytes: buf.byteLength };
+  const bytes = await response.arrayBuffer();
+  return { ...decodeFile(bytes), etag: response.headers.get('ETag') ?? '', bytes };
 }
 
 const NON_DIFF_EXT = /\.(?:png|jpe?g|gif|webp|svg|pdf)$/i;

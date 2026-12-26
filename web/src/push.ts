@@ -63,7 +63,23 @@ export async function enablePush(): Promise<PushState> {
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') return perm === 'denied' ? 'denied' : 'unsubscribed';
   await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-  const reg = await navigator.serviceWorker.ready;
+  await subscribe(await navigator.serviceWorker.ready);
+  void api('', '/api/push/test', { method: 'POST', headers, body: '{}' }).catch(() => undefined);
+  return 'subscribed';
+}
+
+/** Tells the host of this browser again. It forgets one that could not be reached, or the oldest of many. */
+export async function renewPush(): Promise<void> {
+  if (!pushSupported() || Notification.permission !== 'granted') return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+    if (reg && (await reg.pushManager.getSubscription())) await subscribe(reg);
+  } catch {
+    /* Asked again with the next page. */
+  }
+}
+
+async function subscribe(reg: ServiceWorkerRegistration): Promise<void> {
   const vapid = record(await api('', '/api/push/vapid'));
   const publicKey = typeof vapid['publicKey'] === 'string' ? vapid['publicKey'] : '';
   if (!publicKey) throw new Error('VAPID public key unavailable');
@@ -75,8 +91,6 @@ export async function enablePush(): Promise<PushState> {
     headers,
     body: JSON.stringify({ endpoint: sub.endpoint, p256dh, auth }),
   });
-  void api('', '/api/push/test', { method: 'POST', headers, body: '{}' }).catch(() => undefined);
-  return 'subscribed';
 }
 
 export async function disablePush(): Promise<PushState> {

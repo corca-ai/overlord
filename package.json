@@ -10,7 +10,7 @@
     "fmt:check": "oxfmt --check web/src tests vite.config.ts",
     "check:design": "tsx scripts/check-design.ts",
     "deadcode": "knip",
-    "build": "npm run check && vite build && sh -c 'gz=$(gzip -c web/dist/assets/index-*.js | wc -c); if [ \"$gz\" -gt 102400 ]; then echo \"index bundle gzip ${gz}B > 100KB\" >&2; exit 1; fi'",
+    "build": "npm run check && vite build && ./scripts/check-bundle.sh",
     "dev": "vite --host 127.0.0.1",
     "test": "tsx --test --test-force-exit tests/*.test.ts",
     "test:coverage": "tsx --test --test-force-exit --experimental-test-coverage --test-coverage-include='web/src/**' --test-coverage-lines=76 tests/*.test.ts"

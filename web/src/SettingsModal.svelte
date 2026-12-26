@@ -12,7 +12,7 @@
   } from './settings';
   import { TERMINAL_CHOICES, THEME_CHOICES, type TerminalChoice, type ThemeChoice } from './theme';
   import { errorMessage } from './protocol';
-  import { onEscapeCapture } from './dom-guards';
+  import { onEscapeCapture, prefersReducedMotion } from './dom-guards';
   import ExtensionsPanel from './ExtensionsPanel.svelte';
   import VoiceSettings from './VoiceSettings.svelte';
 
@@ -49,14 +49,18 @@
   let voiceEl = $state<HTMLDivElement>();
   let extensionsEl = $state<HTMLDivElement>();
 
+  /** One that was chosen counts as the one in view, though the end of the page keeps it lower. */
+  let chosen = false;
+
   function scrollToSection(id: SectionId): void {
+    chosen = true;
     activeSection = id;
     const target = id === 'general' ? generalEl : id === 'voice' ? voiceEl : extensionsEl;
-    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    target?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
   }
 
   function syncActiveSection(): void {
-    if (!desktop || !bodyEl) return;
+    if (!desktop || !bodyEl || chosen) return;
     const top = bodyEl.getBoundingClientRect().top + 36;
     if (extensionsEl && extensionsEl.getBoundingClientRect().top <= top) activeSection = 'extensions';
     else if (voiceEl && voiceEl.getBoundingClientRect().top <= top) activeSection = 'voice';
@@ -266,7 +270,7 @@
         </nav>
       {/if}
 
-      <div class="settings-body" bind:this={bodyEl} onscroll={syncActiveSection}>
+      <div class="settings-body" bind:this={bodyEl} onscroll={syncActiveSection} onwheel={() => { chosen = false; }} onpointerdown={() => { chosen = false; }} onkeydown={() => { chosen = false; }} role="presentation">
         <div class="settings-section" bind:this={generalEl}>
           <div class="setting-row">
             <div class="setting-info">
@@ -278,6 +282,7 @@
               class="push-toggle"
               class:active={pushState === 'subscribed'}
               disabled={pushBusy}
+              aria-label="Push notifications"
               aria-pressed={pushState === 'subscribed'}
               onclick={() => { void togglePush(); }}
             >
@@ -319,7 +324,7 @@
               role="tab"
               aria-selected={activeTab === 'mobile'}
               class:active={activeTab === 'mobile'}
-              onclick={() => { selectedTab = 'mobile'; }}
+              onclick={() => { disarm(); selectedTab = 'mobile'; }}
             >
               Mobile{#if !desktop}<span class="profile-dot" aria-label="current device"></span>{/if}
             </button>
@@ -328,7 +333,7 @@
               role="tab"
               aria-selected={activeTab === 'desktop'}
               class:active={activeTab === 'desktop'}
-              onclick={() => { selectedTab = 'desktop'; }}
+              onclick={() => { disarm(); selectedTab = 'desktop'; }}
             >
               Desktop{#if desktop}<span class="profile-dot" aria-label="current device"></span>{/if}
             </button>
@@ -344,6 +349,7 @@
                 type="button"
                 class="push-toggle"
                 class:active={settings.mobileRail}
+                aria-label="Session rail"
                 aria-pressed={settings.mobileRail}
                 onclick={toggleMobileRail}
               >

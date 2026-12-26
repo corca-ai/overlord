@@ -167,8 +167,8 @@ export function saveLocalSettings(next: AppSettings): void {
   }
 }
 
-function toWireBody(s: AppSettings): string {
-  return JSON.stringify({
+function toWire(s: AppSettings): Record<string, unknown> {
+  return {
     ui_scale: s.uiScale,
     term_font_size: s.termFontSize,
     term_line_height: s.termLineHeight,
@@ -184,19 +184,48 @@ function toWireBody(s: AppSettings): string {
     voice_language: s.voiceLanguage,
     voice_keywords: s.voiceKeywords,
     updated_at: s.updatedAt,
-  });
+  };
+}
+const FIELDS = Object.keys(toWire(DEFAULT_SETTINGS));
+
+/** What was changed from `base` to `mine`, changed in `theirs` too, which came from another device meanwhile. */
+export function rebaseSettings(base: AppSettings, mine: AppSettings, theirs: AppSettings): AppSettings {
+  const [from, to] = [Object.entries(base), new Map<string, unknown>(Object.entries(mine))];
+  const changed = from.filter(([key, value]) => to.get(key) !== value).map(([key]) => [key, to.get(key)]);
+  const latest = mine.updatedAt > theirs.updatedAt ? mine : theirs;
+  return { ...theirs, ...Object.fromEntries(changed), updatedAt: nextStamp(latest) };
 }
 
-async function fetchHostSettings(url: string): Promise<AppSettings | null> {
+interface Copy {
+  raw: Record<string, unknown>;
+  settings: AppSettings;
+  /** An older daemon drops the settings it does not know, and keeps the time of the rest. */
+  whole: boolean;
+}
+async function fetchHostSettings(url: string): Promise<Copy | null> {
   try {
-    return normalizeSettings(await api(url, '/api/settings'));
+    const raw = record(await api(url, '/api/settings'));
+    return { raw, settings: normalizeSettings(raw), whole: FIELDS.every((field) => field in raw) };
   } catch {
     return null;
   }
 }
 
+/** The newest settings. What a host has forgotten of them comes from the newest copy that has all. */
+function newestOf(local: AppSettings, copies: readonly Copy[]): AppSettings {
+  const later = (best: AppSettings, copy: AppSettings): AppSettings => (copy.updatedAt > best.updatedAt ? copy : best);
+  const whole = copies
+    .filter((copy) => copy.whole)
+    .map((copy) => copy.settings)
+    .reduce(later, local);
+  return copies
+    .filter((copy) => !copy.whole)
+    .map((copy) => normalizeSettings({ ...toWire(whole), ...copy.raw }))
+    .reduce(later, whole);
+}
+
 export async function pushSettingsToHosts(urls: readonly string[], next: AppSettings): Promise<number> {
-  const body = toWireBody(next);
+  const body = JSON.stringify(toWire(next));
   const results = await Promise.allSettled(
     urls.map((url) => api(url, '/api/settings', { method: 'POST', headers, body })),
   );
@@ -210,22 +239,22 @@ export async function syncSettingsAcrossHosts(
   /** Hears each host as it answers: one out of reach takes seconds, in which settings may be changed. */
   heard?: (settings: AppSettings) => void,
 ): Promise<AppSettings> {
-  const ask = async (url: string): Promise<{ url: string; data: AppSettings | null }> => {
+  const ask = async (url: string): Promise<{ url: string; data: Copy | null }> => {
     const data = await fetchHostSettings(url);
-    if (data) heard?.(data);
+    if (data?.whole) heard?.(data.settings);
     return { url, data };
   };
   const fetched = await Promise.all(urls.map(ask));
   const current = typeof currentOrGet === 'function' ? currentOrGet() : currentOrGet;
   const stored = loadLocalSettings();
   const latestLocal = stored.updatedAt > current.updatedAt ? stored : current;
-  let best = latestLocal;
-  for (const item of fetched) {
-    if (item.data && item.data.updatedAt > best.updatedAt) best = item.data;
-  }
+  const best = newestOf(
+    latestLocal,
+    fetched.flatMap((item) => (item.data ? [item.data] : [])),
+  );
   if (best.updatedAt > 0) {
     const stale = fetched
-      .filter((item) => item.data !== null && item.data.updatedAt < best.updatedAt)
+      .filter((item) => item.data !== null && item.data.settings.updatedAt < best.updatedAt)
       .map((x) => x.url);
     if (stale.length > 0) void pushSettingsToHosts(stale, best);
   }

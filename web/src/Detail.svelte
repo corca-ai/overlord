@@ -4,7 +4,7 @@
   import { visibleFraction, cubeTransform, cubeEase, clippedFraction, MOVE_MS } from './swipe-motion';
   import { terminalSwipe } from './terminal-swipe';
   import { watchScreen, type ScreenWatch } from './live-screen';
-  import { api, errorMessage, headers, isTransientError, type Session, type Snapshot, type StreamStatus } from './protocol';
+  import { api, errorMessage, headers, isTransientError, isViewerLost, type Session, type Snapshot, type StreamStatus } from './protocol';
   import { base } from './format';
   import { gestures } from './gestures';
   import DetailOverlays from './DetailOverlays.svelte';
@@ -20,7 +20,7 @@
   import FileDrawer from './FileDrawer.svelte';
   import type { DrawerRoute, FileRoute } from './route'; import { resumeRoute } from './drawer-memory';
   import type { SnapshotView } from './terminal';
-  import { TerminalCopy, type CopyNote, type Mark } from './terminal-copy';
+  import { screenWraps, TerminalCopy, type CopyNote, type Mark } from './terminal-copy';
   import { buildPaintFrame, detailNotice, holdTouchSelection, isViewportSettled, samePaintFrame, shouldWaitForResize, type PaintFrame, postKeys } from './detail-logic';
   import { attachRightSplitHandle, DEFAULT_RIGHT_PCT, loadRightPct, saveRightPct } from './split-pane';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
@@ -63,7 +63,7 @@
   let pasteSheet = $state(false);
   let message = $state(''), queued = $state(0), stopped = $state(false);
   let marks = $state.raw<readonly Mark[]>([]), copyNote = $state.raw<CopyNote | null>(null);
-  const copier = new TerminalCopy({ screen: () => view, mark: (next) => { marks = next; }, note: (next) => { copyNote = next; } });
+  const copier = new TerminalCopy({ screen: () => view, mark: (next) => { marks = next; }, note: (next) => { copyNote = next; }, wraps: () => screenWraps(url, pane) });
   let face = $state<HTMLDivElement>(), termCol = $state<HTMLDivElement>();
   const files = new KnownFiles(() => url, () => pane);
   const links: ScreenLinks = new ScreenLinks(files, {
@@ -220,6 +220,8 @@
     const target = routeFile; void panel.shown;
     untrack(() => { panel.follow(target, () => !preview && routeFile?.path === target?.path); });
   });
+  // A file picked in the browser of files must not open once that is closed.
+  $effect(() => { if (!routeDrawer) untrack(() => { panel.forget(); }); });
   $effect(() => {
     if (!parked && !preview && panel.editing && virtualKeyboard) onvkbopen?.();
   });
@@ -243,7 +245,8 @@
   const covered = (): boolean => !wide && (panel.shown !== null || fileDrawerOpen);
   function focusDesktop(): void {
     if (!wide || virtualKeyboard || parked || preview || !enabled || panel.shown || fileDrawerOpen || !mounted || !textarea) return;
-    if (hasOpenModal()) return;
+    // Nor away from another field, such as the search among the links: what is typed there is not for the agent.
+    if (hasOpenModal() || document.activeElement?.matches('input, textarea:not(#terminal-input), [contenteditable="true"]')) return;
     textarea.focus({ preventScroll: true });
   }
   // On desktop, automatically focus the terminal when opened so typing works immediately.
@@ -351,14 +354,24 @@
     const unwatch = links.watch(node);
     return { destroy() { unwatch(); controller?.destroy(); controller = null; } };
   }
+  /** Leaves the place it was scrolled back to, where keys mean something else. */
+  async function followed(): Promise<boolean> {
+    if (snapshot?.mode !== 'copy-mode' || !watcher) return true;
+    const { width, height } = snapshot;
+    try {
+      await watcher.pointer({ action:'follow', x:0, y:0, delta:0, width, height });
+      return true;
+    } catch (e) {
+      if (isViewerLost(e) || isTransientError(e)) return false;
+      throw e;
+    }
+  }
   async function send(body: TerminalCommand, id: string): Promise<SendResult> {
     if (!present) return false;
     if (!online) return 'retry';
     if (mounted) copier.typed();
     try {
-      if (snapshot?.mode === 'copy-mode' && watcher) {
-        await watcher.pointer({ action:'follow', x:0, y:0, delta:0, width:snapshot.width, height:snapshot.height });
-      }
+      if (!(await followed())) return 'retry';
       await postKeys(url, pane, id, body);
       if (mounted) { setMessage(''); watcher?.refresh(); } return true;
     } catch (e) {
@@ -383,7 +396,7 @@
     });
     if (!parked) start();
     contextTimer = setTimeout(() => { showContext = false; }, 1000);
-    const hide = (): void => { if (!preview && !parked) { dragX = 0; swiping = false; onswipe(0,pageWidth(),false); } visible = false; stop(false, true); };
+    const hide = (): void => { if (!preview && !parked) { dragX = 0; swiping = false; onswipe(0,pageWidth(),false); onvkbflush?.(); } visible = false; stop(false, true); };
     const show = (): void => { visible = !document.hidden; if (visible && !parked) start(); };
     const visibility = (): void => { if (document.hidden) hide(); else show(); };
     const pageshow = (e: PageTransitionEvent): void => { if (e.persisted) show(); };
@@ -442,7 +455,7 @@
   {/if}
   </div>
   {#if session && !preview}
-    <RecentLinksRail links={session.recentLinks} scopeKey={`${host}|${session.cwd || pane}`} aboveVkb={vkbOpen} onfiles={openFiles} onopenfile={(path) => { void panel.openRecentFile(path); }} oninserttext={(text) => { onvkbflush?.(); keyboard?.text(text); textarea?.focus({ preventScroll: true }); }} />
+    <RecentLinksRail {parked} links={session.recentLinks} scopeKey={`${host}|${session.cwd || pane}`} aboveVkb={vkbOpen} onfiles={openFiles} onopenfile={(path) => { void panel.openRecentFile(path); }} oninserttext={(text) => { onvkbflush?.(); keyboard?.text(text); textarea?.focus({ preventScroll: true }); }} />
   {/if}
   {#if !virtualKeyboard}
     <DetailToolbar {enabled} {preview} copyMode={snapshot?.mode === 'copy-mode'} live={status === 'live'} {control} {textarea} shifted={() => keyboard?.shifted() ?? false} {onback} onfollow={() => { controller?.follow(); }} ontext={() => { void panel.showScreenText(); }} onpaste={() => { void pasteClipboard(); }} ontogglecontrol={() => { control = !control; }} onkey={(k) => keyboard?.key(k) ?? Promise.resolve(false)} {onvkbflush} />

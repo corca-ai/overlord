@@ -37,6 +37,8 @@ class TerminalSwipeController {
   private readonly down = (e: PointerEvent): void => {
     if (e.pointerType === 'mouse') return;
     if (this.contact) {
+      // The program behind has already been told that the first finger is gone.
+      if (this.contact.axis === 'horizontal') e.stopImmediatePropagation();
       this.reset();
       return;
     }

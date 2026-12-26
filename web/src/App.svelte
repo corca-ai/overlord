@@ -16,17 +16,17 @@
   import { treeOrder, selectionDirection } from './tree-order';
   import { filePagePath, layListUnder, parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, syncHistory, terminalPath, wentBack, type DrawerRoute, type FileRoute } from './route';
   import { attachSplitHandle, clampSideWidth, DEFAULT_SIDE_WIDTH, loadSideWidth, RAIL_SIDE_WIDTH, saveSideWidth, sidebarMode } from './split-pane';
-  import { activeTypography, loadLocalSettings, pushSettingsToHosts, saveLocalSettings, syncSettingsAcrossHosts, type AppSettings } from './settings';
+  import { activeTypography, loadLocalSettings, pushSettingsToHosts, rebaseSettings, saveLocalSettings, syncSettingsAcrossHosts, type AppSettings } from './settings';
   import { attachQuotaAlignment, attachViewportFit } from './viewport';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
   import { codexAccountNumbers } from './quotas';
   import { record, type Peer, type Session } from './protocol';
-  import { onNotificationTap } from './push';
+  import { onNotificationTap, renewPush } from './push';
   import { updateFavicon } from './favicon';
-  import { countUnreadSessions, hasShortRunningTask, isHostFailed, isHostOnline, loadInitialPeers, sortSessionRows, type Host } from './host-state';
+  import { countUnreadSessions, hasShortRunningTask, isHostFailed, isHostOnline, loadInitialPeers, type Host } from './host-state';
   const touch = isCoarsePointer();
   let selected = $state<Selection | null>(null), wide = $state(false), focused = $state(document.hasFocus());
-  const fleet: Fleet = new Fleet({ touch, selected: () => selected, listVisible: () => listVisible, statsVisible: () => statsVisible, focused: () => focused, counting: () => hasShortTask });
+  const fleet: Fleet = new Fleet({ touch, selected: () => selected, listVisible: () => listVisible, statsVisible: () => statsVisible, focused: () => focused, counting: () => hasShortTask, apart: () => filePage !== null });
   const quotas: QuotaFeed = new QuotaFeed(fleet, () => listVisible);
   const metricsNow = $derived(Math.floor(fleet.now / 5000) * 5000);
   const quotaNow = $derived(Math.floor(fleet.now / 30_000) * 30_000);
@@ -79,7 +79,7 @@
   });
   $effect(() => { void fleet.hosts.length; void wide; void Object.values(quotas.byHost); void typo.uiScale; if (listVisible) quotaAligner?.align(); });
   const codexAccounts = $derived(codexAccountNumbers(quotas.byHost, quotaNow));
-  const rows = $derived(sortSessionRows(fleet.hosts.flatMap((h) => (fleet.sessions[h.name]?.sessions ?? []).map((s) => ({ h, s, live: isHostOnline(h) })))));
+  const rows = $derived(fleet.hosts.flatMap((h) => (fleet.sessions[h.name]?.sessions ?? []).map((s) => ({ h, s, live: isHostOnline(h) }))));
   const hasShortTask = $derived(listVisible && hasShortRunningTask(rows, fleet.now));
   $effect(() => { void hasShortTask; void listVisible; fleet.scheduleClock(); return () => { fleet.stopClock(); }; });
   const knownHosts = $derived(new Set(fleet.hosts.filter((h) => fleet.sessions[h.name] != null).map((h) => h.name))), onlineHosts = $derived(new Set(fleet.hosts.filter(isHostOnline).map((h) => h.name)));
@@ -93,13 +93,16 @@
   let creation = $state<{ host: Host; kind: 'window' | 'pane'; basis: Session | null } | null>(null);
   function requestCreate(peer: Peer, kind: 'window' | 'pane', basis: Session | null): void {
     const host = fleet.byName(peer.name);
-    if (host && isHostOnline(host) && !fleet.moving) creation = { host, kind, basis };
+    if (host && isHostOnline(host) && !fleet.moving) { noteOpener(); creation = { host, kind, basis }; }
   }
   async function createTerminal(options: NewTerminal): Promise<void> {
-    if (!creation) return;
-    const { host } = creation, before = selected;
+    const asked = creation;
+    if (!asked) return;
+    const { host } = asked, before = selected;
     if (before?.host.name === host.name) select(null);
-    const pane = await fleet.create(host, options).catch((e: unknown) => { if (!selected) select(before); throw e; });
+    const pane = await fleet.create(host, options).catch((e: unknown) => { if (!selected && creation === asked) select(before); throw e; });
+    // Whoever has gone elsewhere meanwhile is not called back.
+    if (creation !== asked) return;
     creation = null;
     open(host, pane);
   }
@@ -170,28 +173,54 @@
   }
   /** On the way to the list, past the terminals that were open before. */
   let leaving = false;
-  function goList(): void { leaving = false; select(null); syncHistory('/', { list: true }, true); }
+  let leavingTimer: ReturnType<typeof setTimeout> | undefined;
+  function goList(): void { leaving = false; clearTimeout(leavingTimer); select(null); syncHistory('/', { list: true }, true); }
   function back(): void {
     routeFile = null; routeDrawer = null;
     if (record(history.state ?? {})['detail'] !== true) { goList(); return; }
     leaving = true;
     history.back();
-    setTimeout(() => { leaving = false; if (!fleet.stopped && (selected !== null || location.pathname !== '/')) goList(); }, 80);
+    clearTimeout(leavingTimer);
+    leavingTimer = setTimeout(() => { if (leaving && !fleet.stopped) goList(); }, 1000);
   }
 
   let settingsPushSeq = 0;
+  /** When this page made its own changes, which a slow host may still tell of after the next one. */
+  const ownStamps = new Set<number>();
+  let base: AppSettings | undefined, syncing = 0;
   /** A change is sent as a whole, so it has to start from what the other devices last chose. */
   async function syncSettings(): Promise<void> {
+    // Runs that overlap share it: what one has adopted is no change of this page to the other.
+    if (!syncing++) base = $state.snapshot(settings);
     const adopt = (found: AppSettings): void => {
-      if (fleet.stopped || found.updatedAt <= settings.updatedAt) return;
-      settings = found;
-      saveLocalSettings(found);
+      if (!base || fleet.stopped || found.updatedAt <= base.updatedAt || ownStamps.has(found.updatedAt)) return;
+      const mine = $state.snapshot(settings), changed = mine.updatedAt !== base.updatedAt;
+      const next = changed ? rebaseSettings(base, mine, found) : found;
+      base = found;
+      if (changed) { updateSettings(next); return; }
+      settings = next;
+      saveLocalSettings(next);
     };
-    adopt(await syncSettingsAcrossHosts(fleet.hosts.map((h) => h.url), () => settings, adopt));
+    try {
+      adopt(await syncSettingsAcrossHosts(fleet.hosts.map((h) => h.url), () => settings, adopt));
+    } finally {
+      syncing--;
+    }
   }
+  /** What had the keyboard when a dialog opened. */
+  let dialogFrom: HTMLElement | null = null;
+  const dialogOpen = $derived(settingsOpen || creation !== null);
+  function noteOpener(): void { dialogFrom = document.activeElement instanceof HTMLElement ? document.activeElement : null; }
   function closeDialog(): void {
     settingsOpen = false; creation = null;
-    void tick().then(() => activeVkb()?.focus());
+    const from = dialogFrom;
+    void tick().then(() => {
+      if (selected) activeVkb()?.focus();
+      if (document.activeElement && document.activeElement !== document.body) return;
+      from?.focus();
+      // The actions of a row are put away by now.
+      if (document.activeElement !== from) from?.closest('.swipe-row')?.querySelector<HTMLElement>('.swipe-content button')?.focus();
+    });
   }
   /** The browser went back or forward. From a dialog that leads out of it, not to another page behind it. */
   function traveled(): void {
@@ -200,9 +229,10 @@
     if (dialog) closeDialog();
     if (dialog && back) history.forward(); else applyRoute(false);
   }
-  function openSettings(): void { settingsOpen = true; void syncSettings(); }
+  function openSettings(): void { noteOpener(); settingsOpen = true; void syncSettings(); }
   function updateSettings(next: AppSettings): void {
     settings = next;
+    ownStamps.add(next.updatedAt);
     saveLocalSettings(next);
     const urls = fleet.hosts.map((h) => h.url);
     if (!urls.length) return;
@@ -282,7 +312,7 @@
       fleet.add(peers); quotas.restore();
       void syncSettings();
       applyRoute(true);
-      void quotas.publish(); wake();
+      void quotas.publish(); wake(); void renewPush();
     })();
     return () => {
       fleet.stop(); quotas.stop(); deck.cancelTurn();
@@ -293,7 +323,7 @@
 
 <svelte:head><title>{unread ? `(${unread}) Overlord` : 'Overlord'}</title></svelte:head>
 <div id="workspace">
-<div id="listpane" data-side={sideMode} class:mobile-rail={mobileRailActive} bind:this={listpane} inert={selected !== null && !wide && !mobileRailActive}>
+<div id="listpane" data-side={sideMode} class:mobile-rail={mobileRailActive} bind:this={listpane} class:covered={selected !== null && !wide && !mobileRailActive} inert={dialogOpen || (selected !== null && !wide && !mobileRailActive)}>
   <div class="sbar"></div>
   {#if sideMode === 'full'}
     <QuotaBar snapshots={Object.values(quotas.byHost)} byHost={quotas.byHost} now={quotaNow} columns={quotaColumns} />
@@ -324,13 +354,13 @@
   {#if wide}{@render listToolbar()}{/if}
 </div>
 {#if wide}
-  <button type="button" class="split-handle" aria-label="Resize sidebar" title="Drag to resize · Double-click to reset" use:bindSplit ondblclick={() => { sideWidth = null; saveSideWidth(null); }} onkeydown={(e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); stepSplit(-20); } else if (e.key === 'ArrowRight') { e.preventDefault(); stepSplit(20); } }}></button>
+  <button type="button" class="split-handle" inert={dialogOpen} aria-label="Resize sidebar" title="Drag to resize · Double-click to reset" use:bindSplit ondblclick={() => { sideWidth = null; saveSideWidth(null); }} onkeydown={(e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); stepSplit(-20); } else if (e.key === 'ArrowRight') { e.preventDefault(); stepSplit(20); } }}></button>
 {/if}
 {#if creation}
   <CreateTerminal host={creation.host.name} kind={creation.kind} basis={creation.basis} panes={fleet.sessions[creation.host.name]?.sessions ?? []} onclose={closeDialog} oncreate={createTerminal} />
 {/if}
 {#if filePage}
-  <FilePage url={filePage.url} file={filePage.file} onopen={(file) => { if (filePage) { syncHistory(filePagePath(filePage.name, file), { file: true }); filePage = { ...filePage, file }; } }} onpreview={(preview) => { if (filePage) syncHistory(filePagePath(filePage.name, { ...filePage.file, preview }), { file: true }, true); }} onclose={() => { filePage = null; syncHistory('/', { list: true }); }} />
+  <FilePage url={filePage.url} file={filePage.file} onopen={(file) => { if (filePage) { syncHistory(filePagePath(filePage.name, file), { file: true }); filePage = { ...filePage, file }; } }} onpreview={(preview) => { if (filePage) syncHistory(filePagePath(filePage.name, { ...filePage.file, preview }), { file: true }, true); }} onclose={() => { filePage = null; syncHistory('/', { list: true }); fleet.askAll(); }} />
 {/if}
 {#if settingsOpen}
   <SettingsModal {settings} theme={loadThemeChoice()} onthemechange={chooseTheme} terminal={loadTerminalChoice()} onterminalchange={chooseTerminal} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={closeDialog} />
@@ -340,7 +370,7 @@
     <div role="alert">{fleet.moveError}</div>
   </div>
 {/if}
-<div id="terminal-stage" data-theme="terminal" class:with-rail={mobileRailActive} hidden={selected === null} inert={selected === null}><div id="terminal-deck" bind:this={deck.node}>
+<div id="terminal-stage" data-theme="terminal" class:with-rail={mobileRailActive} hidden={selected === null} inert={selected === null || dialogOpen}><div id="terminal-deck" bind:this={deck.node}>
 {#each deck.pages as target (target.host.url + '|' + target.pane)}
   {@const current = deck.current(target)}
   <Detail url={target.host.url} host={target.host.name} pane={target.pane} session={sessionOf(target)} online={isHostOnline(target.host)} connectionNotice={noticeOf(target)} {wide}

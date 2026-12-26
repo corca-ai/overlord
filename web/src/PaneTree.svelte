@@ -2,8 +2,8 @@
   import { tick, onDestroy, onMount, untrack, type Snippet } from 'svelte';
   import { cubicOut } from 'svelte/easing';
   import type { TransitionConfig } from 'svelte/transition';
-  import type { Peer, Session } from './protocol';
-  import { taskTime, base, plainPreview } from './format';
+  import { needsUser, type Peer, type Session } from './protocol';
+  import { taskTime, base, plainPreview, rowName } from './format';
   import AgentIcon from './AgentIcon.svelte';
   import FlipLine from './FlipLine.svelte';
   import { MOVE_MS } from './swipe-motion';
@@ -406,7 +406,7 @@
     return plainPreview(row.s.latestRequest) || (row.s.agent === 'shell' ? row.s.windowName : '') || (row.s.state === 'needs_you' ? row.s.message || row.s.tool : '');
   }
   function agentPreview(row: Row): { title: string; text: string } {
-    if (row.live && (row.s.state === 'needs_you' || row.s.pendingQuestions > 0)) {
+    if (row.live && needsUser(row.s)) {
       const prompt = row.s.activity || row.s.message || row.s.tool;
       if (prompt) return { title: prompt, text: `? ${prompt}` };
     }
@@ -486,7 +486,8 @@
                 class:insert-below={leftInsert?.pane === row.s.pane && leftInsert.side === 'after'}
                 class:armed={phase === 'armed' && source !== null && id(source) === id(row)}
                 class:rail-peeking={railPeek?.key === id(row)}
-                aria-pressed={phase === 'armed' && source !== null && id(source) === id(row)}
+                aria-label={rail ? rowName(row.s, row.live) : undefined} aria-current={selected === machine.host.name + row.s.pane ? 'true' : undefined}
+                aria-pressed={phase === 'armed' && source !== null && id(source) === id(row) ? true : undefined}
                 use:bindDrag={row} onclick={(e) => { choose(e, row); }} oncontextmenu={(e) => { e.preventDefault(); if (!rail && phase === 'idle' && row.live) revealed = id(row); }}
                 onpointerenter={(e) => { hoverPeek(e, row, e.currentTarget); }} onpointerleave={(e) => { leavePeek(e, row); }}
                 onlostpointercapture={() => { if (contact && !contact.touch) void cancel(); }}

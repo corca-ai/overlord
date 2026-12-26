@@ -46,15 +46,21 @@ function rowText(grid: Grid, row: number, first: number, last: number): string {
   }
   return text.trimEnd();
 }
+/** The rows whose line goes on in the next one, with the number of blanks it has at the row's end. */
+export type Wraps = ReadonlyMap<number, number>;
 /** The selected text. Rows lose the blanks that only fill the screen, and a line the
- *  terminal wrapped is one line again. */
-export function selectedText(grid: Grid, { from, to }: Selection): string {
+ *  terminal wrapped is one line again: by `wraps`, or by the look of the rows. */
+export function selectedText(grid: Grid, { from, to }: Selection, wraps: Wraps | null = null): string {
+  const joins = (row: number): boolean =>
+    // A program that draws the whole screen breaks its lines itself, which tmux does not know.
+    wraps?.has(row) === true || wrapsInto(screenRow(row), screenRow(row + 1), grid.cols);
   const screenRow = (row: number): ReturnType<typeof scanLinkRow>['screenRow'] =>
     scanLinkRow(grid.cells, row, grid.cols).screenRow;
   let text = '';
   for (let row = from.y; row <= to.y; row++) {
     text += rowText(grid, row, row === from.y ? from.x : 0, row === to.y ? to.x : grid.cols - 1);
-    if (row < to.y && !wrapsInto(screenRow(row), screenRow(row + 1), grid.cols)) text += '\n';
+    if (row === to.y) break;
+    text += joins(row) ? ' '.repeat(wraps?.get(row) ?? 0) : '\n';
   }
   return text.trimEnd();
 }

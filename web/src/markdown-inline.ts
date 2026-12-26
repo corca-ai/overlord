@@ -1,5 +1,6 @@
 // Inline Markdown parser for file previews. Produces an Inline[] AST (never HTML).
-import { webUrl } from './links';
+import { trimUrl, webUrl } from './links';
+import { urlAt } from './url-host';
 
 export type Inline =
   | { t: 'text'; v: string }
@@ -14,7 +15,6 @@ export type Inline =
 
 const text = (v: string): Inline => ({ t: 'text', v });
 const WORD = /[\p{L}\p{N}]/u;
-const BARE_URL = /^https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/;
 
 // Both parsing work and the tree the panel renders are bounded. Malformed marks
 // must not rescan a suffix indefinitely, nor can a small file build thousands of
@@ -52,7 +52,6 @@ const trimSpaces = (value: string): string => {
 
 interface InlineCtx {
   source: string;
-  out: Inline[];
   budget: Budget;
   depth: number;
   push: (node: Inline) => void;
@@ -101,6 +100,10 @@ function tryLatexMath(source: string, i: number, budget: Budget, push: (node: In
   return end + 2;
 }
 
+// Around a dollar that begins the next variable of a shell, as in `$HOME:$PATH`, `${a}/${b}` or
+// `$a/$b`, rather than ending a formula. A word may go on after one: the $n$th.
+const VARIABLE = /^(?:.\$[A-Z_\d{]|[/:.=_-]\$[a-z])/;
+
 function findClosingDollar(source: string, from: number, budget: Budget): number {
   for (let j = from; j < source.length; j++) {
     budget.spend(1);
@@ -110,7 +113,7 @@ function findClosingDollar(source: string, from: number, budget: Budget): number
       continue;
     }
     if (ch === '\n' && source[j + 1] === '\n') return -1;
-    if (ch === '$' && !/\s/.test(source[j - 1] ?? ' ') && !/[A-Z_\d]/.test(source[j + 1] ?? '')) return j;
+    if (ch === '$' && !/\s/.test(source[j - 1] ?? ' ') && !VARIABLE.test(source.slice(j - 1, j + 2))) return j;
   }
   return -1;
 }
@@ -261,38 +264,62 @@ function tryAutolink(source: string, i: number, push: (node: Inline) => void): n
 }
 
 function tryBareUrl(source: string, i: number, push: (node: Inline) => void): number {
-  if (!source.startsWith('http', i) || WORD.test(source[i - 1] ?? '')) return -1;
-  const found = BARE_URL.exec(source.slice(i, i + 2100)),
-    url = found?.[0].replace(/[.,;:!?'")\]]+$/, ''),
+  const scheme = /^https?:\/\//.exec(source.slice(i, i + 8))?.[0].length;
+  if (!scheme || WORD.test(source[i - 1] ?? '')) return -1;
+  const before = Math.max(0, i - 1),
+    found = urlAt(source.slice(before, i + 2100), i - before, scheme).url,
+    url = found && trimUrl(found),
     href = url ? webUrl(url) : null;
   if (!url || !href) return -1;
   push({ t: 'link', href, c: [text(url)] });
   return i + url.length;
 }
 
-function isEmphasisCloser(source: string, end: number, char: string, size: number): boolean {
-  if (/\s/.test(source[end - 1] ?? ' ')) return false;
-  if (char === '_' && WORD.test(source[end + size] ?? '')) return false;
-  // A lone marker, not half of a longer run.
-  return size !== 1 || (source[end - 1] !== char && source[end + 1] !== char);
+interface Marker {
+  char: string;
+  size: number;
 }
 
-function findClosingEmphasis(
+/** Where emphasis closes in the run of its markers at `at`, or -1. `inner`: emphasis of the other
+ *  strength began inside, and may end in the same run: **a *b*** */
+function closerInRun(
   source: string,
-  from: number,
-  { char, size }: { char: string; size: number },
-  budget: Budget,
+  { at, run, inner }: { at: number; run: number; inner: boolean },
+  { char, size }: Marker,
 ): number {
-  const mark = char.repeat(size);
+  if (/\s/.test(source[at - 1] ?? ' ')) return -1;
+  if (char === '_' && WORD.test(source[at + size] ?? '')) return -1;
+  if (inner && run === 3) return at + 3 - size;
+  // A lone marker, not half of a longer run.
+  return size === 1 ? (run === 1 ? at : -1) : run >= size ? at : -1;
+}
+
+/** Tildes have one strength only. */
+const opensInner = (source: string, after: number, char: string): boolean =>
+  char !== '~' && !/\s/.test(source[after] ?? ' ');
+
+/** The last tick of the code that starts at `at`, or of the ticks if they start none. */
+function codeEnd(source: string, at: number, budget: Budget): number {
+  const ticks = countRun(source, at, budget),
+    close = budget.find(source, '`'.repeat(ticks), at + ticks);
+  return (close < 0 ? at : close) + ticks - 1;
+}
+
+function findClosingEmphasis(source: string, from: number, marker: Marker, budget: Budget): number {
+  const { char, size } = marker;
+  let inner = false;
   // The closing marker is looked for in text, not inside code or behind a backslash.
   for (let at = from; at < source.length; at++) {
     budget.spend(1);
     if (source[at] === '\\') at++;
-    else if (source[at] === '`') {
-      const ticks = countRun(source, at, budget),
-        close = budget.find(source, '`'.repeat(ticks), at + ticks);
-      at = close < 0 ? at + ticks - 1 : close + ticks - 1;
-    } else if (source.startsWith(mark, at) && isEmphasisCloser(source, at, char, size)) return at;
+    else if (source[at] === '`') at = codeEnd(source, at, budget);
+    else if (source[at] === char) {
+      const run = countRun(source, at, budget),
+        end = closerInRun(source, { at, run, inner }, marker);
+      if (end >= 0) return end;
+      if (run === 3 - size) inner = !inner && opensInner(source, at + run, char);
+      at += run - 1;
+    }
   }
   return -1;
 }
@@ -324,14 +351,6 @@ function readEmphasis(ctx: InlineCtx, i: number): number {
   return i + length;
 }
 
-function readNewline(out: Inline[], push: (node: Inline) => void): void {
-  // Two trailing spaces break the line; otherwise a line end is a space.
-  const last = out.at(-1),
-    hard = last?.t === 'text' && last.v.endsWith('  ');
-  if (last?.t === 'text') last.v = trimSpaces(last.v);
-  push(hard ? { t: 'br' } : text(' '));
-}
-
 function tryInlineToken(ctx: InlineCtx, i: number, char: string): number {
   const { source, budget, push } = ctx;
   if (char === '\\') return tryEscape(source, i, budget, push);
@@ -351,12 +370,13 @@ function tryInlineToken(ctx: InlineCtx, i: number, char: string): number {
 }
 
 function stepInline(ctx: InlineCtx, i: number): number {
-  const { source, out, budget, push } = ctx;
+  const { source, budget, push } = ctx;
   const char = source[i]!;
   if (char === '`') return readCodeSpan(source, i, budget, push);
   if (char === '*' || char === '_' || char === '~') return readEmphasis(ctx, i);
   if (char === '\n') {
-    readNewline(out, push);
+    // Two trailing spaces break the line; otherwise a line end is a space.
+    push(source.slice(Math.max(0, i - 2), i) === '  ' ? { t: 'br' } : text(' '));
     return i + 1;
   }
   const next = tryInlineToken(ctx, i, char);
@@ -383,7 +403,7 @@ export function readInline(source: string, budget: Budget, depth: number): Inlin
   budget.spend(source.length);
   const out: Inline[] = [];
   const push = makeInlinePusher(out, budget);
-  const ctx: InlineCtx = { source, out, budget, depth, push };
+  const ctx: InlineCtx = { source, budget, depth, push };
   let i = 0;
   while (i < source.length) {
     // A paragraph's ordinary text is one slice, rather than one allocation and
@@ -391,8 +411,9 @@ export function readInline(source: string, budget: Budget, depth: number): Inlin
     PLAIN.lastIndex = i;
     const plain = PLAIN.exec(source);
     if (plain) {
-      push(text(plain[0]));
       i = PLAIN.lastIndex;
+      // Taken off here, not off all the text before the line end: that would copy it once a line.
+      push(text(source[i] === '\n' ? trimSpaces(plain[0]) : plain[0]));
       continue;
     }
     i = stepInline(ctx, i);

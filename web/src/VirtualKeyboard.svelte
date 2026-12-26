@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import './vkb.css';
+  import { HeldKeys } from './held-keys';
   import { createHangulComposer } from './hangul';
+  import { controlText } from './terminal-input';
   import type { Direction } from './direction-pad';
   import { middleDragAxis, swipeDownFirst, swipeUpCancelled, swipeUpShift } from './vkb-gesture';
   import type { KeySpec } from './vkb-symbols';
@@ -83,8 +85,10 @@
   let lettersRef = $state<VkbLetters>();
   let bottomRef = $state<VkbBottomRow>();
 
+  const JAMO = /^[ㄱ-ㅎㅏ-ㅣ]$/;
   const composer = createHangulComposer();
   const activeChars = new Map<number, ActiveChar>();
+  const held = new HeldKeys();
 
   const SHIFT_ALTS: readonly ModAlt[] = [
     { label: 'esc', run: pressEsc },
@@ -102,9 +106,9 @@
   const popupOpen = $derived(Boolean(charState.popId) || openPopCount > 0);
 
   const handlePopChange = (open: boolean): void => { openPopCount = Math.max(0, openPopCount + (open ? 1 : -1)); };
-  const handleShiftHold = (held: boolean): void => { shiftHeld = held; shiftChordUsed = false; };
-  const handleCtrlHold = (held: boolean): void => { ctrlHeld = held; ctrlChordUsed = false; };
-  const handleAltHold = (held: boolean): void => { altHeld = held; altChordUsed = false; };
+  const handleShiftHold = (down: boolean): void => { if (down) settle(true); shiftHeld = down; shiftChordUsed = false; };
+  const handleCtrlHold = (down: boolean): void => { if (down) settle(true); ctrlHeld = down; ctrlChordUsed = false; };
+  const handleAltHold = (down: boolean): void => { if (down) settle(true); altHeld = down; altChordUsed = false; };
 
   onMount(() => { requestAnimationFrame(() => { ready = true; }); });
 
@@ -113,6 +117,9 @@
     oncompose('');
     if (text) ontext(text, true);
   }
+
+  /** For another terminal: what was armed was meant for the last one. */
+  export function disarm(): void { alt = false; }
 
   function resetAllContacts(): void {
     for (const c of activeChars.values()) clearTimeout(c.holdTimer);
@@ -144,19 +151,18 @@
 
   function emitCtrlChar(latin: string): void {
     flush();
-    if (ctrlHeld) ctrlChordUsed = true;
-    if (shiftHeld) shiftChordUsed = true;
+    spendModifiers();
     onkey(`C-${latin}`);
     consumeOnceShift();
   }
 
   function emitAltChar(entry: ActiveChar): void {
     flush();
-    if (altHeld) altChordUsed = true;
-    if (shiftHeld) shiftChordUsed = true;
-    const raw = entry.key.latin && lang === 'ko'
+    spendModifiers();
+    const shown = displayOf(entry.key, { shiftActive, forceShift: entry.swipedUp, altIndex: entry.altIndex, chordShift: entry.chordShift });
+    const raw = entry.key.latin && JAMO.test(shown)
       ? (entry.swipedUp || shiftActive || entry.chordShift ? entry.key.latin.toUpperCase() : entry.key.latin)
-      : displayOf(entry.key, { shiftActive, forceShift: entry.swipedUp, altIndex: entry.altIndex, chordShift: entry.chordShift });
+      : shown;
     ontext(`\x1b${raw}`, false);
     alt = false;
     consumeOnceShift();
@@ -178,17 +184,21 @@
       altIndex: entry.altIndex,
       chordShift: entry.chordShift,
     });
-    if (shiftHeld) shiftChordUsed = true;
-    if (lang === 'ko' && /^[ㄱ-ㅎㅏ-ㅣ]$/.test(ch)) {
+    spendModifiers();
+    // One that is armed is applied where the text goes out.
+    emitText(ctrlHeld || entry.chordCtrl ? controlText(ch) : ch);
+    consumeOnceShift();
+  }
+
+  function emitText(ch: string): void {
+    if (lang === 'ko' && JAMO.test(ch)) {
       const step = composer.input(ch);
       if (step.commit) ontext(step.commit, true);
       oncompose(step.composing);
-      consumeOnceShift();
       return;
     }
     flush();
     ontext(ch, false);
-    consumeOnceShift();
   }
 
   function syncActiveCharVisual(): void {
@@ -206,23 +216,27 @@
     };
   }
 
-  function commitActiveChars(): void {
+  function commitActiveChars(modifier = false): void {
     for (const prev of activeChars.values()) {
-      if (!isPendingChar(prev)) continue;
+      // The arrows a held key has brought up take modifiers, and are no letter.
+      if (!isPendingChar(prev) || (modifier && prev.nubZone && prev.held)) continue;
       clearTimeout(prev.holdTimer);
       prev.committed = true;
       emitChar(prev);
     }
   }
 
-  function recordChordModifiers(): { chordShift: boolean; chordCtrl: boolean; chordAlt: boolean } {
-    const chordShift = shiftHeld;
-    const chordCtrl = ctrlHeld;
-    const chordAlt = altHeld;
-    if (chordShift) shiftChordUsed = true;
-    if (chordCtrl) ctrlChordUsed = true;
-    if (chordAlt) altChordUsed = true;
-    return { chordShift, chordCtrl, chordAlt };
+  /** Whatever a finger still holds comes before the key, or the modifier, that is pressed now. */
+  function settle(modifier = false): void {
+    held.settle();
+    commitActiveChars(modifier);
+  }
+
+  /** A modifier that was held with another key is not armed for the next one when it is let go. */
+  function spendModifiers(): void {
+    if (shiftHeld) shiftChordUsed = true;
+    if (ctrlHeld) ctrlChordUsed = true;
+    if (altHeld) altChordUsed = true;
   }
 
   function charDown(id: string, key: KeySpec, scrollTarget: ScrollTarget): (e: PointerEvent) => void {
@@ -230,10 +244,10 @@
       e.preventDefault();
       e.stopPropagation();
       if (disabled) return;
-      commitActiveChars();
+      settle();
       const target = e.currentTarget as HTMLElement | null;
       try { target?.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
-      const { chordShift, chordCtrl, chordAlt } = recordChordModifiers();
+      spendModifiers();
       const keyHeight = target?.getBoundingClientRect().height || 41;
       const startSnap = scrollTarget === 'math'
         ? (symbolRef?.getMathPage() ?? mathPage)
@@ -243,7 +257,7 @@
         nubZone: lettersRef?.isNearNub(e, key, keyHeight) ?? false,
         startX: e.clientX, startY: e.clientY, keyHeight, startSnap,
         axis: 'pending', held: false, holdTimer: undefined, swipedUp: false, altIndex: 0,
-        cancelled: false, committed: false, chordShift, chordCtrl, chordAlt, nubDir: null,
+        cancelled: false, committed: false, chordShift: shiftHeld, chordCtrl: ctrlHeld, chordAlt: altHeld, nubDir: null,
       };
       entry.holdTimer = setTimeout(() => {
         if (activeChars.get(e.pointerId) !== entry || !isPendingChar(entry)) return;
@@ -421,8 +435,9 @@
 
   function fireArrow(dir: Direction): unknown {
     if (disabled) return;
+    settle(true);
     flush();
-    if (shiftHeld) shiftChordUsed = true;
+    spendModifiers();
     return onkey(shiftActive ? `S-${dir}` : dir);
   }
 
@@ -435,9 +450,9 @@
   function pressBackspace(): unknown {
     if (disabled) return;
     commitActiveChars();
+    spendModifiers();
     if (altActive) {
       flush();
-      if (altHeld) altChordUsed = true;
       ontext('\x1b\x7f', false);
       alt = false;
       return;
@@ -454,8 +469,8 @@
     if (disabled) return;
     commitActiveChars();
     flush();
+    spendModifiers();
     if (altActive) {
-      if (altHeld) altChordUsed = true;
       ontext('\x1b\r', false);
       alt = false;
       return;
@@ -463,7 +478,14 @@
     onkey('Enter');
   }
 
-  function pressSpace(): void { commitActiveChars(); flush(); ontext(' ', false); }
+  function pressSpace(): void {
+    commitActiveChars();
+    flush();
+    spendModifiers();
+    if (ctrlHeld) { onkey('C-Space'); return; }
+    ontext(altActive ? '\x1b ' : ' ', false);
+    alt = false;
+  }
   function pressCtrl(): void { if (!disabled) { flush(); oncontrol(); } }
   function pressAlt(): void { if (!disabled) alt = !alt; }
 
@@ -493,6 +515,7 @@
 
   function openMode(next: PanelMode): void {
     if (disabled) return;
+    settle();
     clearActiveChars();
     flush();
     mode = next;
@@ -505,6 +528,7 @@
   function pressLangKey(): void {
     if (disabled) return;
     if (mode !== 'text') { openMode('text'); return; }
+    settle();
     clearActiveChars();
     flush();
     lang = lang === 'ko' ? 'en' : 'ko';
@@ -540,7 +564,7 @@
 {/snippet}
 
 {#snippet bsKey()}
-  <VkbBackspace {disabled} {resetEpoch} onbackspace={pressBackspace} onpopchange={handlePopChange} />
+  <VkbBackspace {disabled} {held} {resetEpoch} onbackspace={pressBackspace} onpopchange={handlePopChange} />
 {/snippet}
 
 <div class="vkb" class:vkb-nub-mode={nubHudOpen} class:vkb-arc-mode={arcOpen} role="group" aria-label="Virtual keyboard" onpointerdown={(e) => { e.preventDefault(); }} onselectstart={(e) => { e.preventDefault(); }}>
@@ -548,7 +572,7 @@
     bind:this={numRowRef}
     hidden={mode === 'emoji'}
     {disabled} {ready} {shiftActive} {popupOpen} {charState} {charHandlers} {resetEpoch}
-    {oncopy} {onpaste} {onkey} onflush={flush} ondismiss={dismissKeyboard} onpopchange={handlePopChange}
+    {oncopy} {onpaste} {onkey} onflush={() => { settle(); flush(); }} ondismiss={dismissKeyboard} onpopchange={handlePopChange}
   />
   <VkbSymbolPanel
     bind:this={symbolRef}
@@ -564,7 +588,7 @@
   <VkbBottomRow
     bind:this={bottomRef}
     {mode} {langKeyLabel} langAlts={LANG_ALTS} {emojiPage} {mathPage}
-    {ctrlActive} {ctrlChordUsed} {altActive} {altChordUsed} {shiftActive} {charState} {charHandlers} {disabled} {resetEpoch}
+    {ctrlActive} {ctrlChordUsed} {altActive} {altChordUsed} {shiftActive} {charState} {charHandlers} {disabled} {held} {resetEpoch}
     onlang={pressLangKey} onctrl={pressCtrl} onctrlhold={handleCtrlHold} onalt={pressAlt} onalthold={handleAltHold}
     onspace={pressSpace} {onmenu} onarcchange={(open) => { arcOpen = open; }} onenter={pressEnter} onbackspace={pressBackspace}
     onemojitab={(pi) => symbolRef?.jumpEmojiPage(pi)} ondismiss={dismissKeyboard} onpopchange={handlePopChange}

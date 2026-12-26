@@ -24,7 +24,7 @@ export type Block =
 const FENCE = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
 const MATH_DOLLAR = /^ {0,3}\$\$(.*)$/;
 const MATH_BRACKET = /^ {0,3}\\\[(.*)$/;
-const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
+const HEADING = /^ {0,3}(#{1,6})(?=\s|$)/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(?:\s+(.*)|\s*)$/;
 const QUOTE = /^ {0,3}>\s?/;
@@ -147,11 +147,17 @@ function readQuoteBlock(
   for (; i < lines.length && QUOTE.test(lines[i]!); i++) body.push(lines[i]!.replace(QUOTE, ''));
   return { block: { t: 'quote', c: parseBlocks(body, budget, depth + 1) }, next: i };
 }
-function continuesListItem(lines: readonly string[], i: number, minIndent: number): boolean {
-  const line = lines[i]!;
-  if (line.trim()) return indent(line) >= minIndent;
-  const after = lines[i + 1];
-  return Boolean(after?.trim()) && indent(after!) >= minIndent;
+/** The first line from `i` on that is not blank. */
+function pastBlank(lines: readonly string[], i: number): number {
+  while (i < lines.length && !lines[i]!.trim()) i++;
+  return i;
+}
+/** Takes so many columns of indentation off a line, counted as `indent` does. */
+function outdent(line: string, columns: number): string {
+  let i = 0,
+    taken = 0;
+  for (; taken < columns && /\s/.test(line[i] ?? ''); i++) taken += line[i] === '\t' ? 4 : 1;
+  return ' '.repeat(Math.max(0, taken - columns)) + line.slice(i);
 }
 function readListItemBody(
   lines: readonly string[],
@@ -164,17 +170,17 @@ function readListItemBody(
     minIndent = Math.min(inner, base + 2),
     body = [item[3] ?? ''];
   let i = start + 1;
-  for (; i < lines.length; i++) {
-    if (!continuesListItem(lines, i, minIndent)) break;
-    const next = lines[i]!;
-    body.push(next.trim() ? next.slice(Math.min(/^\s*/.exec(next)![0].length, inner)) : '');
+  while (i < lines.length) {
+    const next = pastBlank(lines, i);
+    if (next === lines.length || indent(lines[next]!) < minIndent) break;
+    for (; i < next; i++) body.push('');
+    body.push(outdent(lines[i++]!, inner));
   }
   return { body, next: i };
 }
 function skipBlankBetweenItems(lines: readonly string[], start: number, base: number): number {
-  let i = start;
-  while (i < lines.length && !lines[i]!.trim() && ITEM.test(lines[i + 1] ?? '') && indent(lines[i + 1]!) === base) i++;
-  return i;
+  const next = pastBlank(lines, start);
+  return next < lines.length && ITEM.test(lines[next]!) && indent(lines[next]!) === base ? next : start;
 }
 function readListBlock(
   lines: readonly string[],
@@ -257,6 +263,17 @@ function readParagraphOrSetext(
     next: i,
   };
 }
+function readHeading(line: string, budget: Budget, depth: number): Block | null {
+  const marks = HEADING.exec(line);
+  if (!marks) return null;
+  // The marks that may close it are not part of it.
+  const title = line
+    .slice(marks[0].length)
+    .trim()
+    .replace(/(^|\s)#+$/, '')
+    .trimEnd();
+  return { t: 'heading', level: marks[1]!.length, c: readInline(title, budget, depth + 1) };
+}
 function parseBlockAt(
   lines: readonly string[],
   i: number,
@@ -272,12 +289,8 @@ function parseBlockAt(
     (dollarMath && readMathBlock(lines, i, [dollarMath[1]!, '$$'], budget)) ??
     (bracketMath && readMathBlock(lines, i, [bracketMath[1]!, '\\]'], budget));
   if (math) return math;
-  const heading = HEADING.exec(line);
-  if (heading)
-    return {
-      block: { t: 'heading', level: heading[1]!.length, c: readInline(heading[2] ?? '', budget, depth + 1) },
-      next: i + 1,
-    };
+  const heading = readHeading(line, budget, depth);
+  if (heading) return { block: heading, next: i + 1 };
   if (RULE.test(line)) return { block: { t: 'hr' }, next: i + 1 };
   if (QUOTE.test(line)) return readQuoteBlock(lines, i, budget, depth);
   const first = ITEM.exec(line);

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import type { HeldKeys } from './held-keys';
   import { EMOJI_PAGES, MATH_PAGES } from './vkb-symbols';
   import {
     ARC_CANCEL_TAP_DIST,
@@ -29,6 +30,7 @@
     charState: CharVisualState;
     charHandlers: CharHandlers;
     disabled: boolean;
+    held: HeldKeys;
     resetEpoch: number;
     onlang: () => void;
     onctrl: () => void;
@@ -74,6 +76,7 @@
     charState,
     charHandlers,
     disabled,
+    held,
     resetEpoch,
     onlang,
     onctrl,
@@ -109,6 +112,7 @@
   }
 
   function clearEnter(): void {
+    held.drop(releaseEnter);
     clearTimeout(enterContact?.holdTimer);
     enterContact = null;
     enterActive = false;
@@ -117,6 +121,7 @@
 
   function clearSpace(): void {
     const wasOpen = arcGeo !== null;
+    held.drop(releaseSpace);
     spaceContact = null;
     spaceActive = false;
     arcGeo = null;
@@ -143,9 +148,12 @@
     e.preventDefault();
     e.stopPropagation();
     if (disabled) return;
+    // The other thumb may still be on this very key.
+    held.settle();
     clearSpace();
     const target = e.currentTarget as HTMLElement | null;
     try { target?.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+    held.press(releaseSpace);
     spaceContact = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, mode: 'tap' };
     spaceActive = true;
   }
@@ -174,16 +182,21 @@
     }
   }
 
+  /** With its menu open, Space waits for the finger that chooses from it. */
+  function releaseSpace(): void {
+    if (spaceContact?.mode !== 'tap') return;
+    clearSpace();
+    if (!disabled) onspace();
+  }
+
   function spaceUp(e: PointerEvent): void {
     const c = spaceContact;
     if (!c || c.pointerId !== e.pointerId) return;
     e.preventDefault();
+    if (c.mode === 'tap') { releaseSpace(); return; }
     const chosen = c.mode === 'arc' && !arcOut && arcActive >= 0 ? (arcGeo?.items[arcActive]?.item.id ?? null) : null;
-    const wasTap = c.mode === 'tap';
     clearSpace();
-    if (disabled) return;
-    if (chosen) onmenu?.(chosen);
-    else if (wasTap) onspace();
+    if (!disabled && chosen) onmenu?.(chosen);
   }
 
   function spaceCancel(e: PointerEvent): void {
@@ -194,6 +207,7 @@
     e.preventDefault();
     e.stopPropagation();
     if (disabled) return;
+    held.settle();
     clearEnter();
     const target = e.currentTarget as HTMLElement | null;
     try { target?.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
@@ -208,6 +222,7 @@
       if (enterContact !== contact || contact.cancelled) return;
       setEnterPop(true);
     }, POPUP_DELAY_MS);
+    held.press(releaseEnter);
     enterContact = contact;
     enterActive = true;
   }
@@ -224,12 +239,16 @@
     }
   }
 
-  function enterUp(e: PointerEvent): void {
+  function releaseEnter(): void {
     const c = enterContact;
-    if (!c || c.pointerId !== e.pointerId) return;
-    e.preventDefault();
     clearEnter();
-    if (!disabled && !c.cancelled) onenter();
+    if (c && !disabled && !c.cancelled) onenter();
+  }
+
+  function enterUp(e: PointerEvent): void {
+    if (enterContact?.pointerId !== e.pointerId) return;
+    e.preventDefault();
+    releaseEnter();
   }
 
   function enterCancel(e: PointerEvent): void {
@@ -276,7 +295,7 @@
         </button>
       {/each}
     </div>
-    <VkbBackspace extraClass="vkb-emoji-bs" {disabled} {resetEpoch} {onbackspace} {onpopchange} />
+    <VkbBackspace extraClass="vkb-emoji-bs" {disabled} {held} {resetEpoch} {onbackspace} {onpopchange} />
   {:else}
     <VkbModButton
       label="ctrl"

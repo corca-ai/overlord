@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import type { HeldKeys } from './held-keys';
   import { repeater } from './key-repeat';
   import { POPUP_DELAY_MS } from './VkbKey.svelte';
 
   interface Props {
     disabled: boolean;
+    held: HeldKeys;
     extraClass?: string;
     resetEpoch?: number;
     onbackspace: () => unknown;
@@ -21,7 +23,7 @@
     repeated: boolean;
   }
 
-  let { disabled, extraClass = 'vkb-bs', resetEpoch = 0, onbackspace, onpopchange }: Props = $props();
+  let { disabled, held, extraClass = 'vkb-bs', resetEpoch = 0, onbackspace, onpopchange }: Props = $props();
   const repeat = repeater();
 
   let bsActive = $state(false);
@@ -49,6 +51,7 @@
   }
 
   export function clear(): void {
+    held.drop(release);
     stopRepeat();
     clearTimeout(bsContact?.holdTimer);
     bsContact = null;
@@ -63,6 +66,8 @@
     if (disabled) return;
     const target = e.currentTarget as HTMLElement | null;
     try { target?.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+    // The other thumb may still be on this very key.
+    held.settle();
     clear();
     const contact: BsContact = {
       id: e.pointerId,
@@ -78,6 +83,7 @@
       contact.held = true;
       setPop(true);
     }, POPUP_DELAY_MS);
+    held.press(release);
     bsContact = contact;
     bsActive = true;
     repeatDelay = setTimeout(() => {
@@ -104,13 +110,16 @@
     }
   }
 
-  function bsUp(e: PointerEvent): void {
+  function release(): void {
     const c = bsContact;
-    if (!c || c.id !== e.pointerId) return;
-    e.preventDefault();
     clear();
-    if (disabled || c.cancelled) return;
-    if (!c.repeated) onbackspace();
+    if (c && !disabled && !c.cancelled && !c.repeated) onbackspace();
+  }
+
+  function bsUp(e: PointerEvent): void {
+    if (bsContact?.id !== e.pointerId) return;
+    e.preventDefault();
+    release();
   }
 
   function bsCancel(e: PointerEvent): void {

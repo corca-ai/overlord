@@ -200,11 +200,16 @@
   }
 
   let diffSinceLoaded: number | undefined;
+  function leaveDiff(): void {
+    // One still on its way must not open it again.
+    diffSeq++;
+    diffFile = null;
+    diffSinceLoaded = undefined;
+  }
   function syncChangesRoute(diff: string, since?: number): void {
     if (!gitLoaded) void loadGitStatus();
     if (!diff) {
-      diffFile = null;
-      diffSinceLoaded = undefined;
+      leaveDiff();
       return;
     }
     memory.diff = lastDiff = diff;
@@ -225,7 +230,7 @@
         syncChangesRoute(diff, since);
         return;
       }
-      diffFile = null;
+      leaveDiff();
       if (dir !== memory.dir) setSearch('');
       memory.dir = dir;
       void loadFiles(dir, search);

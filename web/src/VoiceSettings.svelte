@@ -1,6 +1,6 @@
 <script lang="ts">
   import CloseIcon from './CloseIcon.svelte';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { errorMessage } from './protocol';
   import { nextStamp, type AppSettings } from './settings';
   import { discoverVoiceHosts, pickVoiceTargets, VOICE_LANGUAGES, type VoiceTarget } from './voice';
@@ -14,7 +14,7 @@
     renameSpeakerSample,
     type SamplePlayback,
     type SpeakerStatus,
-  } from './voice-stream';
+  } from './speaker';
 
   interface HostEntry {
     name: string;
@@ -75,8 +75,11 @@
   let destroyed = false;
   let enrollAbort: AbortController | null = null;
 
+  // The list is made anew each time a host is asked, whether or not anything in it changed.
+  const hostKey = $derived(JSON.stringify(hosts.map((h) => [h.name, h.url, h.online])));
   $effect(() => {
-    const hostList = hosts;
+    void hostKey;
+    const hostList = untrack(() => hosts);
     const configured = settings.voiceHosts;
     let cancelled = false;
     void discoverVoiceHosts(hostList).then((list) => {
@@ -94,6 +97,9 @@
   });
 
   onDestroy(() => {
+    // Not every browser tells a field that is removed that it lost the focus.
+    commit('voiceHosts');
+    commit('voiceKeywords');
     destroyed = true;
     enrollAbort?.abort();
     enrollAbort = null;
@@ -170,7 +176,7 @@
       const res = await enrollSpeakerSample(voiceTargets, pcm, newSampleLabel);
       if (destroyed) return;
       newSampleLabel = '';
-      enrollNote = formatEnrollNote(res.samples, res.simAfter);
+      enrollNote = [formatEnrollNote(res.samples, res.simAfter), ...res.failed].join(' · ');
       const st = await fetchSpeakerStatus(voiceTargets);
       if (!destroyed) speakerStatus = st;
     } catch (e: unknown) {
@@ -181,9 +187,15 @@
     }
   }
 
-  async function renameVoiceSample(id: string, label: string): Promise<void> {
+  async function renameVoiceSample(id: string, input: HTMLInputElement): Promise<void> {
     if (voiceTargets.length === 0) return;
-    await renameSpeakerSample(voiceTargets, id, label);
+    const label = input.value;
+    try {
+      await renameSpeakerSample(voiceTargets, id, label);
+      enrollNote = '';
+    } catch (e: unknown) {
+      enrollNote = errorMessage(e);
+    }
     speakerStatus = await fetchSpeakerStatus(voiceTargets);
   }
 
@@ -194,12 +206,13 @@
     try {
       await deleteSpeakerSample(voiceTargets, id);
       enrollNote = '';
-      speakerStatus = await fetchSpeakerStatus(voiceTargets);
     } catch (e: unknown) {
       enrollNote = errorMessage(e);
     } finally {
       enrollBusy = false;
     }
+    // Some hosts may have done it.
+    speakerStatus = await fetchSpeakerStatus(voiceTargets);
   }
 
   async function clearVoiceSamples(): Promise<void> {
@@ -209,12 +222,12 @@
     try {
       await clearSpeakerSamples(voiceTargets);
       enrollNote = 'Cleared';
-      speakerStatus = await fetchSpeakerStatus(voiceTargets);
     } catch (e: unknown) {
       enrollNote = errorMessage(e);
     } finally {
       enrollBusy = false;
     }
+    speakerStatus = await fetchSpeakerStatus(voiceTargets);
   }
 </script>
 
@@ -311,7 +324,7 @@
                 value={item.label}
                 placeholder={item.id}
                 aria-label={`Label for ${item.id}`}
-                onchange={(e) => { void renameVoiceSample(item.id, e.currentTarget.value); }}
+                onchange={(e) => { void renameVoiceSample(item.id, e.currentTarget); }}
               />
               <span class="sample-dur">{item.durationSec.toFixed(1)}s</span>
               <button

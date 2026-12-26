@@ -62,10 +62,13 @@ const INSPECT_SCRIPT = [
   '})();</script>',
 ].join('');
 
+// What comes before the content, as `shim_position` of the daemon reads it: a "<head>" in a
+// comment, a script or an attribute is not the one.
+const PROLOGUE =
+  /^\ufeff?(?:\s|<!--[\s\S]*?-->|<(?:!doctype|html)(?=[\s>/])(?:[^>"']|"[^"]*"|'[^']*')*>)*(?:<head(?=[\s>/])(?:[^>"']|"[^"]*"|'[^']*')*>)?/i;
+
 /** Injects the element-picker bridge into unsaved `srcdoc` HTML previews. */
 export function injectInspectShim(html: string): string {
-  const lower = html.toLowerCase();
-  const head = lower.indexOf('<head');
-  const pos = head >= 0 ? lower.indexOf('>', head) + 1 : 0;
-  return pos > 0 ? html.slice(0, pos) + INSPECT_SCRIPT + html.slice(pos) : INSPECT_SCRIPT + html;
+  const pos = PROLOGUE.exec(html)![0].length;
+  return html.slice(0, pos) + INSPECT_SCRIPT + html.slice(pos);
 }

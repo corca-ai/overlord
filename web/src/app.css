@@ -90,7 +90,8 @@ textarea:focus-visible,
   outline: none;
 }
 button:focus-visible {
-  background-color: var(--surface-press);
+  outline: 2px solid var(--work);
+  outline-offset: -2px;
 }
 #screen:focus-visible {
   background-color: var(--bg);
@@ -243,13 +244,6 @@ button:focus-visible {
 .main {
   min-width: 0;
 }
-.l1 {
-  display: flex;
-  gap: 6px;
-  align-items: baseline;
-  min-width: 0;
-  white-space: nowrap;
-}
 .proj {
   font-weight: 400;
   overflow: hidden;
@@ -263,21 +257,6 @@ button:focus-visible {
   text-overflow: ellipsis;
   flex-shrink: 2;
   min-width: 0;
-}
-.l2 {
-  display: block;
-  font-size: 12px;
-  color: var(--dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-top: 2px;
-}
-.needs_you .l2 {
-  color: var(--need);
-}
-.working .l2 {
-  color: var(--work);
 }
 .side {
   text-align: right;
@@ -533,18 +512,6 @@ body.split-resizing * {
 }
 body.split-resizing iframe {
   pointer-events: none !important;
-}
-.ib {
-  min-height: 32px;
-  font-size: 12px;
-  color: var(--dim);
-  padding: 6px 8px;
-  border-radius: var(--r-control);
-  background: var(--row);
-  box-shadow: var(--raised);
-}
-.ib.on {
-  color: var(--fg);
 }
 .terminal-surface {
   position: relative;
@@ -891,47 +858,6 @@ body.split-resizing iframe {
   font-family: var(--mono);
   font-size: calc(12px * var(--ui-scale, 1));
   line-height: 1.5;
-}
-/* Source: lines are not wrapped, so that line numbers and the marked line line up by arithmetic. */
-.code-sheet {
-  position: relative;
-  display: flex;
-  flex: 1 0 auto;
-  min-width: 100%;
-  width: max-content;
-  align-items: flex-start;
-}
-.file-body .code-sheet pre {
-  flex: none;
-  padding: 10px 12px;
-  white-space: pre;
-  overflow-wrap: normal;
-  font: 12px/18px var(--mono);
-}
-.file-body .code-sheet .code-numbers {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  padding-right: 10px;
-  text-align: right;
-  color: var(--dim);
-  background: var(--ground);
-  border-right: 1px solid var(--line);
-  user-select: none;
-  -webkit-user-select: none;
-}
-.file-body .code-sheet .code-lines {
-  flex: 1 0 auto;
-  tab-size: 4;
-}
-.code-mark {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 18px;
-  background: oklch(from var(--work) l c h / 0.18);
-  box-shadow: inset 2px 0 0 var(--work);
-  pointer-events: none;
 }
 .markdown {
   flex: 1;
@@ -1283,20 +1209,9 @@ body.split-resizing iframe {
   place-items: center;
   color: var(--work);
 }
-#keys .vkb-toggle {
-  display: grid;
-  place-items: center;
-  color: var(--fg);
-}
 body.kb #keys {
   display: flex;
   padding-bottom: 0;
-}
-#keys.vkb-bar {
-  display: flex;
-}
-#keys.vkb-open {
-  padding-bottom: 4px;
 }
 
 #term,
@@ -1369,12 +1284,12 @@ body.kb #keys {
   transition: none;
   opacity: 1 !important;
 }
-#listpane[inert] {
+#listpane.covered {
   visibility: hidden;
 }
-#listpane[inert] *,
-#listpane[inert] *::before,
-#listpane[inert] *::after {
+#listpane.covered *,
+#listpane.covered *::before,
+#listpane.covered *::after {
   animation-play-state: paused !important;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1449,8 +1364,7 @@ body.kb #keys {
   color: var(--dim);
 }
 .vkb-dock[data-chip-drop='true'],
-.terminal-surface[data-chip-drop='true'],
-#toolbar[data-chip-drop='true'] {
+.terminal-surface[data-chip-drop='true'] {
   box-shadow: inset 0 0 0 2px oklch(from var(--ind-check) l c h / 0.85);
 }
 .markdown.md-inspecting {

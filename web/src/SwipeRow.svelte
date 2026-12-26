@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte';
   import { gestureAxis } from './gesture-axis';
   import { historyEdge } from './browser-gesture';
+  import { onEscapeCapture } from './dom-guards';
   let { open, enabled = true, onreveal, children, actions }: { open: boolean; enabled?: boolean; onreveal: (open: boolean) => void; children: Snippet; actions: Snippet } = $props();
   const WIDTH = 160;
   let offset = $state(0), dragging = $state(false);
@@ -63,12 +64,12 @@
   $effect(() => {
     if (!open && !dragging) return;
     const outside = (e: PointerEvent): void => { if (open && e.target instanceof Node && !rowEl?.contains(e.target)) onreveal(false); };
-    const close = (e: KeyboardEvent): void => { if (open && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onreveal(false); } };
+    const stopEsc = onEscapeCapture((e) => { if (open) { e.preventDefault(); e.stopPropagation(); onreveal(false); } });
     const hide = (): void => { contact = null; dragging = false; if (open) onreveal(false); };
-    document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', close, true);
+    document.addEventListener('pointerdown', outside, true);
     document.addEventListener('visibilitychange', hide); window.addEventListener('blur', hide); window.addEventListener('resize', hide);
     return () => {
-      document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', close, true);
+      document.removeEventListener('pointerdown', outside, true); stopEsc();
       document.removeEventListener('visibilitychange', hide); window.removeEventListener('blur', hide); window.removeEventListener('resize', hide);
     };
   });

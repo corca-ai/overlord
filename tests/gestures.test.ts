@@ -801,3 +801,32 @@ test('a release sent to the pane is reported inside its own event; touch never s
     controller.destroy();
   }
 });
+
+test('a mouse button let go outside the terminal is let go inside it too', async () => {
+  const node = new EventTarget(),
+    actions: string[] = [];
+  const snapshot: Snapshot = { pane: '%1', width: 95, height: 40, text: '', mouse: true, mode: '' };
+  const controller = gestures(node as unknown as HTMLElement, {
+    enabled: () => true,
+    snapshot: () => snapshot,
+    cellAt: () => ({ x: 1, y: 1 }),
+    send: async (gesture) => {
+      actions.push(gesture.action);
+    },
+    error: assert.fail,
+  });
+  const mouse = (type: string, buttons: number): void => {
+    const event = new Event(type, { cancelable: true });
+    Object.assign(event, { pointerId: 1, pointerType: 'mouse', button: 0, buttons, clientX: 10, clientY: 10 });
+    node.dispatchEvent(event);
+  };
+  try {
+    mouse('pointerdown', 1);
+    mouse('pointermove', 0);
+    mouse('pointermove', 0);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.deepEqual(actions, ['down', 'up']);
+  } finally {
+    controller.destroy();
+  }
+});

@@ -44,7 +44,7 @@
   }
   let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, full = false, onfull, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
   let copied = $state(''), previewing = $state(false), draft = $state(''), savedText = $state(''), saving = $state(false), saveState = $state('');
-  let etag = $state(''), conflict = $state(false), confirmDiscard = $state(false), headerHidden = $state(false), iframeRestoring = $state(false);
+  let etag = $state(''), conflict = $state(false), confirm = $state<'' | 'close' | 'reload'>(''), headerHidden = $state(false), iframeRestoring = $state(false);
   let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false, reloadNonce = $state(Date.now());
   let localEditor: EditorHandle | null = null;
   let zoom = $state.raw<Zoom>(FIT), selecting = $state(false), copyTimer: ReturnType<typeof setTimeout> | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
@@ -80,14 +80,26 @@
   $effect(() => {
     const opened = shown.src !== trackedSrc;
     if (opened) startOver();
-    if (ready && savedText !== shown.text && !dirty) {
+    // While a save is on its way, its answer decides what counts as saved.
+    if (ready && savedText !== shown.text && !dirty && (opened || !saving || !shown.path)) {
       draft = shown.text;
       savedText = shown.text;
       etag = shown.etag ?? '';
+      // Read again while something was typed that has been undone since: the editor still has the old text.
+      if (!opened && localEditor && localEditor.getValue() !== shown.text) localEditor.setValue(shown.text);
     }
     if (opened) restoreDraft();
   });
+  /** Which save or refresh is waited for: that of a file left before must not hold up this one. */
+  let job = 0;
+  function begin(): () => void {
+    const own = ++job;
+    saving = true;
+    return () => { if (own === job) saving = false; };
+  }
   function startOver(): void {
+    job++;
+    saving = false;
     trackedSrc = shown.src;
     userToggledPreview = false;
     zoom = FIT;
@@ -99,7 +111,7 @@
     saveState = '';
     editorError = '';
     conflict = false;
-    confirmDiscard = false;
+    confirm = '';
     inspecting = false;
     reloadNonce = Date.now();
     const savedY = shown.path ? (previewScrolls.get(`${shown.path}|${previewing ? 'p' : 'e'}`) ?? 0) : 0;
@@ -123,7 +135,7 @@
     if (dirty) keepDraft(hostUrl, shown.path, { text: next, etag }); else dropDraft(hostUrl, shown.path);
   }
   function discard(): void {
-    confirmDiscard = false;
+    confirm = '';
     if (editable) dropDraft(hostUrl, shown.path);
     clearSavedScroll();
     onclose();
@@ -132,13 +144,13 @@
     if (initialPreview === undefined && extFrameUrl !== null && !userToggledPreview && !dirty) previewing = true;
   });
   function handleExtOpenFile(reqPath: string): void {
-    if (dirty) { confirmDiscard = true; return; }
+    if (dirty) { confirm = 'close'; return; }
     const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
     if (safe) onopenfile?.(safe, previewing);
   }
   const mdImageUrl = (path: string): string => `${hostUrl}${fileQuery(pane, path)}&r=${reloadNonce}`;
   async function openResolvedFile(path: string, line = 0, fallbackCwd = false): Promise<void> {
-    if (dirty) { confirmDiscard = true; return; }
+    if (dirty) { confirm = 'close'; return; }
     const paths = linkedPaths(path, shown.path, cwd, fallbackCwd);
     if (!paths.length) { flashSaveState('Outside this project', 2000); return; }
     for (const safe of paths) {
@@ -216,7 +228,7 @@
     previewScrolls.delete(`${shown.path}|e`);
   }
   function requestClose(): void {
-    if (dirty && !confirmDiscard) { confirmDiscard = true; return; }
+    if (dirty && confirm !== 'close') { confirm = 'close'; return; }
     discard();
   }
   function flashSaveState(msg: string, ms = 1400): void {
@@ -236,7 +248,7 @@
       saveState = 'Changed on disk';
       return;
     }
-    conflict = false; confirmDiscard = false;
+    conflict = false; confirm = '';
     savedText = content;
     etag = result.etag;
     // Typed while the save was on its way.
@@ -247,39 +259,43 @@
     const path = shown.path;
     const content = draft;
     if (!onsave || !path || saving || (!dirty && !force)) return;
-    saving = true; saveState = '';
+    saveState = '';
+    const end = begin();
     try {
       answered(path, content, await onsave(path, content, etag || undefined, force));
     } catch (e: unknown) {
       if (showing(path)) saveState = e instanceof Error ? e.message : 'Save failed';
     } finally {
-      saving = false;
+      end();
     }
   }
+  function takeFresh(fresh: { text: string; etag: string }): void {
+    draft = savedText = fresh.text;
+    etag = fresh.etag;
+    conflict = false; confirm = '';
+    localEditor?.setValue(fresh.text);
+    reloadNonce = Date.now();
+    flashSaveState('Reloaded');
+  }
   async function reloadFromDisk(): Promise<void> {
-    const path = shown.path;
-    if (!path || saving) return;
-    if (shown.view === 'image' || shown.view === 'pdf') {
-      await onopenfile?.(path);
-      return;
-    }
-    if (!onreload) return;
-    saving = true; saveState = 'Reloading…';
+    if (!shown.path || saving) return;
+    if (shown.view === 'image' || shown.view === 'pdf') await onopenfile?.(shown.path);
+    else if (onreload) await reloadText(shown.path, onreload);
+  }
+  async function reloadText(path: string, onreload: (path: string) => Promise<{ text: string; etag: string }>): Promise<void> {
+    if (dirty && !conflict && confirm !== 'reload') { confirm = 'reload'; return; }
+    const before = draft;
+    saveState = 'Reloading…';
+    const end = begin();
     try {
       const fresh = await onreload(path);
+      if (showing(path) && draft !== before) { confirm = ''; flashSaveState('Edited meanwhile, not reloaded', 2500); return; }
       dropDraft(hostUrl, path);
-      if (!showing(path)) return;
-      draft = fresh.text;
-      savedText = fresh.text;
-      etag = fresh.etag;
-      conflict = false; confirmDiscard = false;
-      localEditor?.setValue(fresh.text);
-      reloadNonce = Date.now();
-      flashSaveState('Reloaded');
+      if (showing(path)) takeFresh(fresh);
     } catch (e: unknown) {
       if (showing(path)) saveState = e instanceof Error ? e.message : 'Reload failed';
     } finally {
-      saving = false;
+      end();
     }
   }
   function mountEditor(node: HTMLElement): { destroy: () => void } {
@@ -485,12 +501,12 @@
         <button type="button" class="danger" onclick={() => { void saveDraft(true); }}>Overwrite</button>
       </div>
     </div>
-  {:else if confirmDiscard}
+  {:else if confirm}
     <div class="file-banner warn" role="alert">
       <span>Discard unsaved changes?</span>
       <div class="banner-actions">
-        <button type="button" onclick={() => { confirmDiscard = false; }}>Keep</button>
-        <button type="button" class="danger" onclick={discard}>Discard</button>
+        <button type="button" onclick={() => { confirm = ''; }}>Keep</button>
+        <button type="button" class="danger" onclick={() => { if (confirm === 'reload') void reloadFromDisk(); else discard(); }}>Discard</button>
       </div>
     </div>
   {/if}
@@ -548,7 +564,7 @@
         </button>
       {/if}
       {#if shown.src && !editable}
-        <a class="icon-btn" href={shown.src} download={shown.title} aria-label="Save" title="Save">
+        <a class="icon-btn" href={shown.fresh ?? shown.src} download={shown.title} aria-label="Save" title="Save">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </a>
       {/if}

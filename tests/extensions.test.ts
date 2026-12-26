@@ -54,6 +54,9 @@ test('matchGlob enforces segment boundaries, metacharacters, and linear-time ReD
   assert.equal(matchGlob('*.csv', 'data/report.tsv'), false);
   assert.equal(matchGlob('logs/*.log', 'logs/app.log'), true);
   assert.equal(matchGlob('logs/*.log', 'logs/nested/app.log'), false);
+  assert.equal(matchGlob('logs/*.log', '/repo/logs/app.log'), true);
+  assert.equal(matchGlob('/logs/*.log', '/repo/logs/app.log'), false);
+  assert.equal(matchGlob('logs/*.log', 'app.log'), false);
   assert.equal(matchGlob('file(1).[0-9].txt', 'file(1).[0-9].txt'), true);
   assert.equal(matchGlob('file(1).[0-9].txt', 'file(1).5.txt'), false);
 

@@ -41,10 +41,11 @@
       overflows = false;
       return;
     }
-    if (cachedFor !== current || cachedTextW <= 0) {
-      cachedFor = current;
+    const fontSize = getComputedStyle(staticEl).fontSize, measured = `${fontSize} ${current}`;
+    if (cachedFor !== measured || cachedTextW <= 0) {
+      cachedFor = measured;
       cachedTextW = measureEl.getBoundingClientRect().width;
-      cachedGapPx = (parseFloat(getComputedStyle(staticEl).fontSize) || 11) * TICKER_GAP_EM;
+      cachedGapPx = (parseFloat(fontSize) || 11) * TICKER_GAP_EM;
     }
     if (cachedTextW > boxW + 1) {
       const scrollMs = Math.max(1500, Math.round(((cachedTextW + cachedGapPx) / TICKER_PX_PER_SEC) * 1000));

@@ -1,4 +1,4 @@
-import type { Task } from './protocol';
+import { needsUser, type Session, type Task } from './protocol';
 export const base = (p: string): string => p.split('/').filter(Boolean).at(-1) ?? p;
 /** Agent prose for a one-line preview: Markdown marks and link addresses go, the words stay. The
  *  text is often cut short, so a link may lack its end. Lone `*` and `_` stay: globs and names. */
@@ -31,3 +31,8 @@ export function clock(ms: number): string {
   return `${d.getFullYear() === now.getFullYear() ? day : d.getFullYear() + '/' + day} ${time}`;
 }
 export const STORE = 'overlord:v1:';
+/** A session where only its icon is in sight, for those who cannot see that either. */
+export function rowName(s: Session, live: boolean): string {
+  const state = !live ? 'offline' : needsUser(s) ? 'needs you' : s.unseen ? 'new answer' : s.state;
+  return [base(s.cwd), s.branch, s.agent, state].filter(Boolean).join(', ');
+}

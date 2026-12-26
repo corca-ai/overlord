@@ -9,6 +9,7 @@ export class QuotaFeed {
   private readonly fleet: Fleet;
   private readonly visible: () => boolean;
   private readonly nextAt = new Map<string, number>();
+  private readonly fails = new Map<string, number>();
   private busy = false;
   private published = '';
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -63,10 +64,13 @@ export class QuotaFeed {
       const data = parseQuotas(await api(h.url, '/api/quotas'));
       if (this.fleet.stopped) return;
       this.byHost[h.name] = data;
+      this.fails.delete(h.name);
       this.nextAt.set(h.name, nextQuotaPollAt(data, Date.now()));
       saveCachedQuotas(h.name, data);
     } catch {
-      this.nextAt.set(h.name, Date.now() + 15_000);
+      const fails = (this.fails.get(h.name) ?? 0) + 1;
+      this.fails.set(h.name, fails);
+      this.nextAt.set(h.name, Date.now() + Math.min(15_000 * 2 ** (fails - 1), 120_000));
     }
   }
 
