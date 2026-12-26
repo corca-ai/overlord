@@ -99,14 +99,17 @@ export class Page {
 
   /** Taps keys of Overlord's own keyboard by their labels. */
   async tap(...keys: string[]): Promise<void> {
-    for (const label of keys) {
-      const key = await until(`the key ${label}`, () => this.key(label));
-      for (const type of ['pointerdown', 'pointerup'])
-        key.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch' }),
-        );
-      flushSync();
-    }
+    for (const label of keys) await this.hold(label, 0);
+  }
+
+  /** Taps a key and lets go of it after `ms`. */
+  async hold(label: string, ms: number): Promise<void> {
+    const key = await until(`the key ${label}`, () => this.key(label));
+    const touch = { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch' };
+    key.dispatchEvent(new PointerEvent('pointerdown', touch));
+    if (ms) await pause(ms);
+    key.dispatchEvent(new PointerEvent('pointerup', touch));
+    flushSync();
   }
 
   private key(label: string): HTMLElement | undefined {

@@ -56,6 +56,14 @@ test("Overlord's keyboard types text, keys, and Korean", async () => {
   await until('whole syllables', () => mac.typed('%1') === 'ls<Enter><C-c>한글<Enter>');
 });
 
+test('a letter beside the arrow pad is typed however long it is held', async () => {
+  await open();
+  const pad = await until('the arrow pad', () => page.find('.vkb-nub'));
+  pad.getBoundingClientRect = () => new DOMRect(-10, -10, 20, 20);
+  await page.hold('g', 250);
+  await until('the letter', () => mac.typed('%1') === 'g');
+});
+
 test('what was typed while the connection was gone arrives once, in order', async () => {
   await open();
   const refused: unknown[] = [];
