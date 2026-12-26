@@ -64,6 +64,19 @@ test('a letter beside the arrow pad is typed however long it is held', async () 
   await until('the letter', () => mac.typed('%1') === 'g');
 });
 
+test('a held letter is typed if the finger trembles, but not if it was drawn aside to no arrow', async () => {
+  await open();
+  const pad = await until('the arrow pad', () => page.find('.vkb-nub'));
+  pad.getBoundingClientRect = () => new DOMRect(-10, -10, 20, 20);
+  await page.hold('g', 250, [5, 5]);
+  await until('the letter', () => mac.typed('%1') === 'g');
+  await page.hold('g', 250, [20, 20]);
+  await page.hold('g', 250, [8, 8], [30, 0]);
+  await until('the arrow', () => mac.typed('%1') === 'g<Right>');
+  await page.hold('g', 250, [8, 8], [2, 2]);
+  await until('the letter again', () => mac.typed('%1') === 'g<Right>g');
+});
+
 test('what was typed while the connection was gone arrives once, in order', async () => {
   await open();
   const refused: unknown[] = [];
