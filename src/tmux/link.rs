@@ -20,7 +20,13 @@ const RETRY: Duration = Duration::from_secs(20);
 
 /// The frequent commands. Each names its target, so it does the same whoever sends it. What
 /// arranges windows is rare and may end the very session the link is attached to.
-const READS: [&str; 4] = ["display-message", "capture-pane", "list-panes", "show-options"];
+const READS: [&str; 5] = [
+    "display-message",
+    "capture-pane",
+    "list-panes",
+    "list-clients",
+    "show-options",
+];
 /// These must not run twice.
 const WRITES: [&str; 2] = ["send-keys", "paste-buffer"];
 

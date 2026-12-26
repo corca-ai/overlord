@@ -5,7 +5,7 @@
   import { drawerMemory } from './drawer-memory';
   import { api, errorMessage, record } from './protocol';
   import type { DrawerRoute } from './route';
-  import { diffLineClass, parseFileEntries, parseGitFiles, type FileEntry, type GitFile } from './file-drawer';
+  import { diffRuns, parseFileEntries, parseGitFiles, type FileEntry, type GitFile } from './file-drawer';
   import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
   import PanelExpand from './PanelExpand.svelte';
   import { baseName, PREVIEW_DOC_EXT } from './files';
@@ -30,6 +30,8 @@
   let gitError = $state('');
   let filesLoading = $state(false);
   let filesError = $state('');
+  /** More files match than are listed, or not every folder was looked at. */
+  let moreFiles = $state(false);
 
   let isRepo = $state(true);
   let branch = $state('');
@@ -69,12 +71,13 @@
   const listKey = $derived(tab === 'changes' ? 'changes' : asked);
   const listReady = $derived(tab === 'changes' ? !gitLoading : listed === asked);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let moreChanges = $state(false);
   let gitSeq = 0, diffSeq = 0, filesSeq = 0;
 
   function applyGitStatus(res: Record<string, unknown>): void {
     isRepo = res['is_repo'] === true;
     branch = String(res['branch'] ?? '');
-    gitFiles = parseGitFiles(res['files']);
+    gitFiles = parseGitFiles(res['files']); moreChanges = res['more'] === true;
     gitLoaded = true;
     const match = route.diff ? gitFiles.find((f) => f.path === route.diff) : undefined;
     if (match && diffFile?.path === route.diff) diffFile = match;
@@ -136,6 +139,7 @@
       memory.resuming = false;
       memory.entries = entries = parseFileEntries(res['entries']);
       memory.listed = listed = key;
+      moreFiles = res['truncated'] === true;
       memory.root = rootName = baseName(String(res['root'] ?? ''));
     } catch (e: unknown) {
       if (seq !== filesSeq) return;
@@ -270,7 +274,7 @@
       {#if diffLoading}<p class="drawer-empty">Loading diff…</p>
       {:else if !diffText}<p class="drawer-empty">No textual diff available.</p>
       {:else}
-        <pre class="diff-pre">{#each diffText.split('\n') as line}<span class="dl {diffLineClass(line)}">{line}{'\n'}</span>{/each}</pre>
+        <pre class="diff-pre">{#each diffRuns(diffText) as run}<span class="run">{#each run as { line, kind }}<span class="dl {kind}">{line}{'\n'}</span>{/each}</span>{/each}</pre>
         {#if diffTruncated}<p class="drawer-empty">Diff truncated at 512 KB.</p>{/if}
       {/if}
     </div>
@@ -332,6 +336,7 @@
                 {/if}
               </div>
             {/each}
+            {#if moreChanges}<p class="drawer-empty">There are more changes than these.</p>{/if}
           {/if}
         </div>
       </div>
@@ -340,7 +345,7 @@
         <div class="drawer-items">
           {#if filesLoading && listed !== asked}<p class="drawer-empty">Loading…</p>
           {:else if filesError}<p class="drawer-empty err">{filesError}</p>
-          {:else if entries.length === 0}<p class="drawer-empty">No files found.</p>
+          {:else if entries.length === 0}<p class="drawer-empty">{moreFiles ? 'Nothing found in the part that was searched.' : 'No files found.'}</p>
           {:else}
             {#each entries as entry (entry.path)}
               {#if entry.is_dir}
@@ -355,6 +360,7 @@
                 </button>
               {/if}
             {/each}
+            {#if moreFiles}<p class="drawer-empty">There are more. Type more of the name.</p>{/if}
           {/if}
         </div>
       </div>
@@ -422,6 +428,7 @@
   .search-bar input:focus { border-color: var(--work); }
   .diff-body { display: block; overflow-x: hidden; overflow-y: auto; }
   .diff-pre { margin: 0; padding: calc(var(--st) + 36px) 0 12px; font-family: var(--mono); font-size: var(--editor-font-size, 12px); line-height: var(--editor-line-height, 1.5); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .run { display: block; content-visibility: auto; contain-intrinsic-size: auto 1800px; }
   .dl { display: block; padding: 0 12px; }
   .dl.add { background: oklch(from var(--added-bg) l c h / 0.45); color: var(--added-fg); }
   .dl.del { background: oklch(from var(--removed-bg) l c h / 0.45); color: var(--removed-fg); }

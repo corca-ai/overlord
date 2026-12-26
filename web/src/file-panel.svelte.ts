@@ -235,7 +235,10 @@ export class FilePanel {
     const open = async (): Promise<void> => {
       try {
         const info = await this.files.ask(path);
-        if (!wanted()) return;
+        if (!wanted()) {
+          if (this.syncedPath === path) this.syncedPath = '';
+          return;
+        }
         if (info) {
           this.show(info, path, target.line, target.preview);
           return;

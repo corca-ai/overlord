@@ -6,8 +6,9 @@
 - Tarball integrity: `sha512-0puDBik2qapbD/QQBW9o5ZHfXnZBqZWx/ctBiVtKZ6ZLds4NYb+wZuw1cRLXZk9zYovIQ908z3rvFhexAvc5Hg==`
 - License: MIT (see LICENSE).
 
-`ghostty-web.js.gz` is the unmodified ESM distribution, gzip-compressed with
-`gzip -9 -n`. Ghostty's WASM is inlined by upstream. The tiny browser-external
+`ghostty-web.js.gz` is the ESM distribution with one change: the WASM that upstream
+inlines as a base64 `data:` URL is `ghostty-vt.wasm.gz` here, and the code names its
+path instead. Both are compressed with `gzip -9 -n`. The tiny browser-external
 module is an upstream optional Node file-loader stub, not a runtime dependency.
 Reproduce with `scripts/vendor-ghostty.sh`; no npm install or frontend build is
 needed for overlord. No CDN or external runtime requests.

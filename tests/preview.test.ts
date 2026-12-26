@@ -425,3 +425,52 @@ test('markdownElementSelector prefixes elements with their nearest heading secti
     '## Core invariants > table > tbody > tr > td',
   );
 });
+
+test('a labelled formula can be drawn again', async () => {
+  for (let time = 0; time < 2; time++) {
+    const svg = await renderMathSvg(String.raw`E = mc^2 \label{eq:energy}`, true);
+    assert.doesNotMatch(svg, /merror|multiply defined/);
+  }
+});
+
+test('a bracket or dollar that opens no formula leaves the rest of the document alone', () => {
+  const kinds = (source: string): string =>
+    parseMarkdown(source)
+      .map((block) => block.t)
+      .join();
+  assert.equal(kinds('\\[breaking\\] Removed foo.\n\n# Next\n\ntext'), 'p,heading,p');
+  assert.equal(kinds('\\[1] Berger\n\n# Next'), 'p,heading');
+  assert.equal(kinds('$$ is the pid.\n\n# Next'), 'p,heading');
+  assert.equal(kinds('\\[\na\n\\]\n\nb'), 'math,p');
+  assert.equal(kinds('$$a$$'), 'math');
+  assert.doesNotMatch(JSON.stringify(parseMarkdown('use $HOME/bin:$PATH here')), /math/);
+  assert.equal(JSON.stringify(parseMarkdown('the $k$th and the $n$th item')).match(/"math"/g)?.length, 2);
+  const began = performance.now();
+  parseMarkdown('\\[ x\n\n'.repeat(20_000));
+  assert.ok(performance.now() - began < 1000, 'each looks for its end once at most');
+});
+
+test('a table may follow a line of text, and a long changelog is still a document', () => {
+  const table = parseMarkdown('Results:\n| a | b |\n|---|---|\n| 1 | 2 |');
+  assert.deepEqual(
+    table.map((block) => block.t),
+    ['p', 'table'],
+  );
+  const entry = '## 1.2.3\n\n- Fixed `a` in [#1](https://x.test/1) by **b**\n- Added `c`\n\n';
+  assert.ok(parseMarkdown(entry.repeat(1000)).length > 1000);
+});
+
+test('many formulas leave the page time to answer', async () => {
+  await renderMathSvg('x', false);
+  let last = performance.now();
+  let longest = 0;
+  const clock = setInterval(() => {
+    longest = Math.max(longest, performance.now() - last);
+    last = performance.now();
+  }, 1);
+  const began = last;
+  await Promise.all(Array.from({ length: 200 }, (_, i) => renderMathSvg(`\\frac{a_i^2}{\\sqrt{c_i}}+${i}`, true)));
+  const total = performance.now() - began;
+  clearInterval(clock);
+  assert.ok(longest < total / 2, `${longest} of ${total} ms`);
+});

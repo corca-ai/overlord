@@ -120,6 +120,8 @@ fn split_pane_detached(registry: &mut Registry, base_id: &str, cwd: &str) -> Res
 }
 
 fn spawn_terminal(registry: &mut Registry, kind: &str, base: Option<&tmux::Pane>, cwd: &str) -> Result<String, String> {
+    // tmux takes the folder for a format, in which `#P` would be the number of the pane.
+    let cwd = &cwd.replace('#', "##");
     if kind == "pane" {
         let base = base.ok_or("create a window first")?;
         return split_pane_detached(registry, &base.id, cwd);
@@ -188,6 +190,12 @@ fn list_session_windows(session_id: &str) -> Result<(Vec<i64>, Vec<String>), Str
     Ok((slots, order))
 }
 
+/// Which window the session shows, where tmux tells.
+fn shown_window(session_id: &str) -> Option<String> {
+    let id = tmux::run(&["display-message", "-p", "-t", &format!("{session_id}:"), "#{window_id}"]).ok()?;
+    Some(id.trim().to_string()).filter(|id| id.starts_with('@'))
+}
+
 /// Reorder windows in `session_id` so `moving_window` is placed before or after `target_window`.
 fn reorder_windows(session_id: &str, moving_window: &str, target_window: &str, after: bool) -> Result<(), String> {
     let (slots, mut order) = list_session_windows(session_id)?;
@@ -201,16 +209,29 @@ fn reorder_windows(session_id: &str, moving_window: &str, target_window: &str, a
         .position(|id| id == target_window)
         .ok_or("target window disappeared")?;
     order.insert(to_pos + usize::from(after), moving);
+    let shown = shown_window(session_id);
+    let placed = place_windows(session_id, &order, &slots);
+    // tmux shows another window when the one it shows is moved, even to its own place, and who
+    // types at the desktop would type into that.
+    if let Some(shown) = shown.filter(|shown| shown_window(session_id).as_ref() != Some(shown)) {
+        tmux::run(&["select-window", "-t", &format!("{session_id}:{shown}")])?;
+    }
+    placed
+}
 
+fn place_windows(session_id: &str, order: &[String], slots: &[i64]) -> Result<(), String> {
     // Move to collision-free temporary indices first, then into the session's original index slots.
     let temp_base = slots.iter().copied().max().unwrap_or(0) + 1000;
+    // A window may be linked into other sessions, which keep it where they have it.
     for (i, win_id) in order.iter().enumerate() {
+        let from = format!("{session_id}:{win_id}");
         let tmp_target = format!("{session_id}:{}", temp_base + i as i64);
-        tmux::run(&["move-window", "-d", "-s", win_id, "-t", &tmp_target])?;
+        tmux::run(&["move-window", "-d", "-s", &from, "-t", &tmp_target])?;
     }
     for (win_id, slot) in order.iter().zip(slots.iter()) {
+        let from = format!("{session_id}:{win_id}");
         let final_target = format!("{session_id}:{slot}");
-        tmux::run(&["move-window", "-d", "-s", win_id, "-t", &final_target])?;
+        tmux::run(&["move-window", "-d", "-s", &from, "-t", &final_target])?;
     }
     Ok(())
 }

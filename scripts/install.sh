@@ -195,7 +195,13 @@ else
 </plist>
 EOF
   launchctl bootout "$DOMAIN_TARGET/$LABEL" 2>/dev/null || true
-  launchctl bootstrap "$DOMAIN_TARGET" "$PLIST"
+  # Unloading may still be under way when loading is first tried.
+  tries=0
+  until launchctl bootstrap "$DOMAIN_TARGET" "$PLIST" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 40 ] || { echo "cannot load $PLIST" >&2; exit 1; }
+    sleep 0.25
+  done
 fi
 
 # tailnet-only HTTPS (port 7377 cannot be used for Funnel)

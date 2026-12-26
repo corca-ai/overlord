@@ -66,7 +66,10 @@ fn acquire_lease(r: &mut Registry, viewer: &str, target: &Target, before: &Geome
         return Ok(None); // A delayed request must never steal the size back.
     }
     let original = handoff_original(before, &old);
-    r.retired.insert(old.owner);
+    // One that has left already asks for nothing more.
+    if r.viewers.contains_key(&old.owner) {
+        r.retired.insert(old.owner);
+    }
     Ok(Some(new_lease(viewer, target, original, before.clone())))
 }
 
@@ -204,8 +207,7 @@ pub fn run_prefix_command(pane: &str, cmd: &str) -> Option<Result<(), String>> {
             .and_then(|g| suspend_window_lease(&mut r, &g.window))
     };
     let res = tmux::run_prefix_command(pane, cmd)?;
-    if res.is_ok()
-        && cmd != "x"
+    if (res.is_err() || cmd != "x")
         && let Some(old) = prior.filter(|l| l.pane == pane)
     {
         let _ = resize(Resize {

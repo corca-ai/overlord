@@ -161,6 +161,7 @@ impl Fake {
     }
 
     fn window_of(&self, target: &str) -> Result<u32, String> {
+        let target = target.split_once(':').map_or(target, |(_, window)| window);
         let found = match (number(target, '%'), number(target, '@')) {
             (Some(pane), _) => self
                 .windows

@@ -14,6 +14,7 @@ import {
 } from './host-state';
 import { releaseStickyViewports } from './live-screen';
 import { SessionFeed } from './session-feed';
+import { Presence } from './presence';
 import { merge, parseMetrics, type Metrics } from './metrics';
 import type { DropMode } from './pane-drop';
 import {
@@ -66,6 +67,10 @@ export class Fleet {
   private clock: ReturnType<typeof setTimeout> | undefined;
   private moveErrorTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly looking: Looking;
+  readonly presence = new Presence((here) => {
+    for (const feed of this.feeds.values()) feed.renew();
+    if (here) for (const h of this.hosts) this.seeSelected(h);
+  });
 
   constructor(looking: Looking) {
     this.looking = looking;
@@ -121,9 +126,15 @@ export class Fleet {
       this.setSessions(h.name, data);
       saveCachedSessions(h.name, data, okAt);
     }
+    this.seeSelected(h);
+  }
+
+  /** The terminal in front is seen by whoever is at this page. */
+  private seeSelected(h: Host): void {
     const selected = this.looking.selected();
-    if (selected?.host.name !== h.name || document.hidden || (!this.looking.touch && !this.looking.focused())) return;
-    const open = data.sessions.find((s) => s.pane === selected.pane);
+    if (selected?.host.name !== h.name || document.hidden || !this.present()) return;
+    if (!this.looking.touch && !this.looking.focused()) return;
+    const open = this.sessions[h.name]?.sessions.find((s) => s.pane === selected.pane);
     if (open?.unseen) this.markSeen(h, open.pane);
   }
 
@@ -142,7 +153,21 @@ export class Fleet {
   }
 
   private present(): boolean {
-    return this.looking.touch || navigator.maxTouchPoints > 0 || document.hasFocus();
+    return this.touched() || this.presence.here();
+  }
+
+  /** A device held in the hand locks itself soon after it is left. */
+  private touched(): boolean {
+    return this.looking.touch || navigator.maxTouchPoints > 0;
+  }
+
+  /** Whom the host need not call: how long ago they did something here, or nobody. */
+  private person(): number | null {
+    return this.present() ? this.idle() : null;
+  }
+
+  private idle(): number {
+    return this.touched() ? 0 : this.presence.idle();
   }
 
   /** Keeps a host's sessions current: by a stream, or by asking while there is none. */
@@ -161,6 +186,7 @@ export class Fleet {
       // The daemon itself slows down while its agents rest.
       every: () => this.interest(h, true),
       active: () => this.present(),
+      idle: () => this.idle(),
       onSessions: (data) => {
         this.apply(h, data);
       },
@@ -186,7 +212,7 @@ export class Fleet {
     const revision = h.mutation;
     const current = (): boolean => !this.stopped && revision === h.mutation;
     try {
-      const res = await fetchHostSessions(h.url, h.connected ? h.etag : '', this.present());
+      const res = await fetchHostSessions(h.url, h.connected ? h.etag : '', this.person());
       if (!current()) return;
       h.etag = res.etag;
       if (res.data) this.apply(h, res.data);
@@ -336,6 +362,7 @@ export class Fleet {
 
   /** Nobody looks for now, though the page may still be in sight. */
   lookedAway(): void {
+    this.presence.left();
     for (const feed of this.feeds.values()) feed.renew();
   }
 

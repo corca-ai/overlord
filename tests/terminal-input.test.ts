@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { terminalInput, controlText, type TerminalCommand } from '../web/src/terminal-input';
 class Input extends EventTarget {
   value = '';
@@ -184,25 +184,52 @@ test('slow requests are serialized, text coalesces, and a failed request discard
     f.controller.destroy();
   }
 });
-test('navigation/disposal or going offline discards queued input rather than replaying it later', async () => {
-  for (const close of ['destroy', 'offline'] as const) {
+test('what was just typed still goes to a terminal that is left, but nothing goes to one that is lost', async () => {
+  for (const close of ['destroy', 'cancel', 'offline'] as const) {
+    const releases: ((success: boolean) => void)[] = [];
+    const f = fixture(async (command) => {
+      f.commands.push(command);
+      return await new Promise<boolean>((r) => {
+        releases.push(r);
+      });
+    });
+    f.input('y');
+    f.input('yes');
+    f.event('keydown', { key: 'Enter' });
+    if (close === 'offline') f.offline();
+    else f.controller[close]();
+    for (let i = 0; i < 3; i++) {
+      releases.shift()?.(true);
+      await pause();
+    }
+    const left = f.commands.map((c) => ('key' in c ? c.key : c.text));
+    assert.deepEqual(left, close === 'offline' ? ['y'] : ['y', 'es', 'Enter'], close);
+    f.controller.destroy();
+  }
+});
+
+test('what cannot be sent within a moment of leaving is dropped, and new input is not', async () => {
+  for (const fate of ['late', 'refused'] as const) {
+    mock.timers.enable({ apis: ['Date'], now: 1000 });
     let release: ((success: boolean) => void) | undefined;
-    let sent = 0;
-    const f = fixture(async () => {
-      sent++;
+    const f = fixture(async (command) => {
+      f.commands.push(command);
       return await new Promise<boolean>((r) => {
         release = r;
       });
     });
-    f.input('a');
-    f.input('ab');
+    f.input('y');
     f.event('keydown', { key: 'Enter' });
-    if (close === 'destroy') f.controller.destroy();
-    else f.offline();
-    release!(true);
+    f.controller.cancel();
+    const next = f.controller.key('Up');
+    if (fate === 'late') mock.timers.tick(2001);
+    release!(fate === 'late');
     await pause();
-    assert.equal(sent, 1);
+    assert.deepEqual(f.commands.slice(1), [{ key: 'Up' }], fate);
+    release!(true);
+    assert.equal(await next, true);
     f.controller.destroy();
+    mock.timers.reset();
   }
 });
 

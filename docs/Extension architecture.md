@@ -23,7 +23,7 @@ Architecture specification for splitting Overlord into a minimal core kernel and
 
 - `AgentAdapter`: `match_process(pane, proc_tree) -> bool` + `observe(pane, ctx) -> Observation`. Core owns the abstract `Observation` model (`agent_id`, `state`, `task`, `activity`, `latest_request`/`latest_response`, `pending_questions`), sorting, `seen` sync, favicon/highlights, timers, and transition events.
   - Built-in hot-path adapters run in-process.
-  - External adapters choose either **file-state drop** (`~/.overlord/ext-state/<id>/<pane>.json`, ideal for agents with hooks using `$TMUX_PANE`) or **declarative `process_match` + demand-gated stateless CLI** (minimum `poll_ms >= 5000`, invoked only while matched and viewed).
+  - External adapters choose either **file-state drop** (`~/.overlord/ext-state/<id>/<pane>.json`, ideal for agents with hooks using `$TMUX_PANE`; with a `process_match` the file counts for as long as the program runs, without one for 5 minutes after it was written; `state_at` defaults to when the state was first seen, so an adapter that asks twice in a row has to give it) or **declarative `process_match` + demand-gated stateless CLI** (minimum `poll_ms >= 5000`, invoked only while matched and viewed).
 - `QuotaProvider` (cold compile-in trait or stateless CLI): `collect(env) -> Option<QuotaAccount>`. Core owns 10-minute + reset-expiry refresh scheduling, failure retention, and peer relay.
 - `Notifier` (cold compile-in trait or stateless CLI): `notify(event: StateTransition)` on `working -> idle` / `-> needs_you` / `-> error`.
 - `MetricCollector` (hot compile-in trait): `sample() -> Vec<MetricSeries>`. Core owns demand-gated polling and 1-hour rolling buckets.
@@ -51,7 +51,7 @@ Architecture specification for splitting Overlord into a minimal core kernel and
 ## Runtime extension protocol
 
 - **Drop-in manifest**: `~/.config/overlord/extensions/<id>/extension.json` requires `api_version: 1`, `id`, `kind` (`quota`, `notifier`, `agent`, `previewer`), `command` (or `entry` for iframe previewers), `timeout_ms`, optional `description`, `requires` (e.g. `["jq", "python3"]` checked in `PATH` before enabling), UI metadata (SVG icon, file globs), and optional flat config fields (`bool`, `string`, `number`, with optional `secret: true`).
-- **Opt-in activation & live reload**: Newly discovered external extensions default to `enabled: false` until the user reviews `description`/`kind`/`command` and enables them via `SettingsModal` or `overlord ext enable <id>` (built-ins default to `enabled: true`). Changes to `extensions.json` or `POST /api/ext/reload` (Settings Reload button) reload external extensions without restarting the daemon or dropping live `tmux` SSE streams.
+- **Opt-in activation & live reload**: Newly discovered external extensions default to `enabled: false` until the user reviews `description`/`kind`/`command` and enables them via `SettingsModal` or `overlord ext enable <id>` (built-ins default to `enabled: true`). `POST /api/ext/reload` (Settings Reload button), which `overlord ext` and edits to `extensions.json` need too, and any change in Settings reload external extensions without restarting the daemon or dropping live `tmux` SSE streams.
 - **Install & multi-host distribution**: `overlord ext add <path|git-url>` copies/clones into `~/.config/overlord/extensions/<id>` and runs **static validation only** (manifest schema, `api_version`, `requires`, executable bit) without executing `command`; the user then explicitly runs `overlord ext check <id>` or enables it. `overlord ext remove <id>` cleans it up. `scripts/deploy.sh --extensions` optionally mirrors `~/.config/overlord/extensions/` across peers; because secrets live separately in `~/.overlord/ext-secrets.json`, secrets can never leak during mirroring.
 - **One protocol (stateless CLI + file drop)**: No long-running sidecar supervisor in core.
   - Cold-path invocations (`quota`, `notifier`, low-frequency `agent`) run `command` on demand with one JSON object on `stdin` (including resolved config) and read one JSON object on `stdout`.
@@ -102,10 +102,12 @@ jq -r '"\(.config.topic_url)\t\(.agent) (\(.pane)): \(.event)"' \
 ```python
 import json, time
 print(json.dumps({
-  "id": "custom:main", "provider": "custom", "updated_at": int(time.time() * 1000),
+  "id": "claude:work", "provider": "claude", "updated_at": int(time.time() * 1000),
   "windows": [{"label": "5h", "remaining": 82.0, "resets_at": int(time.time()) + 3600}],
 }))
 ```
+
+`provider` is one of `codex`, `claude`, `google`, and `go`, which are what the quota bar shows.
 
 **3. Single-file HTML `Previewer` (`~/.config/overlord/extensions/csv-view/`)**
 

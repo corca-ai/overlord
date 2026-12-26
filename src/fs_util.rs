@@ -44,15 +44,30 @@ pub(crate) fn mtime_ns(m: &Metadata) -> i128 {
     m.mtime() as i128 * 1_000_000_000 + m.mtime_nsec() as i128
 }
 
-/// Parses a `YYYY-MM-DDTHH:MM:SS` UTC timestamp into Unix epoch seconds.
+/// Parses a `YYYY-MM-DDTHH:MM:SS` UTC timestamp into Unix epoch seconds. Every record of a
+/// transcript has one, and libc takes longer for it than the rest of the record does.
 pub(crate) fn parse_utc_iso_secs(date: &str) -> Option<i64> {
-    let date = std::ffi::CString::new(date).ok()?;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let end = unsafe { libc::strptime(date.as_ptr(), c"%Y-%m-%dT%H:%M:%S".as_ptr(), &mut tm) };
-    if end.is_null() || unsafe { *end } != 0 {
+    let b = date.as_bytes();
+    let shaped = b.len() == 19
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'T',
+            13 | 16 => *c == b':',
+            _ => c.is_ascii_digit(),
+        });
+    if !shaped {
         return None;
     }
-    Some(unsafe { libc::timegm(&mut tm) })
+    let n = |r: std::ops::Range<usize>| b[r].iter().fold(0i64, |n, c| n * 10 + i64::from(c - b'0'));
+    let (y, m, d, hour, min, sec) = (n(0..4), n(5..7), n(8..10), n(11..13), n(14..16), n(17..19));
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hour > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    // Days since 1970 in the proleptic Gregorian calendar, with years that begin in March.
+    let y = y - i64::from(m <= 2);
+    let day_of_year = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let days = y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + day_of_year - 719_468;
+    Some(days * 86_400 + hour * 3600 + min * 60 + sec)
 }
 
 /// Lightweight file identity and modification snapshot for incremental log readers.

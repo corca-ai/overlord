@@ -116,6 +116,9 @@ fn stateless_cli_runner_enforces_json_timeout_and_size_limit() {
     let big = json!({"pad": "x".repeat(128 * 1024)});
     let fast = run_cli(&root, "printf '{\"ok\":true}'", &big, 2_000, DEFAULT_MAX_STDOUT).unwrap();
     assert_eq!(fast["ok"], true);
+    let loud = "head -c 300000 /dev/zero | tr '\\0' x >&2; printf '{\"ok\":true}'";
+    let loud = run_cli(&root, loud, &json!({}), 5_000, DEFAULT_MAX_STDOUT).unwrap();
+    assert_eq!(loud["ok"], true, "much is written to stderr");
     // Backgrounded grandchild holding stdout open must not hang run_cli.
     let bg = run_cli(
         &root,
@@ -139,8 +142,17 @@ fn file_drop_reads_valid_pane_observation_and_rejects_traversal() {
         ..Observation::default()
     };
     std::fs::write(root.join("my-agent/42.json"), serde_json::to_vec(&obs).unwrap()).unwrap();
-    assert_eq!(read_file_drop(&root, "my-agent", "%42"), Some(obs));
-    assert!(read_file_drop(&root, "my-agent", "../etc/passwd").is_none());
+    let file = root.join("my-agent/42.json");
+    let written = std::time::SystemTime::now() - std::time::Duration::from_secs(360);
+    let dated = std::fs::File::options().write(true).open(&file).unwrap();
+    dated.set_modified(written).unwrap();
+    let read = |born| read_file_drop(&root, "my-agent", "%42", born);
+    let minute = std::time::Duration::from_secs(60);
+    let written_ms = written.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    assert_eq!(read(Some(written - minute)), Some((obs, written_ms)));
+    assert!(read(Some(written + minute)).is_none(), "about an earlier program");
+    assert!(read(None).is_none(), "nobody knows whether the program still runs");
+    assert!(read_file_drop(&root, "my-agent", "../etc/passwd", None).is_none());
     assert!(!check_requires(&["definitely-nonexistent-overlord-bin-xyz".into()]).is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }

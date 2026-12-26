@@ -9,6 +9,7 @@
     buildVoiceContext,
     discoverVoiceHosts,
     pickVoiceTargets,
+    type VoiceTarget,
   } from './voice';
   import { mergeStreamText, startVoiceStream, type VoiceStreamHandle } from './voice-stream';
 
@@ -47,6 +48,8 @@
   let timer: ReturnType<typeof setInterval> | undefined;
   let rrIndex = 0;
   let destroyed = false;
+  /** The microphone is on. */
+  let hearing = $state(false);
   let caretStart = $state(0);
   let caretEnd = $state(0);
   let syncing = false;
@@ -108,13 +111,17 @@
     });
   }
 
+  // What is recognized replaces all that was said since the recording began, and would take
+  // an edit with it.
   export function text(value: string): void {
+    if (phase !== 'idle') return;
     composing = '';
     const res = applyComposerText(draft, selectionRange(), value);
     applyEdit(res.value, res.caret, true);
   }
 
   export function key(k: string): void {
+    if (phase !== 'idle' && k !== 'Escape') return;
     composing = '';
     const res = applyComposerKey(draft, selectionRange(), k);
     if (res === 'cancel') {
@@ -125,6 +132,7 @@
   }
 
   export function compose(value: string): void {
+    if (phase !== 'idle') return;
     composing = value;
     if (value) focusCaret(caretStart);
   }
@@ -137,63 +145,63 @@
 
   let recordSeq = 0;
 
-  async function startRecording(): Promise<void> {
+  /** Back to typing. What the keyboard was composing meanwhile goes the way of all that was typed then. */
+  function rest(): void {
+    if (destroyed || phase === 'idle') return;
+    onflush?.();
+    phase = 'idle';
+  }
+
+  function startRecording(): void {
     if (phase !== 'idle') return;
+    // The syllable being composed belongs before what is about to be said.
+    onflush?.();
     const seq = ++recordSeq;
+    const current = (): boolean => !destroyed && seq === recordSeq;
     error = '';
     status = '';
     activeHost = '';
+    hearing = false;
     seconds = 0;
+    composing = '';
     streamPrefix = draft;
     phase = 'recording';
-    timer = setInterval(() => {
-      seconds += 1;
-    }, 1000);
-    try {
-      const discovered = await discoverVoiceHosts(hosts);
-      if (destroyed || seq !== recordSeq) return;
-      const targets = pickVoiceTargets(discovered, voiceHosts, rrIndex++);
-      const context = buildVoiceContext(keywords, session, recentSent);
-      const handle = await startVoiceStream(
-        targets,
-        { language, context },
-        {
-          onReady: (host) => {
-            if (!destroyed && seq === recordSeq) activeHost = host;
-          },
-          onPartial: (liveText) => {
-            if (destroyed || seq !== recordSeq || phase !== 'recording') return;
-            const merged = mergeStreamText(streamPrefix, liveText);
-            applyEdit(merged, merged.length);
-          },
-          onError: (msg) => {
-            if (!destroyed && seq === recordSeq) error = msg;
-          },
-        },
-      );
-      if (destroyed || seq !== recordSeq || phase !== 'recording') {
-        handle.cancel();
-        return;
-      }
-      streamHandle?.cancel();
-      streamHandle = handle;
-    } catch (e: unknown) {
-      if (destroyed || seq !== recordSeq) return;
-      stopTimer();
-      phase = 'idle';
-      error = errorMessage(e);
-    }
+    const context = buildVoiceContext(keywords, session, recentSent);
+    const targets = async (): Promise<VoiceTarget[]> => pickVoiceTargets(await discoverVoiceHosts(hosts), voiceHosts, rrIndex++);
+    streamHandle = startVoiceStream(targets, { language, context }, {
+      onHearing: () => {
+        if (!current()) return;
+        hearing = true;
+        timer = setInterval(() => { seconds += 1; }, 1000);
+      },
+      onReady: (host) => { if (current()) activeHost = host; },
+      onPartial: (liveText) => {
+        if (!current()) return;
+        const merged = mergeStreamText(streamPrefix, liveText);
+        applyEdit(merged, merged.length);
+      },
+      onError: (msg) => { if (current()) error = msg; },
+      onFailed: (e) => {
+        if (!current()) return;
+        stopTimer();
+        streamHandle = null;
+        rest();
+        error = errorMessage(e);
+      },
+    });
   }
 
   async function stopAndFinalize(): Promise<void> {
     if (phase !== 'recording') return;
+    // Without a microphone nothing was said yet.
+    if (!hearing) { cancelRecording(); return; }
     recordSeq += 1;
     focusCaret(draft.length);
     const active = streamHandle;
     streamHandle = null;
     stopTimer();
     if (!active) {
-      phase = 'idle';
+      rest();
       return;
     }
     phase = 'finalizing';
@@ -212,7 +220,7 @@
         status = '';
       }
     } finally {
-      if (!destroyed) phase = 'idle';
+      rest();
     }
   }
 
@@ -221,7 +229,7 @@
     stopTimer();
     streamHandle?.cancel();
     streamHandle = null;
-    phase = 'idle';
+    rest();
   }
 
   function close(): void {
@@ -236,12 +244,17 @@
     onsend(final);
   }
 
+  const recordingLabel = $derived.by(() => {
+    if (!hearing) return 'Starting the microphone…';
+    return activeHost ? `Live (${activeHost}) ${formatDuration(seconds)}` : `Listening, connecting… ${formatDuration(seconds)}`;
+  });
+
   function formatDuration(sec: number): string {
     return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   }
 
   onMount(() => {
-    void startRecording();
+    startRecording();
   });
 
   onDestroy(() => {
@@ -256,7 +269,7 @@
       {#if phase === 'recording'}
         <span class="voice-dot" aria-hidden="true"></span>
         <span class="voice-label">
-          {activeHost ? `Live (${activeHost}) ${formatDuration(seconds)}` : `Connecting… ${formatDuration(seconds)}`}
+          {recordingLabel}
         </span>
         {#if error}<span class="voice-err" role="alert">{error}</span>{/if}
       {:else if phase === 'finalizing'}
@@ -271,7 +284,7 @@
       {#if phase === 'recording'}
         <button type="button" class="voice-btn stop" onclick={() => { void stopAndFinalize(); }}>Done</button>
       {:else}
-        <button type="button" class="voice-btn" disabled={phase === 'finalizing'} aria-label="Record voice" onclick={() => { void startRecording(); }}>
+        <button type="button" class="voice-btn" disabled={phase === 'finalizing'} aria-label="Record voice" onclick={startRecording}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="9" y="2" width="6" height="12" rx="3" />
             <path d="M5 10a7 7 0 0 0 14 0" />
@@ -290,10 +303,11 @@
     <textarea
       bind:this={textarea}
       bind:value={draft}
+      readonly={phase !== 'idle'}
       class="voice-textarea"
       rows="2"
       inputmode={isCoarsePointer() ? 'none' : 'text'}
-      placeholder={phase === 'recording' ? 'Speak now — text streams live…' : 'Recognized text appears here…'}
+      placeholder={phase === 'recording' && hearing ? 'Speak now — text streams live…' : 'Recognized text appears here…'}
       aria-label="Voice transcript"
       onpointerdown={handleTextareaPointerDown}
       onclick={syncCaretFromDom}

@@ -268,3 +268,91 @@ fn a_listed_file_is_not_taken_for_its_namesake_in_the_terminals_folder() {
     // Named by an agent that works in the folder, it is the file there.
     assert_eq!(diff("inner.rs", false)["path"], "sub/inner.rs");
 }
+
+fn search(dir: &Path, query: &str) -> (Vec<String>, bool) {
+    let found = list_files(dir, "", query).unwrap();
+    (names(&found["entries"], "rel"), found["truncated"] == true)
+}
+
+#[test]
+fn a_search_in_a_repository_knows_every_file_and_puts_names_first() {
+    let dir = repo();
+    fs::create_dir_all(dir.join("lib/widget")).unwrap();
+    for i in 0..120 {
+        fs::write(dir.join(format!("lib/widget/f{i:03}.txt")), "").unwrap();
+    }
+    fs::write(dir.join("lib/widget.rs"), "").unwrap();
+    commit(&dir, "2026-02-01T00:00:00Z");
+    fs::write(dir.join("Widget-새것.md"), "").unwrap();
+    let (found, more) = search(&dir, "widget");
+    assert_eq!((found.len(), more), (80, true));
+    assert_eq!(found[..2], ["lib/widget.rs", "Widget-새것.md"]);
+    assert_eq!(search(&dir, "새것"), (vec!["Widget-새것.md".into()], false));
+}
+
+#[test]
+fn a_search_leaves_out_what_is_gone_or_ignored_unless_nothing_else_matches() {
+    let dir = repo();
+    fs::write(dir.join("deleted.rs"), "").unwrap();
+    fs::write(dir.join(".gitignore"), "*.env\nout/\n").unwrap();
+    commit(&dir, "2026-02-01T00:00:00Z");
+    fs::remove_file(dir.join("deleted.rs")).unwrap();
+    fs::create_dir(dir.join("out")).unwrap();
+    fs::write(dir.join("out/widget.js"), "").unwrap();
+    fs::write(dir.join("widget.rs"), "").unwrap();
+    fs::write(dir.join("local.env"), "").unwrap();
+    assert_eq!(search(&dir, "deleted").0, [""; 0]);
+    assert_eq!(search(&dir, "widget").0, ["widget.rs"]);
+    assert_eq!(search(&dir, "local.env").0, ["local.env"]);
+}
+
+/// A repository of its own with one file, in a folder of another.
+fn inner_repository(dir: &Path, file: &str) {
+    fs::create_dir(dir).unwrap();
+    git(dir, &["init", "-q"]);
+    fs::write(dir.join(file), "").unwrap();
+    commit(dir, "2026-02-01T00:00:00Z");
+}
+
+#[test]
+fn a_search_enters_the_repositories_within_a_repository() {
+    let dir = repo();
+    inner_repository(&dir.join("module"), "gadget_a.rs");
+    inner_repository(&dir.join("clone"), "gadget_b.rs");
+    inner_repository(&dir.join("sub/deep"), "gadget_c.rs");
+    fs::write(dir.join(".gitmodules"), "").unwrap();
+    fs::write(dir.join("gadget_notes.md"), "").unwrap();
+    git(&dir, &["add", ".gitmodules", "module", "sub/deep"]);
+    assert_eq!(
+        search(&dir.join("sub"), "gadget").0,
+        ["deep/gadget_c.rs"],
+        "from a folder"
+    );
+    let (mut found, more) = search(&dir, "gadget");
+    found.sort();
+    let all = [
+        "clone/gadget_b.rs",
+        "gadget_notes.md",
+        "module/gadget_a.rs",
+        "sub/deep/gadget_c.rs",
+    ];
+    assert_eq!((found, more), (all.map(String::from).to_vec(), false));
+}
+
+#[test]
+fn a_file_untracked_but_kept_is_listed_once_and_a_cut_list_says_so() {
+    let dir = repo();
+    git(&dir, &["rm", "-q", "--cached", "kept.rs"]);
+    let status = git_status(&dir);
+    assert_eq!(names(&status["files"], "path"), ["kept.rs"]);
+    assert_eq!(
+        (&status["files"][0]["status"], &status["more"]),
+        (&json!("D"), &json!(false))
+    );
+    for i in 0..MAX_STATUS_ENTRIES {
+        fs::write(dir.join(format!("new{i}.rs")), "").unwrap();
+    }
+    let status = git_status(&dir);
+    assert_eq!(status["files"].as_array().unwrap().len(), MAX_STATUS_ENTRIES);
+    assert_eq!(status["more"], true);
+}

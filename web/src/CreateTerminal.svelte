@@ -14,10 +14,14 @@
     for (const pane of panes) if (!sessions.has(pane.tmuxSession) || pane.pane === basis?.pane) sessions.set(pane.tmuxSession, pane);
     return [...sessions.values()];
   });
+  let session = '';
+  // A pane may close meanwhile. Another one is not what was meant, but for a new window any of the session is.
   $effect(() => {
-    if (!choices.length) { target = ''; return; }
-    if (!choices.some((p) => p.pane === target)) target = choices[0]!.pane;
+    const chosen = choices.find((p) => p.pane === target) ?? (session ? choices.find((p) => kind === 'window' && p.tmuxSession === session) : choices[0]);
+    target = chosen?.pane ?? '';
+    session = chosen?.tmuxSession ?? session;
   });
+  const lacksTarget = $derived(!target && panes.length > 0);
   function uuid(): string {
     if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
     const b = crypto.getRandomValues(new Uint8Array(16));
@@ -37,7 +41,7 @@
     node.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus({ preventScroll: true });
   }
   async function submit(e: SubmitEvent): Promise<void> {
-    e.preventDefault(); if (pending) return;
+    e.preventDefault(); if (pending || lacksTarget) return;
     const key = JSON.stringify({ target, cwd });
     if (previous && previous !== key) requestId = uuid();
     previous = key; pending = true; error = '';
@@ -66,7 +70,7 @@
     <label>Directory<input aria-label="Directory" bind:value={cwd} placeholder="Inherit directory" disabled={pending} autocapitalize="off" autocomplete="off" spellcheck="false" /></label>
     <p>Opens your default tmux shell.{kind === 'pane' ? ' Panes use equal columns; four or more use a tiled layout.' : ''}</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <footer><button type="button" disabled={pending} onclick={onclose}>Cancel</button><button class="primary" type="submit" disabled={pending || kind === 'pane' && !target}>{pending ? 'Creating…' : title}</button></footer>
+    <footer><button type="button" disabled={pending} onclick={onclose}>Cancel</button><button class="primary" type="submit" disabled={pending || lacksTarget}>{pending ? 'Creating…' : title}</button></footer>
   </form>
 </dialog>
 <style>

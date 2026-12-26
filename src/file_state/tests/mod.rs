@@ -5,6 +5,7 @@ mod recovery;
 mod scan;
 mod subagents;
 mod timing;
+mod turns;
 
 use super::checkpoint::Checkpoint;
 use super::log::Log;

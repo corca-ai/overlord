@@ -98,10 +98,11 @@ export function hasActiveSessions(sessions?: readonly Session[]): boolean {
 export async function fetchHostSessions(
   url: string,
   etag: string,
-  active: boolean,
+  /** How long ago whoever is at this page did something, or null if nobody is. */
+  idle: number | null,
 ): Promise<{ data: Sessions | null; etag: string }> {
   const params: string[] = [];
-  if (active) params.push('active=1');
+  if (idle !== null) params.push('active=1', `idle=${idle}`);
   if (etag) params.push(`etag=${encodeURIComponent(etag)}`);
   const path = params.length ? `/api/sessions?${params.join('&')}` : '/api/sessions';
   const ctl = new AbortController();

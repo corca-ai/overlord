@@ -12,6 +12,8 @@ fn snap(state: &str, pending: u64, bell: u64, preview: &str) -> PaneSnapshot {
         proj: "overlord".into(),
         preview: preview.into(),
         state_at: None,
+        session: None,
+        turn_at: None,
         unseen: true,
     }
 }
@@ -27,6 +29,8 @@ fn shell_snap(bell: u64) -> PaneSnapshot {
         proj: "overlord".into(),
         preview: String::new(),
         state_at: None,
+        session: None,
+        turn_at: None,
         unseen: true,
     }
 }
@@ -359,4 +363,74 @@ fn only_a_browser_that_left_is_forgotten() {
     let left: Vec<_> = load_subs().into_iter().map(|s| s.endpoint).collect();
     let kept = ["here", "broken", "offline"].map(|name| format!("https://push.example/{name}"));
     assert_eq!((sent, left), (1, kept.to_vec()));
+}
+
+#[test]
+fn a_busy_push_service_is_asked_once_more() {
+    subscribe(subscription("https://push.example/busy")).unwrap();
+    let (_, subs) = load_push_targets().unwrap();
+    let mut answers = vec![Ok((201, String::new())), Err("connection reset".into())];
+    assert_eq!(deliver(&subs, |_| answers.pop().unwrap()), 1);
+    let mut asked = 0;
+    let refused = deliver(&subs, |_| {
+        asked += 1;
+        Ok((400, "bad".into()))
+    });
+    assert_eq!((refused, asked), (0, 1), "a refusal is final");
+    let pane = topic("overlord:mac:%1");
+    assert_eq!(pane.len(), 32, "the longest a push service takes");
+    assert_ne!(pane, topic("overlord:mac:%2"));
+}
+
+/// What is told of a pane that nobody watches, looked at every 12 seconds.
+fn told(looks: &[Value]) -> Vec<String> {
+    let mut watcher = WatcherState::default();
+    let at = |n: usize| 100_000 + 12_000 * n as u64;
+    let looks = looks.iter().enumerate();
+    looks
+        .flat_map(|(n, seen)| look(&mut watcher, at(n), Look::Regular, seen.clone()))
+        .collect()
+}
+
+#[test]
+fn what_happened_between_two_looks_is_told() {
+    let turn = |state: &str, began: u64, at: u64| {
+        let mut seen = item(state, LEFT + at, true);
+        seen["task"] = json!({"started_at": LEFT + began, "finished_at": null});
+        seen
+    };
+    let asks = turn("needs_you", 50, 90_000);
+    assert_eq!(told(&[asks.clone(), asks.clone()]), Vec::<String>::new(), "asked once");
+    assert_eq!(
+        told(&[asks.clone(), turn("needs_you", 50, 105_000)]),
+        [NEEDS_YOU],
+        "approved, and asked again"
+    );
+    assert_eq!(
+        told(&[asks, turn("idle", 50, 105_000)]),
+        [FINISHED],
+        "approved, and finished"
+    );
+    let idle = turn("idle", 50, 90_000);
+    assert_eq!(
+        told(&[idle.clone(), turn("idle", 104_000, 105_000)]),
+        [FINISHED],
+        "a whole turn"
+    );
+    assert!(
+        told(&[idle.clone(), turn("idle", 50, 95_000)]).is_empty(),
+        "the same turn, dated anew"
+    );
+}
+
+#[test]
+fn an_idle_conversation_that_was_resumed_has_not_just_finished() {
+    let idle = |session: &str, began: u64| {
+        let mut seen = item("idle", LEFT + began, true);
+        seen["task"] = json!({"started_at": LEFT + began, "finished_at": null});
+        seen["session_id"] = json!(session);
+        seen
+    };
+    assert_eq!(told(&[idle("a", 50), idle("a", 60)]), [FINISHED], "another turn");
+    assert!(told(&[idle("a", 50), idle("b", 60)]).is_empty(), "another conversation");
 }

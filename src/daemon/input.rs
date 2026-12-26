@@ -92,14 +92,27 @@ fn prefix_cmd(k: &KeysReq) -> Option<&str> {
     }
 }
 
+/// tmux takes only so long a command, and each byte is a word of it. An error tells whether
+/// a part has arrived all the same.
+fn send_raw(pane: &str, text: &str) -> Result<(), (bool, String)> {
+    const PART: usize = 512;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (part, after) = rest.split_at(rest.floor_char_boundary(PART));
+        tmux::send_bytes(pane, part.as_bytes()).map_err(|e| (rest.len() < text.len(), e))?;
+        rest = after;
+    }
+    Ok(())
+}
+
 fn send_text(pane: &str, text: &str, raw: bool, submit: bool) -> (bool, Result<(), String>) {
     let res = if raw {
-        tmux::send_bytes(pane, text.as_bytes())
+        send_raw(pane, text)
     } else {
-        tmux::paste(pane, text)
+        tmux::paste(pane, text).map_err(|e| (false, e))
     };
-    if let Err(e) = res {
-        return (false, Err(e));
+    if let Err((mutated, e)) = res {
+        return (mutated, Err(e));
     }
     if submit {
         std::thread::sleep(Duration::from_millis(150));

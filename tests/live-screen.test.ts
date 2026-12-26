@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { watchScreen } from '../web/src/live-screen';
+import { watchScreen, wholeScreen } from '../web/src/live-screen';
 import { record } from '../web/src/protocol';
 
 test('push, fallback, recovery, watchdog and late viewport/pointer cleanup', async () => {
@@ -473,4 +473,14 @@ test('a dropped viewport request is retried; only repeated failure or a refusal 
       else Reflect.deleteProperty(globalThis, key);
     }
   }
+});
+
+test('a screen that comes as its changed lines builds on the one before it, or is refused', () => {
+  const change = { pane: '%1', head: 1, tail: 1, lines: ['x', 'y'] };
+  assert.equal(wholeScreen(change, 'a\nb\nc')['text'], 'a\nx\ny\nc');
+  assert.equal(wholeScreen({ ...change, lines: [] }, 'a\nb\nc')['text'], 'a\nc');
+  assert.equal(wholeScreen({ ...change, head: 0, tail: 0 }, '')['text'], 'x\ny');
+  assert.deepEqual(wholeScreen({ text: 'whole' }, 'a'), { text: 'whole' });
+  assert.throws(() => wholeScreen(change, null));
+  assert.throws(() => wholeScreen(change, 'a'));
 });

@@ -13,6 +13,7 @@
   import { terminalInput, type SendResult, type TerminalCommand } from './terminal-input';
   import { readClipboard, uploadImage, type Clip } from './clipboard-paste';
   import { awaitingEcho } from './ansi';
+  import { typeWithoutAlt } from './field-typing';
   import { KnownFiles, ScreenLinks } from './file-links.svelte.ts';
   import { FilePanel } from './file-panel.svelte.ts';
   import Preview from './Preview.svelte';
@@ -20,10 +21,10 @@
   import type { DrawerRoute, FileRoute } from './route'; import { resumeRoute } from './drawer-memory';
   import type { SnapshotView } from './terminal';
   import { TerminalCopy, type CopyNote, type Mark } from './terminal-copy';
-  import { buildPaintFrame, detailNotice, holdTouchSelection, isViewportSettled, samePaintFrame, shouldWaitForResize, type PaintFrame } from './detail-logic';
+  import { buildPaintFrame, detailNotice, holdTouchSelection, isViewportSettled, samePaintFrame, shouldWaitForResize, type PaintFrame, postKeys } from './detail-logic';
   import { attachRightSplitHandle, DEFAULT_RIGHT_PCT, loadRightPct, saveRightPct } from './split-pane';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
-  export interface VkbHandler { text: (value: string, ime?: boolean) => void; key: (k: string) => void; compose: (text: string) => void; copy: () => void; paste: () => void; files: () => void }
+  export interface VkbHandler { send: (value: string) => void; text: (value: string, ime?: boolean) => void; key: (k: string) => unknown; compose: (text: string) => void; copy: () => void; paste: () => void; files: () => void; focus: () => void }
   interface Props { rotationOffset?:number|undefined; connectionNotice: string; preview: boolean; parked?: boolean; sliding: boolean; slideOffset: number; slideDragging: boolean; onswipe: (offset:number,width:number,dragging:boolean) => void; onarrived: () => void; entryDirection: -1 | 0 | 1; canPrevious: boolean; canNext: boolean; url: string; host: string; pane: string; session: Session | null; online: boolean; wide: boolean; onback: () => void; onnavigate: (direction: -1 | 1) => void; registerClose: (key: string, close: (keepSize?: boolean) => void) => () => void; vkbOpen?: boolean; vkbControl?: boolean; onvkbcontrol?: (next: boolean) => void; onvkbopen?: () => void; onvkbflush?: () => void; registerVkb?: (key: string, handler: VkbHandler) => () => void; termFontSize?: number; termLineHeight?: number; routeFile?: FileRoute | null; routeDrawer?: DrawerRoute | null; onfilechange?: (file: FileRoute | null, replace?: boolean) => void; ondrawerchange?: (drawer: DrawerRoute | null, replace?: boolean) => void }
   let { rotationOffset, connectionNotice, preview, parked = false, sliding, slideOffset, slideDragging, onswipe, onarrived, entryDirection, canPrevious, canNext, url, host, pane, session, online, wide, onback, onnavigate, registerClose, vkbOpen = false, vkbControl = false, onvkbcontrol, onvkbopen, onvkbflush, registerVkb, termFontSize = 12, termLineHeight = 1, routeFile = null, routeDrawer = null, onfilechange, ondrawerchange }: Props = $props();
   // Fit the active real PTY to the available surface using native font metrics and adaptive columns.
@@ -35,7 +36,7 @@
   let contextTimer: ReturnType<typeof setTimeout> | undefined;
   const pageWidth = (): number => page?.clientWidth ?? window.innerWidth;
   const motionDuration = (): number => (prefersReducedMotion() ? 0 : MOVE_MS);
-  $effect(() => { if (preview) { dragX = 0; exitDirection = 0; swiping = false; } if (!sidePanelOpen || parked || transforming) panelFull = false; });
+  $effect(() => { if (preview || parked) { dragX = 0; exitDirection = 0; swiping = false; } if (!sidePanelOpen || parked || transforming) panelFull = false; });
   let settled = $state(false), slideReveal = $state(0);
   // `plain`: the terminal module failed to load, so the text fallback is all there will be.
   let renderReady = $state(false), promoting = $state(false), plain = $state(false), wasPreview = false;
@@ -89,7 +90,8 @@
   const remote = $derived(!parked && !preview && !sliding && !swiping && !promoting && revealed && enabled && status === 'live' && aligned);
   function setMessage(text: string): void { message = text; }
   function stop(keepSize = false, keepPreview = false): void {
-    onvkbflush?.();
+    // The keyboard types into the terminal in front, not into one kept behind it.
+    if (!parked && !preview) onvkbflush?.();
     controller?.cancel(); clearTimeout(settleTimer); stableKey = ''; settled = false; clearTimeout(sizeTimer); clearTimeout(echoTimer); unechoed = ''; pasteSheet = false; links.stop(); if (!keepPreview) panel.close(false); clearTimeout(revealTimer); clearTimeout(revealLimit); revealTimer = undefined; watcher?.close(keepSize); watcher = null; keyboard?.cancel(); textarea?.blur(); status = ''; generation++;
   }
   function start(): void {
@@ -126,6 +128,8 @@
     viewRatio = devicePixelRatio;
     lastPaint = null;
   }
+  // Nothing is left on the canvas of a terminal that was behind another: rather an old size than none.
+  let emptied = false;
   function awaitingResize(snap: Snapshot, currentView: SnapshotView): boolean {
     const desired = currentView.viewport();
     if (shouldWaitForResize({ resize, status, preview, revealed, promoting, snapW: snap.width, snapH: snap.height, cols: desired.cols, rows: desired.rows })) {
@@ -139,7 +143,8 @@
   function paint(): void {
     if (!snapshot || !visible || !box || !view) return;
     ensureViewRatio();
-    if (awaitingResize(snapshot, view)) return;
+    if (!emptied && awaitingResize(snapshot, view)) return;
+    emptied = false;
     const fit = fitToPane || resize;
     const frame = buildPaintFrame(snapshot, { wrap, fit, fontSize: termFontSize, lineHeight: termLineHeight, cw: box.clientWidth, ch: box.clientHeight, dpr: devicePixelRatio });
     // The canvas already shows this frame. A frame at another size may have
@@ -194,6 +199,7 @@
     revealTimer ??= setTimeout(() => { if (mounted) revealed = true; }, 120);
   }
   function applyViewport(): void { if (!parked && visible && view) watcher?.setViewport(resize ? view.viewport() : null); }
+  $effect(() => { if (parked && view) { view.release(); lastPaint = null; emptied = true; } });
   $effect(() => { if (!parked && view && snapshot && visible) paint(); });
   $effect(() => { if (!parked && view && visible && status === 'live') applyViewport(); });
   // A face that was stopped but stays mounted has no intro to restart it: the
@@ -233,6 +239,8 @@
     void painted; // the caret moves with each painted frame
     preeditInline = view.preedit(sent, comp);
   });
+  /** On a phone a file or the file browser lies over the terminal: nobody types into what they cannot see. */
+  const covered = (): boolean => !wide && (panel.shown !== null || fileDrawerOpen);
   function focusDesktop(): void {
     if (!wide || virtualKeyboard || parked || preview || !enabled || panel.shown || fileDrawerOpen || !mounted || !textarea) return;
     if (hasOpenModal()) return;
@@ -240,7 +248,7 @@
   }
   // On desktop, automatically focus the terminal when opened so typing works immediately.
   $effect(() => {
-    if (!wide || virtualKeyboard || parked || preview || !enabled || panel.shown) { autoFocused = false; return; }
+    if (!wide || virtualKeyboard || parked || preview || !enabled || panel.shown || fileDrawerOpen) { autoFocused = false; return; }
     if (autoFocused || !textarea) return;
     autoFocused = true;
     requestAnimationFrame(focusDesktop);
@@ -346,14 +354,12 @@
   async function send(body: TerminalCommand, id: string): Promise<SendResult> {
     if (!present) return false;
     if (!online) return 'retry';
-    copier.typed();
+    if (mounted) copier.typed();
     try {
       if (snapshot?.mode === 'copy-mode' && watcher) {
         await watcher.pointer({ action:'follow', x:0, y:0, delta:0, width:snapshot.width, height:snapshot.height });
       }
-      // A long paste may take a phone longer to upload than a key ever needs.
-      const limit = 'text' in body && body.text.length > 16_384 ? 60_000 : 6000;
-      await api(url, '/api/keys', { method: 'POST', headers, body: JSON.stringify({ pane, id, ...body }) }, limit);
+      await postKeys(url, pane, id, body);
       if (mounted) { setMessage(''); watcher?.refresh(); } return true;
     } catch (e) {
       if (isTransientError(e)) return 'retry';
@@ -365,12 +371,15 @@
     mounted = true;
     const unregisterClose = registerClose(url + '|' + pane, (keepSize = false) => { stop(keepSize, true); });
     const unregisterVkb = registerVkb?.(url + '|' + pane, {
-      text: (value, ime) => { if (panel.editor) { onvkbcontrol?.(false); panel.editor.text(value, ime); } else keyboard?.text(value, ime); },
-      key: (k) => { if (panel.editor) { onvkbcontrol?.(false); panel.editor.key(k); } else void keyboard?.key(k); },
-      compose: (text) => { if (panel.editor) panel.editor.compose(text); else compositionText = text; },
+      // Sent on purpose, from a composer that shows the words: not refused like a stray key.
+      send: (value) => { const to = panel.editor ?? keyboard; to?.text(value, false); to?.key('Enter'); },
+      text: (value, ime) => { if (panel.editor) { onvkbcontrol?.(false); typeWithoutAlt(panel.editor, value, ime); } else if (!covered()) keyboard?.text(value, ime); },
+      key: (k) => { if (panel.editor) { onvkbcontrol?.(false); panel.editor.key(k); return undefined; } return covered() ? undefined : keyboard?.key(k); },
+      compose: (text) => { if (panel.editor) panel.editor.compose(text); else if (!covered()) compositionText = text; },
       copy: () => { if (panel.editor) void panel.editor.copy(); else void panel.showScreenText(); },
-      paste: () => { if (panel.editor) void panel.editor.paste(); else void pasteClipboard(); },
+      paste: () => { if (panel.editor) void panel.editor.paste(); else if (!covered()) void pasteClipboard(); },
       files: openFiles,
+      focus: focusDesktop,
     });
     if (!parked) start();
     contextTimer = setTimeout(() => { showContext = false; }, 1000);

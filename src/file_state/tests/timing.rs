@@ -1,5 +1,5 @@
 use super::{claude_user_event, event, feed_json};
-use crate::file_state::codex::{apply_served, codex_initial_state, codex_log};
+use crate::file_state::codex::{apply_action_required, apply_served, codex_initial_state, codex_log};
 use crate::file_state::log::Log;
 use crate::file_state::parse::timestamp;
 use crate::file_state::sessions::{claude_between_turns, claude_task};
@@ -402,20 +402,22 @@ fn running_turn_under_title(title: &str) -> State {
         session_id: Some("01a1f40f-718f-7300-aeea-b8fca3a11ec7".into()),
     });
     let pid = std::process::id() as i32;
-    super::super::codex::reconcile_codex_title_state(&mut HashMap::new(), pid, title, None, &mut st);
+    if !apply_action_required(&mut HashMap::new(), pid, title, &mut st) {
+        super::super::codex::reconcile_codex_title_state(&mut HashMap::new(), pid, title, None, &mut st);
+    }
     st.unwrap()
 }
 
 #[test]
 fn codex_approval_prompt_title_marks_a_running_turn_as_needing_the_user() {
-    use super::super::codex::reconcile_codex_title_state;
     for title in [
         "[ . ] Action Required | Run touch probe | proj",
         "[ ! ] Action Required | Run touch probe | proj",
         "[ ! ] Action Required",
     ] {
         let st = running_turn_under_title(title);
-        assert_eq!((st.kind, st.since, st.approx), ("needs_you", 1000, false), "{title}");
+        assert_eq!((st.kind, st.approx), ("needs_you", false), "{title}");
+        assert!(st.since > 1000, "it dates from the prompt, not from the turn");
     }
     // The spinner of a running turn, an idle title, and a thread merely named like the status.
     for title in [
@@ -426,16 +428,28 @@ fn codex_approval_prompt_title_marks_a_running_turn_as_needing_the_user() {
     ] {
         assert_eq!(running_turn_under_title(title).kind, "working", "{title}");
     }
-    // Without a rollout there is no turn to qualify.
-    let (pid, mut none) = (std::process::id() as i32, None);
-    reconcile_codex_title_state(
-        &mut HashMap::new(),
-        pid,
+}
+
+#[test]
+fn a_codex_approval_prompt_counts_whichever_rollout_is_the_panes() {
+    // Two sessions of one folder: which rollout is this one's is not known, the prompt is.
+    let (mut asked, mut unknown) = (HashMap::new(), None);
+    assert!(apply_action_required(
+        &mut asked,
+        1,
         "[ ! ] Action Required | proj",
-        None,
-        &mut none,
+        &mut unknown
+    ));
+    let since = unknown.unwrap().since;
+    let mut later = None;
+    apply_action_required(&mut asked, 1, "[ . ] Action Required | proj", &mut later);
+    assert_eq!(
+        later.map(|st| (st.kind, st.since)),
+        Some(("needs_you", since)),
+        "one prompt, blinking"
     );
-    assert!(none.is_none());
+    assert!(!apply_action_required(&mut asked, 1, "⠹ proj", &mut None));
+    assert!(asked.is_empty());
 }
 
 #[test]

@@ -62,7 +62,7 @@
   const extPreviewer = $derived(ready && shown.path && shown.view !== 'image' && shown.view !== 'pdf' ? findPreviewerExtension(caps, shown.path) : null);
   const extFrameUrl = $derived(extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null);
   const extRendered = $derived(extFrameUrl !== null && previewing);
-  const htmlSourceAllowed = $derived(shown.view === 'html' && ready && shown.text.length <= 2 * 1024 * 1024);
+  const htmlSourceAllowed = $derived(shown.view === 'html' && ready && (shown.blob?.size ?? shown.text.length) <= 2 * 1024 * 1024);
   const codeViewable = $derived(ready && !!shown.path && (shown.view === 'markdown' || shown.view === 'code' || shown.view === 'text' || htmlSourceAllowed));
   const editable = $derived(codeViewable && Boolean(onsave) && !shown.locked);
   const canTogglePreview = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed || extFrameUrl !== null));
@@ -114,6 +114,7 @@
     draft = kept.text;
     savedText = shown.text;
     etag = kept.etag;
+    keepDraft(hostUrl, shown.path, { text: kept.text, etag: kept.etag });
     flashSaveState('Unsaved changes restored', 2500);
   }
   function edited(next: string): void {
@@ -223,9 +224,13 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { saveState = ''; }, ms);
   }
+  let closed = false;
+  $effect(() => () => { closed = true; });
+  /** An answer may come when the file has been left, or the whole panel. */
+  const showing = (path: string): boolean => !closed && shown.path === path;
   function answered(path: string, content: string, result: SaveResult): void {
     if (result.ok) dropDraft(hostUrl, path, content);
-    if (shown.path !== path) return;
+    if (!showing(path)) return;
     if (!result.ok) {
       conflict = true;
       saveState = 'Changed on disk';
@@ -246,7 +251,7 @@
     try {
       answered(path, content, await onsave(path, content, etag || undefined, force));
     } catch (e: unknown) {
-      if (shown.path === path) saveState = e instanceof Error ? e.message : 'Save failed';
+      if (showing(path)) saveState = e instanceof Error ? e.message : 'Save failed';
     } finally {
       saving = false;
     }
@@ -263,7 +268,7 @@
     try {
       const fresh = await onreload(path);
       dropDraft(hostUrl, path);
-      if (shown.path !== path) return;
+      if (!showing(path)) return;
       draft = fresh.text;
       savedText = fresh.text;
       etag = fresh.etag;
@@ -272,7 +277,7 @@
       reloadNonce = Date.now();
       flashSaveState('Reloaded');
     } catch (e: unknown) {
-      if (shown.path === path) saveState = e instanceof Error ? e.message : 'Reload failed';
+      if (showing(path)) saveState = e instanceof Error ? e.message : 'Reload failed';
     } finally {
       saving = false;
     }

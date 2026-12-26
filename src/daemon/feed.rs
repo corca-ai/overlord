@@ -39,6 +39,8 @@ pub(super) struct Asked {
     every: Duration,
     /// A person is at this dashboard, so Web Push need not call them.
     active: bool,
+    /// How long ago that person last did something there, in milliseconds.
+    idle: u64,
     close: bool,
 }
 
@@ -51,6 +53,7 @@ impl Asked {
             viewer: q.get("viewer").cloned().unwrap_or_default(),
             every: Duration::from_millis(every.clamp(2000, 60_000)),
             active: flag("active"),
+            idle: q.get("idle").and_then(|v| v.parse().ok()).unwrap_or(0),
             close: flag("close"),
         }
     }
@@ -126,7 +129,7 @@ impl Feed {
     pub(super) fn join(&self, asked: Asked, out: io::Result<Sse>) {
         let Ok(out) = out else { return };
         if asked.active {
-            crate::push::note_client_active();
+            crate::push::note_client_active(asked.idle);
         }
         let now = Instant::now();
         let mut viewers = lock(&self.viewers);
@@ -149,7 +152,7 @@ impl Feed {
         let mut viewers = lock(&self.viewers);
         // Whoever was looking until now has seen what came before.
         if viewers.iter().any(|v| v.id == asked.viewer && v.active) {
-            crate::push::note_client_there();
+            crate::push::note_client_there(asked.idle);
         }
         if asked.close {
             viewers.retain(|v| v.id != asked.viewer);
@@ -244,7 +247,7 @@ impl Http {
             return err(410, "stream ended");
         }
         if asked.active && !asked.close {
-            crate::push::note_client_active();
+            crate::push::note_client_active(asked.idle);
         }
         json_resp(200, &json!({ "ok": true }))
     }

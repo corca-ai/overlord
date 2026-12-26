@@ -85,6 +85,21 @@ function readPinStore(): Record<string, RecentLink[]> {
   }
 }
 
+const pinWatchers = new Set<() => void>();
+
+/** Tells of pins changed by another terminal of this page, or by another page. */
+export function watchPinnedLinks(changed: () => void): () => void {
+  const stored = (e: StorageEvent): void => {
+    if (e.key === PIN_STORAGE_KEY) changed();
+  };
+  pinWatchers.add(changed);
+  window.addEventListener('storage', stored);
+  return () => {
+    pinWatchers.delete(changed);
+    window.removeEventListener('storage', stored);
+  };
+}
+
 export function loadPinnedLinks(scope: string): RecentLink[] {
   if (!scope) return [];
   return readPinStore()[scope] ?? [];
@@ -104,6 +119,7 @@ export function savePinnedLinks(scope: string, items: readonly RecentLink[]): vo
       if (oldest) delete store[oldest];
     }
     localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify(store));
+    for (const changed of pinWatchers) changed();
   } catch {
     /* localStorage unavailable */
   }

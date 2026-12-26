@@ -39,7 +39,8 @@ fn poll_peer(http: &mut Option<HttpClient>, shared: &Cache, url: &str) {
     if http.is_none() {
         *http = HttpClient::new();
     }
-    let target = format!("{url}/api/quotas");
+    // Asked for itself, not for somebody who looks: two hosts would keep each other at work.
+    let target = format!("{url}/api/quotas?watcher=1");
     let Some(body) = http.as_mut().and_then(|c| c.get(&target, 4_000)) else {
         return;
     };
@@ -176,20 +177,37 @@ struct SharedAccount {
     updated_at: u64,
     error: Option<String>,
 }
-fn sanitized(value: &Value) -> Option<Value> {
-    let mut a: SharedAccount = serde_json::from_value(value.clone()).ok()?;
-    // Browsers relay "no error" as an empty string; rank it like a peer's null.
-    a.error = a.error.filter(|e| !e.is_empty());
+const PROVIDERS: [&str; 4] = ["codex", "claude", "google", "go"];
+
+fn parse_account(value: &Value) -> Result<SharedAccount, String> {
+    if !value.is_object() {
+        return Err("invalid quota account: not a JSON object".into());
+    }
+    let a: SharedAccount = serde_json::from_value(value.clone()).map_err(|e| format!("invalid quota account: {e}"))?;
+    if !PROVIDERS.contains(&a.provider.as_str()) {
+        return Err(format!("provider must be one of {}", PROVIDERS.join(", ")));
+    }
     if a.id.len() > 100
-        || !matches!(a.provider.as_str(), "codex" | "claude" | "google" | "go")
         || a.windows.len() > 32
         || a.banked_expiries.len() > 1000
         || a.windows
             .iter()
             .any(|w| w.label.len() > 100 || !w.remaining.is_finite() || !(0.0..=100.0).contains(&w.remaining))
     {
-        return None;
+        return Err("invalid quota account: a value is out of range".into());
     }
+    Ok(a)
+}
+
+/// Whether a dashboard can show the account. It refuses all of a host's for one that it cannot.
+pub fn check_account(value: &Value) -> Result<(), String> {
+    parse_account(value).map(drop)
+}
+
+fn sanitized(value: &Value) -> Option<Value> {
+    let mut a = parse_account(value).ok()?;
+    // Browsers relay "no error" as an empty string; rank it like a peer's null.
+    a.error = a.error.filter(|e| !e.is_empty());
     serde_json::to_value(a).ok()
 }
 fn usable(a: &Value, now: u64) -> bool {
@@ -203,7 +221,8 @@ fn better(new: &Value, old: &Value, now: u64) -> bool {
     let rank = |a: &Value| {
         (
             usable(a, now),
-            a["error"].is_null(),
+            // A reading that is kept after a failed refresh may still be the latest one.
+            usable(a, now) || a["error"].is_null(),
             a["updated_at"].as_u64().unwrap_or(0),
         )
     };

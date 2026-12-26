@@ -1,5 +1,5 @@
 // Real-time 16kHz PCM capture and bidirectional streaming client for Qwen3-ASR.
-import { api, errorMessage, headers, record } from './protocol';
+import { api, errorMessage, headers, isInvalid, isMissing, record } from './protocol';
 import type { TranscribeOptions, TranscribeResult, VoiceTarget } from './voice';
 
 const TARGET_SAMPLE_RATE = 16000;
@@ -11,9 +11,13 @@ const CHUNK_LIMIT_MS = 22_000;
 const FINISH_LIMIT_MS = 47_000;
 
 export interface VoiceStreamCallbacks {
+  /** The microphone is on: from now on what is said counts, also before a host is ready. */
+  onHearing?: () => void;
   onReady?: (host: string) => void;
   onPartial: (text: string, stableText: string) => void;
   onError?: (message: string) => void;
+  /** There is no microphone or no host, and nothing was or will be recognized. */
+  onFailed?: (error: unknown) => void;
 }
 
 export interface VoiceStreamHandle {
@@ -90,6 +94,7 @@ async function openRemoteStream(targets: readonly VoiceTarget[], opts: Transcrib
 }
 
 interface PcmCapture {
+  /** May be called again. */
   stop: () => void;
 }
 
@@ -98,8 +103,22 @@ async function startPcmCapture(onPcm: (pcm: Int16Array) => void): Promise<PcmCap
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
+  try {
+    return await listen(stream, onPcm);
+  } catch (e) {
+    for (const track of stream.getTracks()) track.stop();
+    throw e;
+  }
+}
+
+async function listen(stream: MediaStream, onPcm: (pcm: Int16Array) => void): Promise<PcmCapture> {
   const ctx = new AudioContext();
-  if (ctx.state === 'suspended') await ctx.resume();
+  if (ctx.state === 'suspended') {
+    await ctx.resume().catch((e: unknown) => {
+      void ctx.close().catch(() => {});
+      throw e;
+    });
+  }
   const source = ctx.createMediaStreamSource(stream);
   const processor = ctx.createScriptProcessor(4096, 1, 1);
   const sink = ctx.createGain();
@@ -124,7 +143,11 @@ async function startPcmCapture(onPcm: (pcm: Int16Array) => void): Promise<PcmCap
 }
 
 class StreamRunner {
-  private readonly opened: OpenedStream;
+  private opened: OpenedStream;
+  private readonly reopen: () => Promise<OpenedStream>;
+  /** What a server that has since forgotten the stream had recognized. */
+  private before = '';
+  private latest = '';
   private readonly callbacks: VoiceStreamCallbacks;
   private readonly queue: Int16Array[] = [];
   private queuedSamples = 0;
@@ -134,8 +157,14 @@ class StreamRunner {
   private timer: ReturnType<typeof setInterval> | undefined;
   private capture: PcmCapture;
 
-  constructor(opened: OpenedStream, capture: PcmCapture, callbacks: VoiceStreamCallbacks) {
+  constructor(
+    opened: OpenedStream,
+    reopen: () => Promise<OpenedStream>,
+    capture: PcmCapture,
+    callbacks: VoiceStreamCallbacks,
+  ) {
     this.opened = opened;
+    this.reopen = reopen;
     this.capture = capture;
     this.callbacks = callbacks;
     this.timer = setInterval(() => {
@@ -157,23 +186,35 @@ class StreamRunner {
     return int16ToBase64(merged);
   }
 
+  /** Hands sound to the server. One that has been started again does not know the stream, so it
+   * has not heard the sound either: that goes to a new stream. */
+  private async send(action: 'chunk' | 'finish', pcm: string, limit: number): Promise<Record<string, unknown>> {
+    const post = async (): Promise<Record<string, unknown>> => {
+      const body = JSON.stringify({ stream_id: this.opened.streamId, pcm_s16le_base64: pcm });
+      const path = `/api/transcribe/${action}`;
+      const res = record(await api(this.opened.target.url, path, { method: 'POST', headers, body }, limit));
+      this.latest = mergeStreamText(this.before, typeof res['text'] === 'string' ? res['text'] : '');
+      return res;
+    };
+    try {
+      return await post();
+    } catch (e: unknown) {
+      if (!isMissing(e)) throw e;
+      this.opened = await this.reopen();
+      this.before = this.latest;
+      return await post();
+    }
+  }
+
   private maybeFlush(): void {
     if (this.closed || this.inflight || this.queuedSamples < CHUNK_FLUSH_SAMPLES) return;
     const pcmB64 = this.drainBase64();
     if (!pcmB64) return;
-    const body = JSON.stringify({ stream_id: this.opened.streamId, pcm_s16le_base64: pcmB64 });
-    this.inflight = api(
-      this.opened.target.url,
-      '/api/transcribe/chunk',
-      { method: 'POST', headers, body },
-      CHUNK_LIMIT_MS,
-    )
-      .then((raw) => {
+    this.inflight = this.send('chunk', pcmB64, CHUNK_LIMIT_MS)
+      .then((res) => {
         if (this.closed) return;
-        const res = record(raw);
-        const text = typeof res['text'] === 'string' ? res['text'].trim() : '';
-        const stable = typeof res['stable_text'] === 'string' ? res['stable_text'].trim() : '';
-        this.callbacks.onPartial(text, stable);
+        const stable = typeof res['stable_text'] === 'string' ? res['stable_text'] : '';
+        this.callbacks.onPartial(this.latest, mergeStreamText(this.before, stable));
       })
       .catch((e: unknown) => {
         // Not sent again: the server may have heard it, and would then write it twice.
@@ -191,12 +232,13 @@ class StreamRunner {
     this.capture.stop();
     if (this.inflight) await this.inflight;
     const started = Date.now();
-    const body = JSON.stringify({ stream_id: this.opened.streamId, pcm_s16le_base64: this.drainBase64() });
-    const res = record(
-      await api(this.opened.target.url, '/api/transcribe/finish', { method: 'POST', headers, body }, FINISH_LIMIT_MS),
-    );
-    const text = typeof res['text'] === 'string' ? res['text'].trim() : '';
-    return { text, host: this.opened.target.name, elapsedMs: Date.now() - started, incomplete: this.incomplete };
+    await this.send('finish', this.drainBase64(), FINISH_LIMIT_MS);
+    return {
+      text: this.latest,
+      host: this.opened.target.name,
+      elapsedMs: Date.now() - started,
+      incomplete: this.incomplete,
+    };
   }
 
   cancel(): void {
@@ -209,33 +251,66 @@ class StreamRunner {
   }
 }
 
-export async function startVoiceStream(
-  targets: readonly VoiceTarget[],
+/** Listens at once and looks for a host meanwhile, so what is said first is not lost. */
+class Recording implements VoiceStreamHandle {
+  private readonly callbacks: VoiceStreamCallbacks;
+  private readonly early: Int16Array[] = [];
+  private readonly opening: Promise<StreamRunner>;
+  private runner: StreamRunner | null = null;
+  private capture: PcmCapture | null = null;
+  private canceled = false;
+
+  constructor(open: () => Promise<OpenedStream>, callbacks: VoiceStreamCallbacks) {
+    this.callbacks = callbacks;
+    this.opening = this.start(open);
+    this.opening.catch((e: unknown) => {
+      if (!this.canceled) callbacks.onFailed?.(e);
+    });
+  }
+
+  private async start(open: () => Promise<OpenedStream>): Promise<StreamRunner> {
+    const capture = await startPcmCapture((pcm) => {
+      if (this.runner) this.runner.push(pcm);
+      else this.early.push(pcm);
+    });
+    this.capture = capture;
+    try {
+      if (this.canceled) throw new DOMException('Recording cancelled', 'AbortError');
+      this.callbacks.onHearing?.();
+      const opened = await open();
+      return this.connect(new StreamRunner(opened, open, capture, this.callbacks), opened.target.name);
+    } catch (e: unknown) {
+      capture.stop();
+      throw e;
+    }
+  }
+
+  private connect(runner: StreamRunner, host: string): StreamRunner {
+    this.runner = runner;
+    if (this.canceled) runner.cancel();
+    else this.callbacks.onReady?.(host);
+    for (const chunk of this.early.splice(0, this.early.length)) runner.push(chunk);
+    return runner;
+  }
+
+  async finish(): Promise<TranscribeResult> {
+    this.capture?.stop();
+    return (await this.opening).finish();
+  }
+
+  cancel(): void {
+    this.canceled = true;
+    this.capture?.stop();
+    this.runner?.cancel();
+  }
+}
+
+export function startVoiceStream(
+  findTargets: () => Promise<readonly VoiceTarget[]>,
   opts: TranscribeOptions,
   callbacks: VoiceStreamCallbacks,
-): Promise<VoiceStreamHandle> {
-  let runner: StreamRunner | null = null;
-  const earlyBuffer: Int16Array[] = [];
-  const capture = await startPcmCapture((pcm) => {
-    if (runner) runner.push(pcm);
-    else earlyBuffer.push(pcm);
-  });
-  try {
-    const opened = await openRemoteStream(targets, opts);
-    callbacks.onReady?.(opened.target.name);
-    const active = new StreamRunner(opened, capture, callbacks);
-    runner = active;
-    for (const chunk of earlyBuffer.splice(0, earlyBuffer.length)) active.push(chunk);
-    return {
-      finish: () => active.finish(),
-      cancel: () => {
-        active.cancel();
-      },
-    };
-  } catch (e: unknown) {
-    capture.stop();
-    throw e;
-  }
+): VoiceStreamHandle {
+  return new Recording(async () => openRemoteStream(await findTargets(), opts), callbacks);
 }
 
 interface SpeakerSample {
@@ -398,18 +473,32 @@ export async function recordPcmSample(
   return concatInt16(chunks);
 }
 
+async function enrollOn(target: VoiceTarget, id: string, sample: object): Promise<unknown> {
+  const send = (body: object): Promise<unknown> =>
+    api(target.url, '/api/transcribe/speaker/enroll', { method: 'POST', headers, body: JSON.stringify(body) });
+  try {
+    return await send({ id, ...sample });
+  } catch (e: unknown) {
+    // A host of an earlier version refuses the name, and gives one itself.
+    if (isInvalid(e)) return send(sample);
+    throw e;
+  }
+}
+
 export async function enrollSpeakerSample(
   targets: readonly VoiceTarget[],
   pcm: Int16Array,
   label = '',
 ): Promise<EnrollResult> {
   if (targets.length === 0) throw new Error('No voice host available');
-  const body = JSON.stringify({ pcm_s16le_base64: int16ToBase64(pcm), label: label.trim() });
+  // One id for all hosts, by which it is renamed and deleted.
+  const id = `sample_${Math.floor(Date.now() / 1000)}`;
+  const sample = { pcm_s16le_base64: int16ToBase64(pcm), label: label.trim() };
   let lastResult: EnrollResult | null = null;
   let lastErr = 'Enrollment failed';
   for (const target of targets) {
     try {
-      const res = record(await api(target.url, '/api/transcribe/speaker/enroll', { method: 'POST', headers, body }));
+      const res = record(await enrollOn(target, id, sample));
       lastResult = {
         samples: typeof res['samples'] === 'number' ? res['samples'] : 0,
         simBefore: typeof res['similarity_before'] === 'number' ? res['similarity_before'] : null,

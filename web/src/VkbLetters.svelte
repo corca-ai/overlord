@@ -13,7 +13,7 @@
     charHandlers: CharHandlers;
     disabled: boolean;
     nubHudOpen?: boolean;
-    onarrow: (dir: Direction) => void;
+    onarrow: (dir: Direction) => unknown;
     shiftKey: Snippet;
     bsKey: Snippet;
   }

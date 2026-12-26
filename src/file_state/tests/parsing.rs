@@ -351,3 +351,24 @@ fn a_forked_rollout_keeps_its_own_identity_not_its_parents() {
     }
     assert_eq!(pi.session_id.as_deref(), Some("own"));
 }
+
+#[test]
+fn times_are_read_as_the_system_reads_them() {
+    for days in (0..60_000).step_by(7) {
+        let secs = days * 86_400 + days * 7919 % 86_400;
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        // SAFETY: both pointers are to live values of the right type.
+        unsafe { libc::gmtime_r(&secs, &mut tm) };
+        let date = format!("{}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+        let text = format!("{date}T{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec);
+        assert_eq!(crate::fs_util::parse_utc_iso_secs(&text), Some(secs), "{text}");
+    }
+    for wrong in [
+        "2026-13-01T00:00:00",
+        "2026-01-01 00:00:00",
+        "2026-01-01T24:00:00",
+        "é026-1-01T00:00:0",
+    ] {
+        assert_eq!(crate::fs_util::parse_utc_iso_secs(wrong), None, "{wrong}");
+    }
+}

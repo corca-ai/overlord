@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { repeater } from './key-repeat';
   import { POPUP_DELAY_MS } from './VkbKey.svelte';
 
   interface Props {
     disabled: boolean;
     extraClass?: string;
     resetEpoch?: number;
-    onbackspace: () => void;
+    onbackspace: () => unknown;
     onpopchange?: (open: boolean) => void;
   }
 
@@ -21,6 +22,7 @@
   }
 
   let { disabled, extraClass = 'vkb-bs', resetEpoch = 0, onbackspace, onpopchange }: Props = $props();
+  const repeat = repeater();
 
   let bsActive = $state(false);
   let bsPop = $state(false);
@@ -81,10 +83,10 @@
     repeatDelay = setTimeout(() => {
       if (!bsContact || bsContact.cancelled || disabled) return;
       bsContact.repeated = true;
-      onbackspace();
+      repeat(onbackspace);
       repeatTick = setInterval(() => {
         if (!bsContact || bsContact.cancelled || disabled) { stopRepeat(); return; }
-        onbackspace();
+        repeat(onbackspace);
       }, 55);
     }, 320);
   }

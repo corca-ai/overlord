@@ -5,6 +5,7 @@ mod activity;
 mod checkpoint;
 mod claude_session;
 mod codex;
+mod earlier;
 pub(crate) mod links;
 mod log;
 mod parse;

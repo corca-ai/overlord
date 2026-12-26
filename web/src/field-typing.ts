@@ -21,6 +21,18 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
 const ALIASES: Readonly<Record<string, string>> = { 'C-a': 'Home', 'C-e': 'End', 'C-h': 'BSpace', 'C-m': 'Enter' };
 const ALT_BACKSPACE = '\x1b\x7f';
 
+/** Alt is an escape character before the key, which only a terminal takes. In text it would
+ *  stay as a control character nobody sees. */
+export function typeWithoutAlt(
+  to: { text: (value: string, ime?: boolean) => void; key: (name: string) => void },
+  value: string,
+  ime?: boolean,
+): void {
+  if (!value.startsWith('\x1b')) to.text(value, ime);
+  else if (value === ALT_BACKSPACE) to.key('C-w');
+  else if (value === '\x1b\r') to.key('Enter');
+}
+
 function keyEvent(name: string): KeyboardEvent {
   const ctrlKey = name.startsWith('C-'),
     shiftKey = name.startsWith('S-') || name === 'BTab',
@@ -248,9 +260,10 @@ class FieldWatcher {
     if (this.current && document.activeElement !== this.current.node) this.end();
   }
 
-  // The event can come while the page is taking the field away, when nothing may be changed yet.
+  // The event can come while the page is taking the field away, when nothing may be changed yet,
+  // and in the middle of a tap on a button, which must not move before the tap is over.
   private readonly left = (): void => {
-    queueMicrotask(() => {
+    setTimeout(() => {
       this.settle();
     });
   };

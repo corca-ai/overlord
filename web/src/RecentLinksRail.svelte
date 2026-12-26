@@ -16,6 +16,7 @@
     mergeRailLinks,
     savePinnedLinks,
     togglePinnedLink,
+    watchPinnedLinks,
     type RailLink,
   } from './recent-links';
 
@@ -121,8 +122,16 @@
     timers.clear();
   });
 
+  // Terminals of one folder share their pins, and several of them are kept open.
+  $effect(() => {
+    const scope = scopeKey;
+    return watchPinnedLinks(() => {
+      pinnedLinks = loadPinnedLinks(scope);
+    });
+  });
+
   function togglePin(item: RecentLink): void {
-    const next = togglePinnedLink(pinnedLinks, item);
+    const next = togglePinnedLink(scopeKey ? loadPinnedLinks(scopeKey) : pinnedLinks, item);
     pinnedLinks = next;
     savePinnedLinks(scopeKey, next);
   }

@@ -44,6 +44,7 @@ PRE_ROLL_SAMPLES = 4000  # 0.25s pre-roll so the first syllable is never clipped
 SPEECH_RMS_THRESHOLD = 0.008
 SPEECH_PEAK_THRESHOLD = 0.035
 MAX_TRAILING_SILENT_CHUNKS = 1
+SAMPLE_ID = re.compile(r"sample_\d{1,12}")
 SPEAKER_VERIFY_SAMPLES = 16000  # 1.0s minimum for reliable streaming ECAPA check
 SPEAKER_WINDOW_SAMPLES = 24000  # 1.5s sliding window
 SPEAKER_MIN_FINISH_SAMPLES = 4800  # 0.3s minimum for short single-word finish check
@@ -177,7 +178,7 @@ class SpeakerVerifier:
         }
 
     def sample_wav_bytes(self, sample_id: str) -> bytes:
-        if not re.fullmatch(r"sample_\d{1,4}", sample_id):
+        if not SAMPLE_ID.fullmatch(sample_id):
             raise ValueError("invalid sample id")
         path = self.enroll_dir / f"{sample_id}.npy"
         if not path.exists():
@@ -206,7 +207,7 @@ class SpeakerVerifier:
             self.reference = new_ref
         return new_ref
 
-    def enroll(self, pcm: np.ndarray, label: str = "") -> dict:
+    def enroll(self, pcm: np.ndarray, label: str = "", wanted_id: object = None) -> dict:
         if pcm.size < SAMPLE_RATE * 1.5:
             raise ValueError("sample too short (need at least 1.5 seconds of audio)")
         if not has_speech_energy(pcm):
@@ -217,6 +218,9 @@ class SpeakerVerifier:
         existing = self.sample_paths()
         next_idx = (int(existing[-1].stem.split("_")[1]) + 1) if existing else 0
         sample_id = f"sample_{next_idx:02d}"
+        # The same recording goes by one name on every host, or deleting it would hit others.
+        if isinstance(wanted_id, str) and SAMPLE_ID.fullmatch(wanted_id):
+            sample_id = wanted_id
         sample_path = self.enroll_dir / f"{sample_id}.npy"
         np.save(sample_path, np.asarray(pcm, dtype=np.float32))
         clean_label = label.strip()[:64]
@@ -236,7 +240,7 @@ class SpeakerVerifier:
         }
 
     def rename(self, sample_id: str, label: str) -> dict:
-        if not re.fullmatch(r"sample_\d{1,4}", sample_id):
+        if not SAMPLE_ID.fullmatch(sample_id):
             raise ValueError("invalid sample id")
         if not (self.enroll_dir / f"{sample_id}.npy").exists():
             raise KeyError("sample not found")
@@ -250,7 +254,7 @@ class SpeakerVerifier:
         return self.status()
 
     def delete(self, sample_id: str) -> dict:
-        if not re.fullmatch(r"sample_\d{1,4}", sample_id):
+        if not SAMPLE_ID.fullmatch(sample_id):
             raise ValueError("invalid sample id")
         path = self.enroll_dir / f"{sample_id}.npy"
         if not path.exists():
@@ -311,19 +315,26 @@ def normalize_context(raw: object) -> str:
     return raw.strip()[:2000] if isinstance(raw, str) else ""
 
 
+def context_pieces(text: str) -> list[str]:
+    pieces = (piece.strip().rstrip(".。!?…").lower() for piece in re.split(r"[,\n]", text))
+    return [piece for piece in pieces if piece]
+
+
 def strip_context_echo(text: str, context: str) -> str:
     """Remove verbatim multi-term context prompt echoes that Qwen3-ASR can emit on silence."""
     clean = text.strip()
     ctx = context.strip()
     if not clean or not ctx or "," not in ctx:
         return clean
-    terms = [t.strip() for t in ctx.split(",") if t.strip()]
+    terms = context_pieces(ctx)
     if len(terms) < 2:
         return clean
-    anchor = f"{terms[0]}, {terms[1]}"
-    idx = clean.lower().find(anchor.lower())
-    if idx != -1:
-        return clean[:idx].strip()
+    anchor = re.escape(terms[0]) + r",\s*" + re.escape(terms[1])
+    for found in re.finditer(anchor, clean, re.IGNORECASE):
+        # Somebody may say the terms too: it is an echo when nothing else follows.
+        *whole, last = context_pieces(clean[found.start() :])
+        if all(piece in terms for piece in whole) and any(term.startswith(last) for term in terms):
+            return clean[: found.start()].strip()
     return clean
 
 
@@ -432,7 +443,7 @@ def stream_chunk(body: dict) -> dict:
                 entry["pre_roll"] = np.array([], dtype=np.float32)
             if verifier.enabled() and (not entry["speaker_ok"] or resumed):
                 entry["speaker_ok"] = False
-                entry["speaker_buf"] = np.concatenate([entry["speaker_buf"], pcm])[-SPEAKER_WINDOW_SAMPLES * 2 :]
+                entry["speaker_buf"] = np.concatenate([entry["speaker_buf"], pcm])
                 if entry["speaker_buf"].size >= SPEAKER_VERIFY_SAMPLES:
                     verify_window = entry["speaker_buf"][-SPEAKER_WINDOW_SAMPLES:].copy()
             else:
@@ -527,7 +538,7 @@ def stream_cancel(body: dict) -> dict:
 def speaker_enroll(body: dict) -> dict:
     pcm = decode_pcm_s16le(body.get("pcm_s16le_base64"))
     label = body.get("label") if isinstance(body.get("label"), str) else ""
-    return get_verifier().enroll(pcm, label=label)
+    return get_verifier().enroll(pcm, label=label, wanted_id=body.get("id"))
 
 
 def speaker_rename(body: dict) -> dict:

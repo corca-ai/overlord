@@ -36,6 +36,8 @@ const divider = (line: string): boolean =>
     .replace(/\|$/, '')
     .split('|')
     .every((cell) => /^:?-+:?$/.test(cell.trim()));
+const startsTable = (lines: readonly string[], i: number): boolean =>
+  lines[i]!.includes('|') && (lines[i + 1] ?? '').includes('-') && divider(lines[i + 1]!);
 const indent = (line: string): number => /^\s*/.exec(line)![0].replace(/\t/g, '    ').length;
 /** The cells of a table row; a pipe inside code or escaped is not a separator. */
 function cells(line: string): string[] {
@@ -98,10 +100,11 @@ function skipHtmlComment(lines: readonly string[], start: number): number {
 function readMathBlock(
   lines: readonly string[],
   start: number,
-  rest: string,
-  closeToken: '$$' | '\\]',
-): { block: Block; next: number } {
+  [rest, closeToken]: readonly [string, '$$' | '\\]'],
+  budget: Budget,
+): { block: Block; next: number } | null {
   const trimmed = rest.trim();
+  if (trimmed.includes(closeToken) && !trimmed.endsWith(closeToken)) return null;
   if (trimmed.endsWith(closeToken) && trimmed.length > closeToken.length) {
     return { block: { t: 'math', v: trimmed.slice(0, -closeToken.length).trim() }, next: start + 1 };
   }
@@ -109,15 +112,14 @@ function readMathBlock(
   let i = start + 1;
   for (; i < lines.length; i++) {
     const cur = lines[i]!;
-    if (cur.trim() === closeToken) return { block: { t: 'math', v: body.join('\n').trim() }, next: i + 1 };
+    budget.spend(cur.length + 1);
     if (cur.trimEnd().endsWith(closeToken)) {
-      const before = cur.trimEnd().slice(0, -closeToken.length).trimEnd();
-      if (before) body.push(before);
+      body.push(cur.trimEnd().slice(0, -closeToken.length));
       return { block: { t: 'math', v: body.join('\n').trim() }, next: i + 1 };
     }
     body.push(cur);
   }
-  return { block: { t: 'math', v: body.join('\n').trim() }, next: i };
+  return null; // never closed: the text it is, not a formula of all that follows
 }
 
 function readFenceBlock(
@@ -227,6 +229,10 @@ function readTableBlock(
     next: i,
   };
 }
+function continuesParagraph(lines: readonly string[], i: number): boolean {
+  const line = lines[i] ?? '';
+  return line.trim() !== '' && !startsBlock(line) && !UNDERLINE.test(line) && !startsTable(lines, i);
+}
 function readParagraphOrSetext(
   lines: readonly string[],
   start: number,
@@ -237,8 +243,7 @@ function readParagraphOrSetext(
   const line = lines[start]!,
     body = [line];
   let i = start + 1;
-  for (; i < lines.length && lines[i]!.trim() && !startsBlock(lines[i]!) && !UNDERLINE.test(lines[i]!); i++)
-    body.push(lines[i]!);
+  for (; continuesParagraph(lines, i); i++) body.push(lines[i]!);
   // "Title" over a row of = or - is a heading too.
   const under = UNDERLINE.exec(lines[i] ?? '');
   if (under && body.length === 1) {
@@ -261,10 +266,12 @@ function parseBlockAt(
   const line = lines[i]!;
   const fence = FENCE.exec(line);
   if (fence) return readFenceBlock(lines, i, fence);
-  const dollarMath = MATH_DOLLAR.exec(line);
-  if (dollarMath) return readMathBlock(lines, i, dollarMath[1]!, '$$');
-  const bracketMath = MATH_BRACKET.exec(line);
-  if (bracketMath) return readMathBlock(lines, i, bracketMath[1]!, '\\]');
+  const dollarMath = MATH_DOLLAR.exec(line),
+    bracketMath = MATH_BRACKET.exec(line);
+  const math =
+    (dollarMath && readMathBlock(lines, i, [dollarMath[1]!, '$$'], budget)) ??
+    (bracketMath && readMathBlock(lines, i, [bracketMath[1]!, '\\]'], budget));
+  if (math) return math;
   const heading = HEADING.exec(line);
   if (heading)
     return {
@@ -275,7 +282,7 @@ function parseBlockAt(
   if (QUOTE.test(line)) return readQuoteBlock(lines, i, budget, depth);
   const first = ITEM.exec(line);
   if (first) return readListBlock(lines, i, first, { budget, depth });
-  if (line.includes('|') && divider(lines[i + 1] ?? '')) return readTableBlock(lines, i, budget, depth);
+  if (startsTable(lines, i)) return readTableBlock(lines, i, budget, depth);
   return readParagraphOrSetext(lines, i, budget, depth);
 }
 function parseBlocks(lines: readonly string[], budget: Budget, depth: number): Block[] {

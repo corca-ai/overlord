@@ -1,12 +1,14 @@
 use super::checkpoint::Checkpoint;
 use super::claude_session::claude;
 use super::codex::{
-    CodexTitleTrack, Served, apply_served, codex_log, is_current_thread, reconcile_codex_title_state, title_thread,
+    CodexTitleTrack, Served, apply_action_required, apply_served, codex_log, is_current_thread,
+    reconcile_codex_title_state, title_thread,
 };
 use super::log::Log;
 use super::sessions::{
     PiBridge, active_activity, claude_between_turns, claude_task, collect_codex_daemon_files,
-    collect_direct_open_files, find_claude_project_log, home, is_valid_claude_session_id, pi_request, pi_transcript,
+    collect_direct_open_files, end_orphaned_turn, find_claude_project_log, home, is_valid_claude_session_id,
+    pi_request, pi_transcript,
 };
 use super::watch::{STATE, STATE_LOG, TRANSCRIPT, Watched};
 use super::{CHECKPOINT_VERSION, KEEP_UNUSED, Observation, SAVE_EVERY, State, subagents};
@@ -34,6 +36,8 @@ pub struct Tracker {
     pi_paths: HashMap<String, PathBuf>,
     codex_titles: HashMap<i32, CodexTitleTrack>,
     codex_served: HashMap<i32, Served>,
+    /// Since when a title has shown an approval prompt.
+    codex_asked: HashMap<i32, u64>,
     agy: crate::agy::Tracker,
     /// Where checkpoints are kept; `None` keeps nothing between runs.
     store: Option<PathBuf>,
@@ -309,11 +313,15 @@ impl Tracker {
             .count()
             == 1;
         let found = codex_log(&self.logs, cwd, exact, title, unique);
-        let mut state = found.and_then(|(_, log)| log.state.clone());
-        if let Some(state) = &mut state {
-            state.approx = !found.is_some_and(|(path, _)| is_current_thread(path, exact, title));
+        let mut state = found.and_then(|(path, log)| {
+            let mut state = log.state.clone()?;
+            state.approx = !is_current_thread(path, exact, title);
+            end_orphaned_turn(&mut state, log, *pid);
+            Some(state)
+        });
+        if !apply_action_required(&mut self.codex_asked, *pid, title, &mut state) {
+            reconcile_codex_title_state(&mut self.codex_titles, *pid, title, found, &mut state);
         }
-        reconcile_codex_title_state(&mut self.codex_titles, *pid, title, found, &mut state);
         let thread = found.and_then(|(_, log)| log.session_id.as_deref());
         ask_codex(&mut self.codex_served, *pid, title, thread, &mut state);
         let log = found.map(|(_, l)| l);
@@ -358,7 +366,7 @@ impl Tracker {
     }
 
     fn build_other_observation(
-        agent: Agent,
+        (pid, agent): (i32, Agent),
         matched: MatchedLog<'_>,
         exact: Option<&HashSet<PathBuf>>,
         bridge: Option<&PiBridge>,
@@ -369,6 +377,7 @@ impl Tracker {
             _ => log.state.clone(),
         };
         if let Some(state) = &mut state {
+            end_orphaned_turn(state, log, pid);
             state.approx = !linked && !exact.is_some_and(|s| s.contains(path));
         }
         let latest_response = bridge
@@ -378,8 +387,8 @@ impl Tracker {
         let pending_questions = log.questions.count();
         Observation {
             activity: active_activity(Some(log), state.as_ref(), pending_questions),
+            task: claude_task(Some(log), state.as_ref()),
             state,
-            task: log.task.clone(),
             pending_questions,
             latest_request: bridge.map_or_else(|| log.latest_request.clone(), |b| b.request.clone()),
             latest_response,
@@ -394,7 +403,7 @@ impl Tracker {
         exact: Option<&HashSet<PathBuf>>,
         bridge: Option<&PiBridge>,
     ) -> Observation {
-        let (_, agent, cwd, _) = pane;
+        let (pid, agent, cwd, _) = pane;
         let bridge_id = bridge.and_then(|b| b.session_id.as_deref());
         let unique_pane = agents.iter().filter(|(_, a, c, _)| a == agent && c == cwd).count() == 1;
         let fallback = || Observation {
@@ -407,7 +416,7 @@ impl Tracker {
         if exact.is_none_or(HashSet::is_empty) && !matched.linked && (!unique_pane || *agent != Agent::Codex) {
             return fallback();
         }
-        Self::build_other_observation(*agent, matched, exact, bridge)
+        Self::build_other_observation((*pid, *agent), matched, exact, bridge)
     }
 
     fn retain_active(&mut self, agents: &[(i32, Agent, String, String)]) {
@@ -420,6 +429,7 @@ impl Tracker {
         let is_codex = |pid: &i32| agents.iter().any(|(p, a, _, _)| p == pid && *a == Agent::Codex);
         self.codex_titles.retain(|pid, _| is_codex(pid));
         self.codex_served.retain(|pid, _| is_codex(pid));
+        self.codex_asked.retain(|pid, _| is_codex(pid));
     }
 
     /// The files whose change may change what the next scan of these panes finds.
@@ -433,14 +443,12 @@ impl Tracker {
             })
             .collect();
         files.extend(self.claude_jobs.iter().map(|path| (path.clone(), STATE)));
+        let claude: HashSet<_> = self.claude_paths.values().collect();
         // Also a session that starts.
         files.push((sessions, STATE));
-        files.extend(self.logs.iter().map(|(path, log)| {
-            let gap = if log.agent == Some(Agent::Claude) {
-                TRANSCRIPT
-            } else {
-                STATE_LOG
-            };
+        let shown = self.logs.iter().filter(|(_, log)| !log.is_subagent());
+        files.extend(shown.map(|(path, _)| {
+            let gap = if claude.contains(path) { TRANSCRIPT } else { STATE_LOG };
             (path.clone(), gap)
         }));
         files.extend(self.agy.watched().map(|path| (path, STATE_LOG)));

@@ -103,6 +103,13 @@
   }
   onDestroy(() => { destroyed = true; stopScroll(); clearTimeout(hold); clearTimeout(peekTimer); });
   $effect(() => { if (!rail) clearPeek(); else revealed = null; });
+  // Nothing stays open for a row or a host that is gone: it would hold up every drag.
+  $effect(() => {
+    const shown = new Set([...rows.map(id), ...peers.map((p) => p.name)]);
+    if (revealed !== null && !shown.has(revealed)) revealed = null;
+    if (railPeek && !shown.has(railPeek.key)) clearPeek();
+    if (phase === 'armed' && source && !shown.has(id(source))) { source = null; phase = 'idle'; }
+  });
   $effect(() => { if (!railPeek) return; const onScroll = (): void => { if (!peekContact) railPeek = null; }; document.addEventListener('scroll', onScroll, { capture: true, passive: true }); return () => { document.removeEventListener('scroll', onScroll, true); }; });
   $effect(() => {
     if (phase !== 'dragging' && phase !== 'settling') return;

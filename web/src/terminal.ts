@@ -1,13 +1,14 @@
 // Ghostty owns VT/SGR, Unicode, wrapping and glyph rendering. This is only a
 // snapshot/viewport adapter; native keyboard/IME input lives in terminal-input.ts.
-import { Ghostty, CanvasRenderer } from 'ghostty-web';
-import type { GhosttyCell, GhosttyTerminal } from 'ghostty-web';
+import { CanvasRenderer } from 'ghostty-web';
+import type { Ghostty, GhosttyCell, GhosttyTerminal } from 'ghostty-web';
+import { fontReady, loadEngine } from './terminal-engine';
+import { BoxPadding } from './box-padding';
 import type { Cell, Size, Snapshot } from './protocol';
 import { findLinks, hyperlinkRows, hyperlinkSpans, linkAt } from './links';
 import type { Link, LinkSpan, ScreenRow } from './links';
 import type { Grid } from './selection';
 import {
-  FONT,
   FONT_STACK,
   canReusePainted,
   changedStrips,
@@ -29,17 +30,7 @@ import {
 import { paintedCells, preeditColors, rendererTheme, terminalConfig, type TerminalTheme } from './terminal-palette';
 import { onTerminalTheme, terminalTheme } from './theme';
 export { strip };
-const fontReady = Promise.all(
-  [
-    ...['400', '700'].map((weight) => document.fonts.load(`${weight} 14px "${FONT}"`)),
-    document.fonts.load('400 14px "Noto Sans Symbols 2"', '⏵⏺'),
-  ].map((request) =>
-    request.catch((e: unknown) => {
-      console.warn('Terminal font unavailable; using fallback', e);
-    }),
-  ),
-);
-const [engine] = await Promise.all([Ghostty.load(), fontReady]);
+const [engine] = await Promise.all([loadEngine(), fontReady]);
 const within = (n: number, count: number): number => Math.max(0, Math.min(count - 1, n));
 interface ViewInit {
   fontSize?: number;
@@ -79,7 +70,7 @@ export class SnapshotView {
   private cols = 0;
   private physical: Snapshot | null = null;
   private focused = true;
-  private pad = { left: 0, right: 0, top: 0, bottom: 0, w: -1, h: -1 };
+  private readonly pad: BoxPadding;
   private lastRootW = '';
   private lastRootH = '';
   private lastTransform = '';
@@ -95,7 +86,7 @@ export class SnapshotView {
     this.renderer.setTheme(rendererTheme(theme));
     this.buffer?.free();
     this.buffer = null;
-    if (!this.physical) return;
+    if (!this.physical || !this.canvas.width) return;
     this.writeSnapshot(this.physical, this.lastCols, this.lastReflow);
     this.painted = null;
     this.draw();
@@ -110,26 +101,13 @@ export class SnapshotView {
   // A hidden page may lose its canvas backing store; never trust it afterwards.
   private readonly invalidate = (): void => {
     this.painted = null;
-    this.pad.w = -1;
+    this.pad.forget();
   };
   private readonly restored = (): void => {
     this.painted = null;
-    this.pad.w = -1;
+    this.pad.forget();
     this.draw();
   };
-  private padding(): { left: number; right: number; top: number; bottom: number } {
-    const { box, pad } = this;
-    if (pad.w !== box.clientWidth || pad.h !== box.clientHeight) {
-      const css = getComputedStyle(box);
-      pad.left = parseFloat(css.paddingLeft) || 0;
-      pad.right = parseFloat(css.paddingRight) || 0;
-      pad.top = parseFloat(css.paddingTop) || 0;
-      pad.bottom = parseFloat(css.paddingBottom) || 0;
-      pad.w = box.clientWidth;
-      pad.h = box.clientHeight;
-    }
-    return pad;
-  }
   constructor(
     ghostty: Ghostty,
     dom: { box: HTMLElement; root: HTMLElement; canvas: HTMLCanvasElement },
@@ -137,6 +115,7 @@ export class SnapshotView {
   ) {
     this.ghostty = ghostty;
     this.box = dom.box;
+    this.pad = new BoxPadding(dom.box);
     this.root = dom.root;
     this.canvas = dom.canvas;
     if (init?.fontSize !== undefined) this.fontSize = Math.round(Math.max(9, Math.min(22, init.fontSize)));
@@ -180,7 +159,7 @@ export class SnapshotView {
     this.draw();
   }
   viewport(): Size & { scale: number } {
-    const pad = this.padding(),
+    const pad = this.pad.read(),
       m = this.renderer.getMetrics();
     const width = Math.max(1, this.box.clientWidth - pad.left - pad.right);
     const height = this.box.clientHeight - pad.top - pad.bottom;
@@ -245,7 +224,8 @@ export class SnapshotView {
     // Full reset (RIS) clears SGR, hyperlinks, scroll regions, and screen state when reusing
     // the WASM buffer; disable DECAWM on physical grids so width mismatches never shift rows.
     const autowrap = reflow ? '\x1b[?7h' : '\x1b[?7l';
-    buffer.write('\x1bc' + autowrap + '\x1b[?25l' + payload);
+    // Mode 2027 counts the cells of an emoji of several characters the way tmux does.
+    buffer.write('\x1bc\x1b[?2027h' + autowrap + '\x1b[?25l' + payload);
     // getCursor() calls render_state_update() inside ghostty-web, which must run before getViewport().
     const cursorY = buffer.getCursor().y;
     this.rows = reflow ? cursorY + 1 : rows;
@@ -277,7 +257,7 @@ export class SnapshotView {
     this.scale = viewport.scale;
     const width = metrics.width * this.scale,
       height = metrics.height * this.scale;
-    const pad = this.padding();
+    const pad = this.pad.read();
     const available = box.clientWidth - pad.left - pad.right;
     const cols = wrap ? (fit ? viewport.cols : Math.max(10, Math.floor(available / width))) : snapshot.width;
     const reflow = wrap && snapshot.width !== cols;
@@ -421,7 +401,7 @@ export class SnapshotView {
   }
   private computeDrawWindow(width: number, height: number): DrawWindow | null {
     const { box } = this;
-    const pad = this.padding();
+    const pad = this.pad.read();
     const x = Math.max(0, Math.floor((box.scrollLeft - pad.left) / width) - 1);
     const y = Math.max(0, Math.floor((box.scrollTop - pad.top) / height) - 1);
     const cols = Math.min(this.cols - x, Math.ceil(box.clientWidth / width) + 3);
@@ -497,28 +477,34 @@ export class SnapshotView {
     else paint(0, win.rows - 1);
     this.painted = next;
   }
+  /** Gives back what a terminal nobody sees need not hold. The next `render` makes it again. */
+  release(): void {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.buffer?.free();
+    this.buffer = null;
+    this.painted = null;
+    this.found = null;
+    this.poolA.cells = [];
+    this.poolB.cells = [];
+    this.cells = [];
+    this.canvas.width = this.canvas.height = 0;
+    if (this.overlay) this.overlay.width = this.overlay.height = 0;
+  }
   dispose(): void {
     this.stopTheme();
-    cancelAnimationFrame(this.frame);
+    this.release();
     this.box.removeEventListener('scroll', this.scroll);
     document.removeEventListener('visibilitychange', this.invalidate);
     window.removeEventListener('pageshow', this.invalidate);
     this.canvas.removeEventListener('contextlost', this.invalidate);
     this.canvas.removeEventListener('contextrestored', this.restored);
     document.fonts.removeEventListener('loadingdone', this.restored);
-    this.buffer?.free();
-    this.buffer = null;
-    this.bufCols = 0;
-    this.bufRows = 0;
-    this.cells = [];
     this.graphemes = new Map();
-    this.painted = null;
     this.physical = null;
-    this.found = null;
     this.overlay?.remove();
     this.overlay = null;
     this.renderer.dispose();
-    this.canvas.width = this.canvas.height = 0;
     this.root.style.width = this.root.style.height = '';
   }
 }

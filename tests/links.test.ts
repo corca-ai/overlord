@@ -494,6 +494,24 @@ test('spaced paths keep their complete name, without borrowing surrounding prose
   // A web URL still owns its path, including a URL inside quotes.
   assert.deepEqual(paths(120, '"https://example.com/a.png" and "https://example.com/My Docs/b.png"'), []);
   assert.deepEqual(paths(120, 'https://example.com/foo and local.png'), ['local.png']);
+  // Words between two paths are not a part of one, nor is a command.
+  assert.deepEqual(paths(120, 'Updated src/lib and src/main.rs; see docs/ and README.md'), [
+    'src/main.rs',
+    'README.md',
+  ]);
+  assert.deepEqual(paths(120, 'Run `cat src/main.rs` or `npx tsx scripts/a.ts x/b.ts`'), [
+    'src/main.rs',
+    'scripts/a.ts',
+    'x/b.ts',
+  ]);
+  assert.deepEqual(paths(120, 'app/[id]/page.tsx docs/보고서(최종).md (src/a.ts) f(b.ts) [c.md](d/e.md)'), [
+    'app/[id]/page.tsx',
+    'docs/보고서(최종).md',
+    'src/a.ts',
+    'b.ts',
+    'c.md',
+    'd/e.md',
+  ]);
   // Quoted names have explicit boundaries; never fall back to a supported suffix.
   assert.deepEqual(paths(120, '"My Docs/a.png.exe" "not a path" "My Docs/plan.md.bak"'), []);
 });
@@ -556,4 +574,12 @@ test('recent links use the same Unicode host boundaries as the browser', () => {
     if (/\p{Cn}/u.test(ch)) continue;
     if (Boolean(excluded[cp]) === /[\p{L}\p{Nd}\p{M}]/u.test(ch)) assert.fail(cp.toString(16));
   }
+});
+
+test('a tag before a name, and words of a name, are told from the text around a path', () => {
+  assert.deepEqual(paths(120, '[main]README.md'), ['README.md']);
+  assert.deepEqual(paths(120, '`code review.md`'), ['code review.md']);
+  assert.deepEqual(paths(120, '~/Terms and Conditions.pdf'), ['~/Terms and Conditions.pdf']);
+  assert.deepEqual(paths(120, '/usr/bin and docs/plan.md'), ['docs/plan.md']);
+  assert.deepEqual(paths(120, '`cat "my notes.md" docs/a.md`'), ['my notes.md', 'docs/a.md']);
 });

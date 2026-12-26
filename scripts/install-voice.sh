@@ -82,5 +82,11 @@ cat > "$PLIST" <<EOF
 EOF
 
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-launchctl bootstrap "$DOMAIN" "$PLIST"
+# Unloading may still be under way when loading is first tried.
+tries=0
+until launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 40 ] || { echo "cannot load $PLIST" >&2; exit 1; }
+  sleep 0.25
+done
 echo "overlord voice server installed ($MODEL on http://$LISTEN)"

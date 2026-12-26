@@ -5,6 +5,7 @@ import {
   formatRelativeAge,
   formatResetFull,
   paceLabel,
+  quotaRows,
   type QuotaAccount,
   type Quotas,
 } from '../web/src/quotas';
@@ -41,4 +42,27 @@ test('paceLabel, formatRelativeAge, and formatResetFull format quota details', (
   assert.equal(formatResetFull(Math.floor(NOW / 1000) + 50 * 3600, NOW), 'in 2d 2h');
   assert.equal(formatResetFull(Math.floor(NOW / 1000) - 10, NOW), 'expired');
   assert.equal(formatResetFull(null, NOW), 'reset unknown');
+});
+
+test('an account that is no longer used does not hide one that is', () => {
+  const at = (id: string, updatedAt: number): QuotaAccount => ({ ...acct, id, updatedAt });
+  const old = { ...at('codex:a', NOW - 30 * 86_400_000), windows: [{ label: '5h', remaining: 1, resetsAt: 1 }] };
+  const accounts = [old, at('codex:c', NOW), at('codex:b', NOW - 1)];
+  const rows = quotaRows([{ accounts, sharedAccounts: [], updatedAt: NOW }], NOW).filter((r) =>
+    r.key.startsWith('codex'),
+  );
+  assert.deepEqual(
+    rows.map((r) => r.account?.id),
+    ['codex:b', 'codex:c'],
+  );
+});
+
+test('the latest reading counts, though a refresh failed since', () => {
+  const read = (remaining: number, updatedAt: number, error = ''): Quotas => ({
+    accounts: [{ ...acct, updatedAt, error, windows: [{ ...acct.windows[0]!, remaining }] }],
+    sharedAccounts: [],
+    updatedAt,
+  });
+  const rows = quotaRows([read(90, NOW - 2 * 86_400_000), read(20, NOW - 600_000, 'usage unavailable')], NOW);
+  assert.equal(rows.find((r) => r.account)?.account?.windows[0]?.remaining, 20);
 });

@@ -11,9 +11,12 @@ import {
 import {
   concatInt16,
   downsampleTo16k,
+  enrollSpeakerSample,
   int16ToBase64,
   mergeStreamText,
   startVoiceStream,
+  type VoiceStreamCallbacks,
+  type VoiceStreamHandle,
 } from '../web/src/voice-stream';
 import type { Session } from '../web/src/protocol';
 
@@ -131,6 +134,24 @@ function fakeVoice(reply: (path: string) => Response | Promise<Response>) {
   };
 }
 
+/** A stream whose host is ready. */
+async function openStream(callbacks: Partial<VoiceStreamCallbacks>): Promise<VoiceStreamHandle> {
+  return await new Promise((resolve, onFailed) => {
+    const stream = startVoiceStream(
+      async () => HOST,
+      { language: '', context: '' },
+      {
+        onPartial: () => {},
+        onReady: () => {
+          resolve(stream);
+        },
+        onFailed,
+        ...callbacks,
+      },
+    );
+  });
+}
+
 const HOST = [{ name: 'host-a', url: 'https://host-a.example' }];
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
 
@@ -148,13 +169,45 @@ test('speech that did not reach the server is admitted, at once and with the fin
     });
     const errors: string[] = [];
     const callbacks = { onPartial: () => {}, onError: (message: string) => errors.push(message) };
-    const stream = await startVoiceStream(HOST, { language: '', context: '' }, callbacks);
+    const stream = await openStream(callbacks);
     voice.say(8000);
     await new Promise((done) => setTimeout(done, 20));
     assert.equal(errors.length, failing ? 1 : 0);
     const result = await stream.finish();
     assert.deepEqual([result.text, result.incomplete], ['hi there', failing]);
   }
+});
+
+test('a voice server that starts again in the middle hears the rest', async (t) => {
+  const real = { fetch: globalThis.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator') };
+  t.after(() => {
+    globalThis.fetch = real.fetch;
+    if (real.navigator) Object.defineProperty(globalThis, 'navigator', real.navigator);
+  });
+  let forgotten = false;
+  const asked: string[] = [];
+  const voice = fakeVoice((path) => {
+    asked.push(path);
+    if (path === 'start') {
+      forgotten = false;
+      return json({ stream_id: 's' });
+    }
+    if (forgotten) return json({ error: 'unknown or expired stream_id' }, 404);
+    return json({ text: asked.filter((p) => p === 'start').length === 1 ? 'before' : 'after' });
+  });
+  const seen: string[] = [];
+  const stream = await openStream({ onPartial: (text) => seen.push(text), onError: (message) => seen.push(message) });
+  const chunk = async (): Promise<void> => {
+    voice.say(8000);
+    await new Promise((done) => setTimeout(done, 20));
+  };
+  await chunk();
+  forgotten = true;
+  await chunk();
+  const result = await stream.finish();
+  assert.deepEqual(seen, ['before', 'before after']);
+  assert.deepEqual([result.text, result.incomplete], ['before after', false]);
+  assert.deepEqual(asked, ['start', 'chunk', 'chunk', 'start', 'chunk', 'finish']);
 });
 
 test('the browser waits for the voice server as long as the daemon does', async (t) => {
@@ -174,7 +227,7 @@ test('the browser waits for the voice server as long as the daemon does', async 
   const settle = async (): Promise<void> => {
     for (let i = 0; i < 20; i++) await Promise.resolve();
   };
-  const stream = await startVoiceStream(HOST, { language: '', context: '' }, { onPartial: () => {} });
+  const stream = await openStream({});
   voice.say(8000);
   let failure = '';
   const finished = stream.finish().catch((e: unknown) => {
@@ -193,4 +246,48 @@ test('the browser waits for the voice server as long as the daemon does', async 
   t.mock.timers.tick(2_000);
   await finished;
   assert.match(failure, /timeout/);
+});
+
+test('the microphone is let go when its sound cannot be read', async (t) => {
+  const real = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  t.after(() => {
+    if (real) Object.defineProperty(navigator, 'mediaDevices', real);
+    else Reflect.deleteProperty(navigator, 'mediaDevices');
+    Reflect.deleteProperty(globalThis, 'AudioContext');
+  });
+  let stopped = 0;
+  const tracks = [{ stop: () => stopped++ }];
+  const mediaDevices = { getUserMedia: () => Promise.resolve({ getTracks: () => tracks }) };
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: mediaDevices });
+  Object.assign(globalThis, {
+    AudioContext: class {
+      state = 'suspended';
+      resume = () => Promise.reject(new Error('no audio device'));
+      close = () => Promise.resolve();
+    },
+  });
+  const failure = await new Promise<unknown>((resolve) => {
+    startVoiceStream(() => Promise.resolve([]), { language: '', context: '' }, { onPartial() {}, onFailed: resolve });
+  });
+  assert.match(String(failure), /no audio device/);
+  assert.equal(stopped, 1);
+});
+
+test('a voice sample reaches a host of an earlier version, which refuses its name', async (t) => {
+  const asked: string[][] = [];
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    const keys = Object.keys(JSON.parse(String(init.body)) as object);
+    asked.push([new URL(url).hostname, ...keys]);
+    const refused = url.includes('host-b') && keys.includes('id');
+    return Promise.resolve(
+      Response.json(refused ? { error: 'unknown field `id`' } : { samples: 1 }, { status: refused ? 400 : 200 }),
+    );
+  });
+  const result = await enrollSpeakerSample(HOSTS.slice(0, 2), new Int16Array(4), 'me');
+  assert.equal(result.samples, 1);
+  assert.deepEqual(asked, [
+    ['host-a.example', 'id', 'pcm_s16le_base64', 'label'],
+    ['host-b.example', 'id', 'pcm_s16le_base64', 'label'],
+    ['host-b.example', 'pcm_s16le_base64', 'label'],
+  ]);
 });

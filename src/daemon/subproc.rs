@@ -5,6 +5,9 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+/// No answer is longer, and one that is, such as the diff of a huge file, is not kept whole.
+const MAX_OUTPUT: usize = 32 * 1024 * 1024;
+
 type PipeSignal = Arc<(Mutex<usize>, Condvar)>;
 
 /// One pipe of a child process, read on its own thread: a child blocked on a full
@@ -28,14 +31,19 @@ impl Drain {
                 while let Some(pipe) = pipe.as_mut() {
                     match pipe.read(&mut chunk) {
                         Ok(0) => break,
-                        Ok(n) => sink
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .extend_from_slice(&chunk[..n]),
+                        Ok(n) => {
+                            let mut kept = sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            kept.extend_from_slice(&chunk[..n]);
+                            // The child is stopped by the pipe that closes.
+                            if kept.len() > MAX_OUTPUT {
+                                break;
+                            }
+                        }
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                         Err(_) => break,
                     }
                 }
+                drop(pipe);
                 let (lock, cvar) = &*signal;
                 let mut open = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 *open = open.saturating_sub(1);

@@ -8,6 +8,7 @@
     patchTypography,
     type AppSettings,
     type TypographySettings,
+    nextStamp,
   } from './settings';
   import { TERMINAL_CHOICES, THEME_CHOICES, type TerminalChoice, type ThemeChoice } from './theme';
   import { errorMessage } from './protocol';
@@ -223,7 +224,7 @@
   }
 
   function toggleMobileRail(): void {
-    onchange({ ...settings, mobileRail: !settings.mobileRail, updatedAt: Date.now() });
+    onchange({ ...settings, mobileRail: !settings.mobileRail, updatedAt: nextStamp(settings) });
   }
 
   function resetFonts(): void {

@@ -92,3 +92,16 @@ export async function disablePush(): Promise<PushState> {
   }
   return 'unsubscribed';
 }
+
+/** A tap on a notification: `open` goes to its terminal, and says if this page could. */
+export function onNotificationTap(open: (path: string) => boolean, signal: AbortSignal): void {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.addEventListener(
+    'message',
+    (e: MessageEvent<{ open?: unknown } | null>) => {
+      const path = e.data?.open;
+      if (typeof path === 'string' && open(path)) e.ports[0]?.postMessage(true);
+    },
+    { signal },
+  );
+}

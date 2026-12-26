@@ -1,5 +1,6 @@
 import { graphemes } from './ansi';
 import { pasted } from './clipboard-paste';
+import { InputQueue } from './input-queue';
 // A native textarea supplies mobile keyboards and IME; only committed edits go
 // to the PTY. Retaining local context lets iOS replace a syllable/word without
 // replaying it, and makes compositionend + the final input event idempotent.
@@ -58,6 +59,8 @@ export const controlText = (text: string): string =>
 // Physical key fallback so Ctrl+A etc. work regardless of active IME language (e.g. Korean).
 function controlKeyFromEvent(e: KeyboardEvent, ctrlArmed: boolean): string | null {
   if (!(e.ctrlKey || ctrlArmed) || e.metaKey || e.altKey) return null;
+  // The letter this layout has there, else the place of the key.
+  if (/^[a-z]$/i.test(e.key)) return 'C-' + e.key.toLowerCase();
   const code = e.code ?? '';
   const letter = /^Key([A-Z])$/.exec(code);
   if (letter) return 'C-' + letter[1]!.toLowerCase();
@@ -66,54 +69,31 @@ function controlKeyFromEvent(e: KeyboardEvent, ctrlArmed: boolean): string | nul
   if (code === 'Backslash') return 'C-\\';
   if (code === 'Space') return 'C-Space';
   if (code === 'Digit6') return 'C-^';
-  if (/^[a-z]$/i.test(e.key)) return 'C-' + e.key.toLowerCase();
   return null;
-}
-interface QueueItem {
-  id: string;
-  command: TerminalCommand;
-  done: ((sent: boolean) => void) | undefined;
-  attempted?: boolean;
-}
-const MAX_QUEUE = 256;
-function canCoalesceRawText(
-  last: QueueItem | undefined,
-  command: TerminalCommand,
-  done: ((sent: boolean) => void) | undefined,
-): last is QueueItem & { command: { text: string; submit: false; raw: true } } {
-  return !!(
-    'text' in command &&
-    command.raw &&
-    last &&
-    !last.attempted &&
-    !done &&
-    !last.done &&
-    'text' in last.command &&
-    last.command.raw &&
-    last.command.text.length + command.text.length <= 4096
-  );
 }
 class TerminalInputController {
   private readonly node: HTMLTextAreaElement;
   private readonly options: Options;
-  private readonly sessionPrefix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  private seq = 0;
   private previous = '';
   private composing = false;
   private shiftDown = false;
   private disposed = false;
   private failed = false;
-  private running = false;
-  private retries = 0;
-  private buffered = 0;
   private composed = false; // an IME composition contributed to the text not yet committed
   private finish: ReturnType<typeof setTimeout> | undefined;
-  private retryTimer: ReturnType<typeof setTimeout> | undefined;
-  private queue: QueueItem[] = [];
+  private readonly queue: InputQueue;
 
   constructor(node: HTMLTextAreaElement, options: Options) {
     this.node = node;
     this.options = options;
+    this.queue = new InputQueue({
+      enabled: () => !this.disposed && options.enabled(),
+      send: options.send,
+      waiting: (count) => options.onQueue?.(count),
+      refused: () => {
+        this.stop(true);
+      },
+    });
     this.reset();
     node.addEventListener('click', this.click);
     node.addEventListener('compositionstart', this.start);
@@ -134,22 +114,6 @@ class TerminalInputController {
     this.options.onStop?.(stopped);
   }
 
-  private reportQueue(count: number): void {
-    if (count !== this.buffered) {
-      this.buffered = count;
-      this.options.onQueue?.(count);
-    }
-  }
-
-  private discard(): void {
-    clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
-    this.retries = 0;
-    for (const item of this.queue) item.done?.(false);
-    this.queue = [];
-    this.reportQueue(0);
-  }
-
   private value(): string {
     return this.node.value.startsWith(SENTINEL) ? this.node.value.slice(1) : this.node.value;
   }
@@ -165,75 +129,11 @@ class TerminalInputController {
       done?.(false);
       return;
     }
-    // Coalesce adjacent committed text only into an unattempted tail item so a
-    // retried command's payload and idempotency key stay immutable.
-    const last = this.queue.at(-1);
-    if (canCoalesceRawText(last, command, done)) {
-      last.command.text += (command as { text: string }).text;
-    } else if (this.queue.length >= MAX_QUEUE) {
-      done?.(false);
-      return;
-    } else {
-      this.queue.push({ id: `${this.sessionPrefix}-${++this.seq}`, command, done });
-    }
-    if (this.buffered > 0) this.reportQueue(this.queue.length);
-    if (!this.retryTimer) void this.drain();
-  }
-
-  private scheduleRetry(): void {
-    this.reportQueue(this.queue.length);
-    const delay = Math.min(2000, 300 * 2 ** Math.min(this.retries++, 3));
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
-      void this.drain();
-    }, delay);
-  }
-
-  private handleSendResult(item: QueueItem, result: SendResult): boolean {
-    if (result === true) {
-      this.queue.shift();
-      this.retries = 0;
-      item.done?.(true);
-      if (this.buffered > 0) this.reportQueue(this.queue.length);
-      return true;
-    }
-    if (result === 'retry') {
-      this.scheduleRetry();
-      return false;
-    }
-    this.queue.shift();
-    item.done?.(false);
-    this.stop(true);
-    this.discard();
-    return false;
-  }
-
-  private async drain(): Promise<void> {
-    if (this.running || this.disposed) return;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
-    this.running = true;
-    try {
-      while (this.queue.length && !this.disposed && this.options.enabled()) {
-        const item = this.queue[0]!;
-        item.attempted = true;
-        const result = await this.options.send(item.command, item.id).catch((): SendResult => false);
-        if (this.disposed) break;
-        if (this.queue[0] !== item) continue;
-        if (!this.handleSendResult(item, result)) break;
-      }
-      if (!this.options.enabled() && this.queue.length) this.discard();
-    } finally {
-      this.running = false;
-    }
+    this.queue.push(command, done);
   }
 
   readonly flush = (): void => {
-    if (this.disposed || !this.queue.length || !this.options.enabled()) return;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
-    this.retries = 0;
-    void this.drain();
+    this.queue.flush();
   };
 
   private consumeControl(): boolean {
@@ -376,6 +276,11 @@ class TerminalInputController {
     }
     if (this.handleControlKeydown(e)) return;
     if (this.composing || e.isComposing || e.keyCode === 229) return;
+    if (e.altKey && e.key === 'Enter' && !e.metaKey) {
+      e.preventDefault();
+      this.text('\x1b\r');
+      return;
+    }
     if (e.metaKey || e.altKey) return;
     // Keep WebKit's surrounding text/composition range intact. Preventing the
     // native delete and resetting value here makes Korean IME reuse stale text
@@ -455,7 +360,7 @@ class TerminalInputController {
   readonly cancel = (): void => {
     this.stop(false);
     this.shiftDown = false;
-    this.discard();
+    this.queue.leave();
     clearTimeout(this.finish);
     this.finish = undefined;
     this.composing = false;
@@ -466,7 +371,7 @@ class TerminalInputController {
 
   readonly destroy = (): void => {
     this.disposed = true;
-    this.discard();
+    this.queue.leave();
     clearTimeout(this.finish);
     this.node.removeEventListener('click', this.click);
     this.node.removeEventListener('compositionstart', this.start);

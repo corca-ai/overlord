@@ -120,15 +120,20 @@ fn configured() -> Value {
 
 #[test]
 fn a_secret_reaches_the_program_but_never_the_browser() {
-    let program = r#"in=$(cat); case "$in" in *hunter2*) echo "$in" >&2; echo '{"id":"ok"}';; *) echo '[]';; esac"#;
+    let program = r#"in=$(cat); case "$in" in *hunter2*) echo "$in" >&2; echo '{"id":"ok","provider":"go","windows":[],"updated_at":1}';; *) echo '[]';; esac"#;
     install("meter", configured(), program);
     assert_eq!(collect_external_quotas(), Vec::<Value>::new());
-    assert!(listed("meter")["last_error"].as_str().unwrap().contains("JSON object"));
+    assert!(
+        listed("meter")["last_error"]
+            .as_str()
+            .unwrap()
+            .contains("invalid quota account")
+    );
     let secret = BTreeMap::from([("token".to_string(), "hunter2".to_string())]);
     let limit = BTreeMap::from([("limit".to_string(), json!(5))]);
     let shown = update_extension("meter", None, limit, secret).unwrap();
     assert!(!shown.to_string().contains("hunter2"), "{shown}");
-    assert_eq!(collect_external_quotas(), [json!({"id": "ok"})]);
+    assert_eq!(collect_external_quotas()[0]["id"], "ok");
     assert_eq!(listed("meter")["last_error"], Value::Null);
     let mode = std::fs::metadata(secrets_path()).unwrap().permissions().mode();
     assert_eq!(mode & 0o077, 0, "only its owner reads the file");
@@ -213,15 +218,68 @@ fn an_agent_is_observed_where_its_program_runs() {
     // The test's own command line holds the name of its binary.
     let manifest = json!({"kind": "agent", "poll_ms": 5000, "process_match": {"argv_contains": ["overlord"]}});
     install("robot", manifest, r#"echo '{"state":"working","activity":"Dig"}'"#);
-    let seen = observed(own).unwrap();
-    assert_eq!(
-        (seen.agent_id.as_str(), seen.obs.activity.as_deref()),
-        ("robot", Some("Dig"))
-    );
+    assert_eq!(observed(own).unwrap().agent_id, "robot");
+    // The list does not wait for the program: what that tells is there at a later look.
+    let told = || observed(own).filter(|seen| seen.obs.state.is_some());
+    let seen = (0..200).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        told()
+    });
+    let seen = seen.unwrap();
+    assert_eq!(seen.obs.activity.as_deref(), Some("Dig"));
     assert_eq!(seen.obs.state.unwrap().kind, "working");
+    reload();
+    assert!(told().is_some(), "there is no gap while it is asked again");
     let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
     let elsewhere = observed(i32::try_from(other.id()).unwrap());
     other.kill().unwrap();
     other.wait().unwrap();
     assert!(elsewhere.is_none(), "another program runs there");
+}
+
+#[test]
+fn a_question_told_again_is_not_a_new_one() {
+    let manifest = json!({"kind": "agent", "process_match": {"argv_contains": ["sleep 61.5"]}});
+    install("waiter", manifest, "");
+    let drop = ext_state_dir().join("waiter/7.json");
+    std::fs::create_dir_all(drop.parent().unwrap()).unwrap();
+    let own = i32::try_from(std::process::id()).unwrap();
+    let write = || std::fs::write(&drop, r#"{"state":"needs_you"}"#).unwrap();
+    let since = || agent::observe_external_agent("%7", own, "/repo").and_then(|seen| Some(seen.obs.state?.since));
+    write();
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    let mut program = std::process::Command::new("sleep").arg("61.5").spawn().unwrap();
+    let earlier = since();
+    write();
+    let first = since();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write();
+    let again = since();
+    program.kill().unwrap();
+    program.wait().unwrap();
+    assert_eq!(earlier, None, "of the program before, though the shell is older");
+    assert!(first.is_some());
+    assert_eq!(first, again, "a heartbeat");
+}
+
+#[test]
+fn an_extension_switched_on_beside_the_daemon_stays_so() {
+    ext(&["add", source("meter", json!({"kind": "quota"}), "").to_str().unwrap()]).unwrap();
+    reload();
+    ext(&["enable", "meter"]).unwrap();
+    update_extension("codex", Some(false), BTreeMap::new(), BTreeMap::new()).unwrap();
+    assert!(is_enabled("meter") && !is_enabled("codex"));
+}
+
+#[test]
+fn a_quota_program_that_fails_once_keeps_what_it_told() {
+    let program = r#"if [ -e told ]; then exit 1; fi; touch told
+        echo '{"id":"go:me","provider":"go","updated_at":5,"windows":[{"label":"5h","remaining":40,"resets_at":null}]}'"#;
+    assert!(crate::quota::check_account(&json!(["go:me", "go", [], null, null, [], 5, null])).is_err());
+    install("keeper", json!({"kind": "quota"}), program);
+    let first = collect_external_quotas();
+    let second = collect_external_quotas();
+    assert_eq!(first[0]["error"], Value::Null);
+    assert_eq!(second[0]["error"], "usage unavailable");
+    assert_eq!(second[0]["windows"], first[0]["windows"]);
 }

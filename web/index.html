@@ -18,6 +18,16 @@
     document.documentElement.dataset.theme = choice;
   })();
 </script>
+<script>
+  // The terminal engine is the largest part of all, and is asked for late: web/src/terminal-engine.ts
+  // takes this answer. A preload link would do, but Safari then fetches the WASM a second time.
+  if (location.pathname.startsWith('/t/')) {
+    const link = Object.assign(document.createElement('link'), { rel: 'modulepreload', href: '/vendor/ghostty-web-0.4.0/ghostty-web.js' });
+    document.head.append(link);
+    window.engineCode = fetch('/vendor/ghostty-web-0.4.0/ghostty-vt.wasm');
+    window.engineCode.catch(() => {});
+  }
+</script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/vendor/inconsolata-3.5.1/Regular.woff2">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/vendor/inconsolata-3.5.1/Bold.woff2">

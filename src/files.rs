@@ -226,7 +226,12 @@ pub fn write(
         return Err(WriteError::TooLarge);
     }
     let expected = expected_etag.filter(|_| !force);
-    check_unchanged(found, expected)?;
+    let saved = (bytes.len() as u64, etag(bytes));
+    match check_unchanged(found, expected) {
+        // Saved before, by a request whose answer was lost on the way.
+        Err(WriteError::Conflict(current)) if current == saved.1 => return Ok(saved),
+        checked => checked?,
+    }
     match Replacement::prepare(&found.path, bytes)? {
         Some(replacement) => {
             // Writing the copy took a while, in which an agent may have saved the file.
@@ -235,7 +240,7 @@ pub fn write(
         }
         None => std::fs::write(&found.path, bytes)?,
     }
-    Ok((bytes.len() as u64, etag(bytes)))
+    Ok(saved)
 }
 
 #[cfg(test)]
@@ -493,10 +498,15 @@ mod tests {
         f.write(&f.cwd, "docs/plan.md", b"old");
         let found = f.find("docs/plan.md").unwrap();
         let (size, saved) = write(&found, "new", Some(&etag(b"old")), false).unwrap();
-        assert_eq!((size, saved), (3, etag(b"new")));
+        assert_eq!((size, saved.clone()), (3, etag(b"new")));
         let late = write(&found, "late", Some(&etag(b"old")), false);
         assert!(matches!(late, Err(WriteError::Conflict(now)) if now == etag(b"new")));
         assert_eq!(std::fs::read(&found.path).unwrap(), b"new");
+        assert_eq!(
+            write(&found, "new", Some(&etag(b"old")), false).unwrap(),
+            (3, saved.clone()),
+            "asked again"
+        );
         write(&found, "forced", Some(&etag(b"old")), true).unwrap();
         assert_eq!(std::fs::read(&found.path).unwrap(), b"forced");
         assert_eq!(std::fs::read_dir(f.cwd.join("docs")).unwrap().count(), 1);

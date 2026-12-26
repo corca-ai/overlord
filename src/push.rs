@@ -9,12 +9,18 @@ pub use crate::push_presence::{note_client_active, note_client_assumed, note_cli
 use crate::push_transition::{PaneSnapshot, PushDedup, is_active_state, snapshot_from_session};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const POLL_ACTIVE: Duration = Duration::from_secs(4);
 const POLL_IDLE: Duration = Duration::from_secs(12);
+const RETRY_AFTER: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(2)
+};
 
 fn poll_delay(any_active: bool) -> Duration {
     if any_active { POLL_ACTIVE } else { POLL_IDLE }
@@ -128,19 +134,26 @@ pub fn unsubscribe(endpoint: &str) {
     }
 }
 
+/// A phone that was out of reach gets the newest message of each pane, not all of them.
+fn topic(tag: &str) -> String {
+    B64.encode(&Sha256::digest(tag.as_bytes())[..24])
+}
+
 fn post_push(
     http: &mut HttpClient,
     vapid: &VapidKeys,
     sub: &Subscription,
-    payload: &[u8],
+    (tag, payload): (&str, &[u8]),
 ) -> Result<(u16, String), String> {
     let auth = vapid_auth_header(vapid, &sub.endpoint)?;
     let encrypted = encrypt_payload(sub, payload)?;
+    let topic = format!("Topic: {}", topic(tag));
     let auth_header = format!("Authorization: {auth}");
     let headers = [
         "Content-Encoding: aes128gcm",
         "Content-Type: application/octet-stream",
-        "TTL: 120",
+        "TTL: 3600",
+        topic.as_str(),
         "Urgency: high",
         auth_header.as_str(),
     ];
@@ -170,7 +183,21 @@ fn send_all_with(http: &mut HttpClient, title: &str, body: &str, url: &str, tag:
     let Ok(payload) = serde_json::to_vec(&json!({ "title": title, "body": body, "url": url, "tag": tag })) else {
         return 0;
     };
-    deliver(&subs, |sub| post_push(http, &vapid, sub, &payload))
+    deliver(&subs, |sub| post_push(http, &vapid, sub, (tag, &payload)))
+}
+
+/// A push service that could not be reached, or was busy, is asked once more.
+fn deliver_once(
+    sub: &Subscription,
+    post: &mut impl FnMut(&Subscription) -> Result<(u16, String), String>,
+) -> Result<(u16, String), String> {
+    match post(sub) {
+        Err(_) | Ok((429 | 500..=599, _)) => {
+            std::thread::sleep(RETRY_AFTER);
+            post(sub)
+        }
+        answer => answer,
+    }
 }
 
 /// How many browsers took the message. One that has unsubscribed is forgotten.
@@ -178,7 +205,7 @@ fn deliver(subs: &[Subscription], mut post: impl FnMut(&Subscription) -> Result<
     let mut expired = Vec::new();
     let mut sent = 0usize;
     for sub in subs {
-        match post(sub) {
+        match deliver_once(sub, &mut post) {
             Ok((200..=299, _)) => sent += 1,
             Ok((404 | 410, detail)) => {
                 eprintln!("overlord: push expired ({detail})");
