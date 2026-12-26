@@ -11,7 +11,7 @@ Overlord enforces strict static limits across Rust, TypeScript, Svelte, CSS, and
 
 - Type-checked with `svelte-check --fail-on-warnings` and `tsrs --noEmit`, linted with `oxlint --type-aware --deny-warnings` ([`.oxlintrc.json`](../.oxlintrc.json)), and formatted with `oxfmt` ([`.oxfmtrc.json`](../.oxfmtrc.json)).
 - Limits in `web/src/`: `<= 30` lines per function, `<= 4` parameters, `<= 3` nesting depth, cognitive complexity `<= 12` ([`scripts/check-cognitive-complexity.ts`](../scripts/check-cognitive-complexity.ts)), `<= 500` lines per `.ts` file, `<= 600` lines per `.svelte` file, no explicit `any`, and no circular imports (`import/no-cycle`).
-- Dead code and bundle budget: `knip` ([`knip.json`](../knip.json)) enforces zero unused files, exports, or dependencies; `npm run build` fails if the gzipped main `index-*.js` bundle exceeds `100 KB`.
+- Dead code and bundle budget: `knip` ([`knip.json`](../knip.json)) enforces zero unused files, exports, or dependencies; `npm run build` fails if the scripts that `index.html` loads at start exceed `160 KB` gzipped ([`scripts/check-bundle.sh`](../scripts/check-bundle.sh)).
 
 ## CSS and styling
 

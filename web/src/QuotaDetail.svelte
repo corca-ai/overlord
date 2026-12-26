@@ -1,7 +1,7 @@
 <script lang="ts">
   import CloseIcon from './CloseIcon.svelte';
   import { onMount } from 'svelte';
-  import { onEscapeCapture } from './dom-guards';
+  import { hasOpenModal, onEscapeCapture } from './dom-guards';
   import {
     expiresIn,
     formatRelativeAge,
@@ -39,6 +39,8 @@
 
   onMount(() =>
     onEscapeCapture((e) => {
+      // Typed into the terminal, where it interrupts the agent.
+      if (hasOpenModal() || document.activeElement?.id === 'terminal-input') return;
       e.preventDefault();
       e.stopPropagation();
       onclose();
@@ -75,7 +77,7 @@
           <div class="qd-win" class:expired>
             <div class="qd-win-top">
               <span class="qd-win-label">{w.label}</span>
-              <span class="qd-win-pct" style:color={tint}>{Math.round(w.remaining)}%</span>
+              <span class="qd-win-pct" style:color={tint}>{Math.floor(w.remaining)}%</span>
               {#if pace}<span class="qd-pace" style:color={tint}>{pace}</span>{/if}
               <span class="qd-win-reset">{formatResetFull(w.resetsAt, now)}</span>
             </div>

@@ -1,12 +1,14 @@
 // Copying from the terminal to the clipboard of the device this page is open on: what a
 // program on the host copies (OSC 52, a tmux buffer), and what is selected on this page.
-import type { Cell } from './protocol';
+import { api, record, type Cell } from './protocol';
 import { selectedText, selectionBetween, selectionMarks } from './selection';
-import type { Grid, Mark, Selection } from './selection';
+import type { Grid, Mark, Selection, Wraps } from './selection';
 export type { Mark };
 
 /** How long after a key or a released button a program's copy still counts as the answer to it. */
 const ASKED = 3000;
+/** How long a copy waits to hear which rows are one line. */
+const WRAPS = 800;
 const NOTE = 1500;
 const OFFER = 10_000;
 
@@ -24,6 +26,8 @@ interface Options {
   screen: () => Screen | null;
   mark: (marks: readonly Mark[]) => void;
   note: (note: CopyNote | null) => void;
+  /** Null if the host cannot tell. */
+  wraps?: () => Promise<Wraps | null>;
 }
 interface Awaited {
   text: string;
@@ -37,10 +41,18 @@ export function copyLabel(text: string): string {
   return characters === 1 ? '1 character' : `${characters} characters`;
 }
 
+/** Which rows of the pane's screen are one line with the next. Hosts of an older version do not say. */
+export async function screenWraps(url: string, pane: string): Promise<Wraps | null> {
+  const query = `pane=${encodeURIComponent(pane)}&lines=0&wraps=1`;
+  const { wraps } = record(await api(url, `/api/screen?${query}`));
+  return Array.isArray(wraps) ? new Map(wraps as [number, number][]) : null;
+}
+
 export class TerminalCopy {
   private readonly options: Options;
   private askedAt = -Infinity;
   private last = '';
+  private writes = 0;
   private awaited: Awaited | null = null;
   private noteTimer: ReturnType<typeof setTimeout> | undefined;
   private note: CopyNote | null = null;
@@ -67,6 +79,7 @@ export class TerminalCopy {
   }
 
   private async write(text: string): Promise<void> {
+    this.writes++;
     const refused = await navigator.clipboard.writeText(text).then(
       () => false,
       () => true,
@@ -157,8 +170,36 @@ export class TerminalCopy {
       return;
     }
     this.selected = text;
-    void this.write(text);
+    if (this.options.wraps && this.selection!.to.y > this.selection!.from.y)
+      void this.writeLines(text, this.options.wraps);
+    else void this.write(text);
   };
+
+  /** Copies several rows once the host has said which are one line. The write begins now, while
+   *  the browser still allows it. */
+  private async writeLines(seen: string, wraps: () => Promise<Wraps | null>): Promise<void> {
+    const write = ++this.writes;
+    const late = new Promise<null>((resolve) => setTimeout(resolve, WRAPS, null));
+    const text = Promise.race([wraps(), late]).then(
+      (told) => {
+        const grid = this.options.screen()?.grid();
+        // The answer is about the screen of now.
+        return told && grid && this.selection && this.read() === seen ? selectedText(grid, this.selection, told) : seen;
+      },
+      () => seen,
+    );
+    try {
+      const blob = text.then((value) => {
+        // What was copied since stays.
+        if (this.writes !== write) throw new Error('superseded');
+        return new Blob([value], { type: 'text/plain' });
+      });
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      this.show({ text: await text, refused: false });
+    } catch {
+      if (this.writes === write) await this.write(await text);
+    }
+  }
 
   readonly clear = (): void => {
     this.anchor = null;

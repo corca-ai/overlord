@@ -1,6 +1,11 @@
+<script lang="ts" module>
+  /** Whose turn it is among the voice hosts. The composer itself lasts for one dictation. */
+  let turn = 0;
+</script>
+
 <script lang="ts">
   import CloseIcon from './CloseIcon.svelte';
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { errorMessage, type Session } from './protocol';
   import { isCoarsePointer } from './dom-guards';
   import {
@@ -11,7 +16,7 @@
     pickVoiceTargets,
     type VoiceTarget,
   } from './voice';
-  import { mergeStreamText, startVoiceStream, type VoiceStreamHandle } from './voice-stream';
+  import { mergeStreamText, takeLate, startVoiceStream, type VoiceStreamHandle } from './voice-stream';
 
   interface HostEntry {
     name: string;
@@ -29,13 +34,25 @@
     onflush?: () => void;
     onsend: (text: string) => void;
     onclose: () => void;
+    /** The terminal this is for, and what was dictated to it before somebody went to another. */
+    terminal?: string;
+    unsent?: string;
+    /** The composer goes. `text` is what nobody has sent or discarded. */
+    onleft?: (terminal: string, text: string) => void;
+    /** The rest was recognized after that: `text` takes the place of what was left. */
+    onlate?: (terminal: string, left: string, text: string) => void;
   }
 
-  let { hosts, voiceHosts, language, keywords, recentSent = '', session, onflush, onsend, onclose }: Props = $props();
+  let { hosts, voiceHosts, language, keywords, recentSent = '', session, onflush, onsend, onclose, terminal = '', unsent = '', onleft, onlate }: Props = $props();
 
   type Phase = 'idle' | 'recording' | 'finalizing';
   let phase = $state<Phase>('idle');
-  let draft = $state('');
+  const place = untrack(() => terminal);
+  let draft = $state(untrack(() => unsent));
+  /** The draft as it is now: a component being removed reads its state as it was before that. */
+  let latest = untrack(() => unsent);
+  let done = false;
+  let left = '';
   let streamPrefix = '';
   let composing = $state('');
   let activeHost = $state('');
@@ -46,7 +63,6 @@
   let mirror = $state<HTMLDivElement>();
   let streamHandle: VoiceStreamHandle | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
-  let rrIndex = 0;
   let destroyed = false;
   /** The microphone is on. */
   let hearing = $state(false);
@@ -89,7 +105,7 @@
 
   function applyEdit(nextValue: string, caret: number, focus = false): void {
     syncing = true;
-    draft = nextValue;
+    draft = latest = nextValue;
     caretStart = caret;
     caretEnd = caret;
     if (textarea) {
@@ -137,6 +153,13 @@
     if (value) focusCaret(caretStart);
   }
 
+  /** What was dictated here before somebody left and came back. */
+  export function late(was: string, words: string): void {
+    streamPrefix = takeLate(streamPrefix, was, words);
+    const next = takeLate(draft, was, words);
+    applyEdit(next, next.length);
+  }
+
   export function paste(): void {
     void navigator.clipboard?.readText().then((clip) => {
       if (clip) text(clip);
@@ -167,7 +190,7 @@
     streamPrefix = draft;
     phase = 'recording';
     const context = buildVoiceContext(keywords, session, recentSent);
-    const targets = async (): Promise<VoiceTarget[]> => pickVoiceTargets(await discoverVoiceHosts(hosts), voiceHosts, rrIndex++);
+    const targets = async (): Promise<VoiceTarget[]> => pickVoiceTargets(await discoverVoiceHosts(hosts), voiceHosts, turn++);
     streamHandle = startVoiceStream(targets, { language, context }, {
       onHearing: () => {
         if (!current()) return;
@@ -181,6 +204,7 @@
         applyEdit(merged, merged.length);
       },
       onError: (msg) => { if (current()) error = msg; },
+      onLost: (msg) => { if (current()) void stopAndFinalize().then(() => { if (!destroyed && phase === 'idle') error = msg; }); },
       onFailed: (e) => {
         if (!current()) return;
         stopTimer();
@@ -209,8 +233,11 @@
     status = 'Finalizing…';
     try {
       const res = await active.finish();
-      if (destroyed) return;
       const merged = mergeStreamText(streamPrefix, res.text);
+      if (destroyed) {
+        if (!done) onlate?.(place, left, merged.trim());
+        return;
+      }
       applyEdit(merged, merged.length, true);
       status = `${res.host} · ${(res.elapsedMs / 1000).toFixed(2)}s`;
       if (res.incomplete) error = 'Some speech may be missing: check the text';
@@ -232,15 +259,20 @@
     rest();
   }
 
+  // Whatever the keyboard is composing belongs here, not to the terminal that gets the keys next.
   function close(): void {
+    onflush?.();
     cancelRecording();
+    done = true;
     onclose();
   }
 
   function submit(): void {
+    onflush?.();
     const final = (draft + composing).trim();
     if (!final) return;
     cancelRecording();
+    done = true;
     onsend(final);
   }
 
@@ -260,6 +292,8 @@
   onDestroy(() => {
     destroyed = true;
     cancelRecording();
+    left = done ? '' : latest.trim();
+    onleft?.(place, left);
   });
 </script>
 
@@ -313,7 +347,7 @@
       onclick={syncCaretFromDom}
       onkeyup={syncCaretFromDom}
       onselect={syncCaretFromDom}
-      oninput={syncCaretFromDom}
+      oninput={(e) => { latest = e.currentTarget.value; syncCaretFromDom(); }}
       onscroll={syncScroll}
     ></textarea>
   </div>

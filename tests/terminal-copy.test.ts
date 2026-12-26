@@ -22,7 +22,7 @@ async function wait(ms: number): Promise<void> {
   mock.timers.tick(ms);
   await settle();
 }
-function create(): TerminalCopy {
+function create(wraps?: () => Promise<Map<number, number> | null>): TerminalCopy {
   const cells = (): GhosttyCell[] =>
     Array.from(screen, (c) => ({ codepoint: c.codePointAt(0), width: 1 }) as unknown as GhosttyCell);
   return new TerminalCopy({
@@ -31,6 +31,7 @@ function create(): TerminalCopy {
       grid: () => ({ cells: cells(), graphemes: new Map(), cols: 10 }),
       cellSize: () => ({ width: 1, height: 1 }),
     }),
+    ...(wraps && { wraps }),
     mark: (next) => {
       marks = next;
     },
@@ -155,6 +156,57 @@ test('a selection is copied when it ends and stays marked while its text does', 
   screen = 'HELLO WORL' + 'D'.padEnd(10);
   copier.refresh();
   assert.equal(marks.length, 0);
+});
+
+test('rows are joined as the host says, and by their look if it does not say in time', async () => {
+  screen = 'git commit' + '-m "it is'.padEnd(10) + 'late"'.padEnd(10);
+  const copyAll = (copier: TerminalCopy): void => {
+    copier.begin(0, 0);
+    copier.extend(9, 2);
+    copier.finish();
+  };
+  copyAll(
+    create(
+      async () =>
+        new Map([
+          [0, 0],
+          [1, 1],
+        ]),
+    ),
+  );
+  await until(() => writes === 1);
+  assert.equal(clipboard, 'git commit-m "it is late"');
+  // The host does not know of a line that a program broke by itself.
+  copyAll(create(async () => new Map([[1, 1]])));
+  await until(() => writes === 2);
+  assert.equal(clipboard, 'git commit-m "it is late"');
+  for (const wraps of [async () => null, async () => Promise.reject(new Error('offline'))]) {
+    const before = writes;
+    copyAll(create(wraps));
+    await until(() => writes > before);
+    assert.equal(clipboard, 'git commit-m "it is\nlate"');
+  }
+  clipboard = '';
+  const slow = create(() => new Promise(() => {}));
+  copyAll(slow);
+  await wait(801);
+  await until(() => clipboard !== '');
+  assert.equal(clipboard, 'git commit-m "it is\nlate"');
+});
+
+test('a copy that is late does not replace a newer one', async () => {
+  let answer: (wraps: Map<number, number>) => void = () => {};
+  const copier = create(() => new Promise((resolve) => (answer = resolve)));
+  copier.begin(6, 0);
+  copier.extend(0, 1);
+  copier.finish();
+  copier.begin(0, 0);
+  copier.extend(4, 0);
+  copier.finish();
+  await settle();
+  answer(new Map());
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(clipboard, 'hello');
 });
 
 test('typing drops the selection; an empty one copies nothing', async () => {

@@ -80,6 +80,8 @@ export interface Shown {
   note: string;
   /** An object URL of the bytes, typed by `shownType`; '' until loaded or when there are none. */
   src: string;
+  /** The same of the bytes read last, once they were read again: `src` stays what the file was opened as. */
+  fresh?: string;
   /** Direct sandboxed `/view/` URL for HTML documents so relative JS/CSS/images resolve in a new tab. */
   tabUrl?: string;
   blob: Blob | null;

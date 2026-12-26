@@ -48,6 +48,8 @@ interface Looking {
   /** A task young enough to be timed by the second is on the list. */
   counting: () => boolean;
   touch: boolean;
+  /** The page shows one file and nothing of the terminals. */
+  apart: () => boolean;
 }
 
 export class Fleet {
@@ -98,9 +100,16 @@ export class Fleet {
 
   private async refresh(host: Host): Promise<void> {
     try {
-      host.lastRaw = '';
-      host.etag = '';
-      this.setSessions(host.name, parseSessions(await api(host.url, '/api/sessions')));
+      // An answer that something newer has overtaken is asked for again.
+      for (let tries = 0; tries < 3; tries++) {
+        host.lastRaw = '';
+        host.etag = '';
+        const revision = host.mutation,
+          data = parseSessions(await api(host.url, '/api/sessions'));
+        if (revision !== host.mutation) continue;
+        this.setSessions(host.name, data);
+        return;
+      }
     } catch {
       void this.poll(host);
     }
@@ -153,7 +162,7 @@ export class Fleet {
   }
 
   private present(): boolean {
-    return this.touched() || this.presence.here();
+    return !this.looking.apart() && (this.touched() || this.presence.here());
   }
 
   /** A device held in the hand locks itself soon after it is left. */
@@ -188,6 +197,8 @@ export class Fleet {
       active: () => this.present(),
       idle: () => this.idle(),
       onSessions: (data) => {
+        // Newer than the answer to anything asked before. The stream would not repeat it.
+        h.mutation++;
         this.apply(h, data);
       },
       onAlive: () => {
@@ -355,6 +366,8 @@ export class Fleet {
   askAll(): void {
     this.now = Date.now();
     for (const h of this.hosts) {
+      // A stream does not repeat what it told while nobody looked.
+      this.seeSelected(h);
       this.follow(h);
       void this.pollMetrics(h);
     }

@@ -37,9 +37,9 @@ function parse(raw: string | null): (Draft & { at: number }) | null {
   }
 }
 
-/** Removes what is too old, and the oldest until `needed` more characters have room. */
-function makeRoom(needed: number): void {
-  const names = Object.keys(localStorage).filter((name) => name.startsWith(STORE));
+/** Removes what is too old, and the oldest until `needed` characters have room in place of `own`. */
+function makeRoom(own: string, needed: number): void {
+  const names = Object.keys(localStorage).filter((name) => name.startsWith(STORE) && name !== own);
   const kept = names.map((name) => {
     const raw = localStorage.getItem(name) ?? '';
     return { name, size: raw.length, at: parse(raw)?.at ?? 0 };
@@ -52,14 +52,17 @@ function makeRoom(needed: number): void {
   }
 }
 
+/** An earlier draft stays where the new one has no room: it is better than none. */
 function write(id: string): void {
   try {
-    localStorage.removeItem(STORE + id);
     const draft = drafts.get(id);
-    if (!draft) return;
+    if (!draft) {
+      localStorage.removeItem(STORE + id);
+      return;
+    }
     const value = JSON.stringify({ ...draft, at: Date.now() });
     if (value.length > ROOM) return;
-    makeRoom(value.length);
+    makeRoom(STORE + id, value.length);
     localStorage.setItem(STORE + id, value);
   } catch {
     /* localStorage unavailable or full */

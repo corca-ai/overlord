@@ -11,8 +11,6 @@ import {
   isHostOnline,
   metricsPollInterval,
   sessionPollInterval,
-  sortSessionRows,
-  STATE_ORDER,
 } from '../web/src/host-state';
 import type { Session } from '../web/src/protocol';
 
@@ -92,29 +90,6 @@ test('hostConnectionNotice formats tailnet offline, tailnet no daemon, and unrea
   );
 });
 
-test('sortSessionRows orders live before offline, by STATE_ORDER, then state_at, reversed without mutating input', () => {
-  assert.equal(STATE_ORDER['needs_you'], 0);
-  const rows = [
-    { h: 'a', s: makeSession({ pane: '%1', state: 'idle', state_at: 100 }), live: true },
-    { h: 'b', s: makeSession({ pane: '%2', state: 'needs_you', state_at: 50 }), live: true },
-    { h: 'c', s: makeSession({ pane: '%3', state: 'working', state_at: 200 }), live: true },
-    { h: 'd', s: makeSession({ pane: '%4', state: 'working', state_at: 300 }), live: true },
-    { h: 'e', s: makeSession({ pane: '%5', state: 'needs_you', state_at: 500 }), live: false },
-  ];
-  const before = rows.map((r) => r.s.pane);
-  const sorted = sortSessionRows(rows);
-  assert.deepEqual(
-    rows.map((r) => r.s.pane),
-    before,
-  );
-  // Pre-reverse priority: %2 (live needs_you), %4 (live working 300), %3 (live working 200), %1 (live idle), %5 (offline)
-  // Reversed: %5, %1, %3, %4, %2
-  assert.deepEqual(
-    sorted.map((r) => r.s.pane),
-    ['%5', '%1', '%3', '%4', '%2'],
-  );
-});
-
 test('countUnreadSessions counts unseen, needs_you, and pendingQuestions only on online hosts', () => {
   const count = countUnreadSessions([
     {
@@ -180,4 +155,21 @@ test('only a 304 can reuse an old session tag when the response lacks one', asyn
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('a host that does not answer is told to have timed out', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(
+    globalThis,
+    'fetch',
+    (_: string, { signal }: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          reject(signal.reason as Error);
+        });
+      }),
+  );
+  const asked = assert.rejects(fetchHostSessions('', '', null), { message: 'timeout' });
+  t.mock.timers.tick(6000);
+  await asked;
 });

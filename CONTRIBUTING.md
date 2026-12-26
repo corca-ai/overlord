@@ -45,7 +45,7 @@ CI and the pre-commit hook enforce the following limits:
 | Svelte | `svelte-check --fail-on-warnings` | `<= 600` lines/file |
 | CSS | `scripts/check-oklch.sh`, `scripts/check-shape.sh` | OKLCH colors only (no hex/`rgb`/`hsl`); corners and transitions from `shape.css` |
 | Dead code | `npm run deadcode` (`knip`) | 0 unused files/exports |
-| Bundle size | `npm run build` | Main JS bundle `<= 100 KB` gzipped |
+| Bundle size | `npm run build` | Scripts loaded at start `<= 160 KB` gzipped |
 | Rust | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo deny` | `<= 30` lines/fn, `<= 5` args, `<= 500` code lines/file (`tokei`), 0 `unwrap`/`expect`/`panic` |
 | Shell | `shellcheck scripts/*.sh .githooks/*` | 0 warnings |
 

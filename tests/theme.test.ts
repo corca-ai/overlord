@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { parseThemeChoice, resolveTerminal, resolveTheme } from '../web/src/theme';
+import { followTheme, parseThemeChoice, resolveTerminal, resolveTheme } from '../web/src/theme';
 
 test('an unset or unknown choice follows the system', () => {
   assert.equal(parseThemeChoice(null), 'system');
@@ -32,5 +32,28 @@ test('the inline script in index.html resolves every case as theme.ts does', () 
       });
       assert.equal(dataset.theme, resolveTheme(parseThemeChoice(stored), matches), `${stored}, light ${matches}`);
     }
+  }
+});
+
+test('another tab changes the theme here too, and what else it stores does not', async () => {
+  await import('./page/browser');
+  let asked = 0;
+  const media = Object.assign(new EventTarget(), { matches: false });
+  const real = globalThis.matchMedia;
+  globalThis.matchMedia = (() => (asked++, media)) as unknown as typeof matchMedia;
+  try {
+    followTheme();
+    localStorage.setItem('overlord:theme', 'light');
+    const tell = (key: string | null): void => void window.dispatchEvent(new StorageEvent('storage', { key }));
+    const before = asked;
+    tell('overlord-draft:|/a.txt');
+    assert.equal(asked, before);
+    tell('overlord:theme');
+    assert.equal(document.documentElement.dataset['theme'], 'light');
+    localStorage.clear();
+    tell(null);
+    assert.equal(document.documentElement.dataset['theme'], 'dark');
+  } finally {
+    globalThis.matchMedia = real;
   }
 });

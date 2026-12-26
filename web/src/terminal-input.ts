@@ -46,6 +46,8 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   PageDown: 'NPage',
   Tab: 'Tab',
 };
+/** So many deletions are still sent as keys. More, one request each, would hold up what is typed next. */
+const MAX_BACKSPACES = 8;
 const SENTINEL = '\u200b';
 // C0 control bytes; keep IME text and literal paste intact.
 export const controlText = (text: string): string =>
@@ -142,6 +144,11 @@ class TerminalInputController {
     return active;
   }
 
+  private erase(count: number): void {
+    if (count > MAX_BACKSPACES) this.enqueue({ text: '\x7f'.repeat(count), submit: false, raw: true });
+    else for (let i = 0; i < count; i++) this.enqueue({ key: 'BSpace' });
+  }
+
   private commit(): void {
     clearTimeout(this.finish);
     this.finish = undefined;
@@ -152,7 +159,7 @@ class TerminalInputController {
     while (common < old.length && common < current.length && old[common] === current[common]) common++;
     const text = current.slice(common).join('');
     const ctrl = (old.length > common || !!text) && this.consumeControl();
-    for (let i = common; i < old.length; i++) this.enqueue({ key: 'BSpace' });
+    this.erase(old.length - common);
     if (text)
       this.enqueue({
         text: ctrl ? controlText(current[common]!) + current.slice(common + 1).join('') : text,
@@ -258,13 +265,15 @@ class TerminalInputController {
     const ctrlCommand = controlKeyFromEvent(e, !!this.options.control?.());
     if (!ctrlCommand) return false;
     e.preventDefault();
+    const key = shiftedKey(ctrlCommand, e.shiftKey || this.shiftDown);
     if (this.composing) {
+      // The syllable the IME still holds goes first. It stays in the field, where the IME may
+      // write it once more without anything new to send.
       this.composing = false;
-      this.composed = false;
-      this.options.composition('');
-      this.reset();
-    }
-    void this.sendKey(shiftedKey(ctrlCommand, e.shiftKey || this.shiftDown));
+      this.commit();
+      this.consumeControl();
+      this.enqueue({ key });
+    } else void this.sendKey(key);
     return true;
   }
 

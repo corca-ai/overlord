@@ -238,7 +238,9 @@ class FieldWatcher {
 
   private begin(node: Field): void {
     if (this.current?.node === node) return;
-    this.end();
+    // A syllable begun elsewhere stays there.
+    if (this.current) this.end();
+    else this.options.flush();
     this.current = new FieldTyping(node);
     this.gone.observe(document.body, { subtree: true, childList: true, attributeFilter: ['disabled', 'inert'] });
     document.documentElement.classList.add('field-typing');

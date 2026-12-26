@@ -237,3 +237,23 @@ test('simulateLayout previews live window and pane boxes while preserving total 
     ['%1', '%0', '%2'],
   );
 });
+
+test('in a sidebar too narrow for a drawing the pane under the pointer is the target', () => {
+  const row = (pane: string, window: string, top: number, windowBox: DropRow['box']): DropRow => {
+    const box = { left: 0, top, width: 180, height: 40 };
+    const label = `${window.at(-1)}.${pane.at(-1)}`;
+    return { host: 'host-a', pane, window, label, live: true, box, rowBox: box, windowBox, joinRight: 0 };
+  };
+  const [first, second] = [
+    { left: 0, top: 100, width: 180, height: 120 },
+    { left: 0, top: 220, width: 180, height: 40 },
+  ];
+  const rows = [row('%1', 'a:0', 100, first), row('%2', 'a:0', 140, first), row('%3', 'a:0', 180, first)];
+  rows.push(row('%4', 'a:1', 220, second));
+  const drop = (pane: string, window: string, y: number): string => {
+    const target = pickDrop({ host: 'host-a', pane, window }, rows, viewport, 90, y);
+    return `${target?.mode} ${target?.row.pane}`;
+  };
+  assert.equal(drop('%4', 'a:1', 145), 'before %2');
+  assert.equal(drop('%1', 'a:0', 215), 'after %3');
+});

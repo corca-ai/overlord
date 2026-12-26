@@ -196,13 +196,13 @@ export class FakeHost {
       .join('');
   }
 
-  answer(url: URL, init: RequestInit): Response {
+  async answer(url: URL, init: RequestInit): Promise<Response> {
     if (!this.online) throw new TypeError('Failed to fetch');
     const { body: sent } = init;
     const file = sent instanceof Blob ? { type: sent.type, size: sent.size } : {};
     const body = (typeof sent === 'string' ? JSON.parse(sent) : file) as Record<string, unknown>;
     this.asked.push({ path: url.pathname, body });
-    const found = this.answers[url.pathname]?.(body, url.searchParams) ?? new Refusal(404, 'not found');
+    const found = (await this.answers[url.pathname]?.(body, url.searchParams)) ?? new Refusal(404, 'not found');
     if (found instanceof Response) return found;
     if (found instanceof Refusal) return Response.json({ error: found.error }, { status: found.status });
     return Response.json(found);

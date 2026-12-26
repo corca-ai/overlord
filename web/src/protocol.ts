@@ -175,16 +175,12 @@ function parsePanePosition(raw: unknown, paneIndex: string): { top: number; left
 }
 function parseSessionTask(raw: unknown): Task | null {
   if (raw == null) return null;
-  const rawTask = record(raw);
-  const task: Task = {
-    started_at: number(rawTask['started_at']),
-    finished_at: rawTask['finished_at'] == null ? null : number(rawTask['finished_at']),
-  };
-  const invalidStart = !Number.isSafeInteger(task.started_at) || task.started_at < 0;
-  const invalidFinish =
-    task.finished_at !== null && (!Number.isSafeInteger(task.finished_at) || task.finished_at < task.started_at);
-  if (invalidStart || invalidFinish) throw new Error('invalid task timing');
-  return task;
+  const { started_at, finished_at = null } = record(raw);
+  // An extension may tell nonsense. The session goes without a time then, not the host without its list.
+  if (typeof started_at !== 'number' || !Number.isSafeInteger(started_at) || started_at < 0) return null;
+  if (finished_at === null) return { started_at, finished_at };
+  if (typeof finished_at !== 'number' || !Number.isSafeInteger(finished_at) || finished_at < started_at) return null;
+  return { started_at, finished_at };
 }
 function parsePendingQuestions(r: Record<string, unknown>): number {
   const pendingQuestions = number(field(r, 'pending_questions', 'pendingQuestions') ?? 0);
@@ -277,6 +273,10 @@ export function isTransientError(e: unknown): boolean {
   if (e instanceof ApiError) return e.status === 408 || e.status === 429 || e.status >= 500;
   return true;
 }
+/** The host has forgotten the viewer that asked, which the screen notices a little later. */
+export const isViewerLost = (e: unknown): boolean => e instanceof ApiError && e.status === 409;
+/** It stopped for its user. */
+export const needsUser = (s: Session): boolean => s.state === 'needs_you' || s.pendingQuestions > 0;
 export async function responseJSON(r: Response): Promise<unknown> {
   if (r.ok) return (await r.json()) as unknown;
   // An error may not be ours (a proxy's HTML 502): report the status, not a JSON syntax error.

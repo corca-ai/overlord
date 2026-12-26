@@ -5,7 +5,10 @@ import {
   formatRelativeAge,
   formatResetFull,
   paceLabel,
+  parseQuotas,
+  quotaHeadroom,
   quotaRows,
+  quotaWindow,
   type QuotaAccount,
   type Quotas,
 } from '../web/src/quotas';
@@ -65,4 +68,15 @@ test('the latest reading counts, though a refresh failed since', () => {
   });
   const rows = quotaRows([read(90, NOW - 2 * 86_400_000), read(20, NOW - 600_000, 'usage unavailable')], NOW);
   assert.equal(rows.find((r) => r.account)?.account?.windows[0]?.remaining, 20);
+});
+
+test('the lowest quota of an Antigravity account shows, whichever models it is for', () => {
+  const window = (label: string, remaining: number): Record<string, unknown> => ({ label, remaining, resets_at: 2000 });
+  const windows = [window('7d', 90), window('Claude and GPT 7d', 40)];
+  const of = (provider: string): QuotaAccount =>
+    parseQuotas({ updated_at: 1, accounts: [{ id: 'a', provider, updated_at: 1, windows }], shared_accounts: [] })
+      .accounts[0]!;
+  assert.equal(quotaWindow(of('google'), '7d', 1000)?.remaining, 40);
+  assert.equal(quotaWindow(of('codex'), '7d', 1000)?.remaining, 90, 'a limit of one model is not that of the account');
+  assert.notEqual(quotaHeadroom(of('google').windows[1]!, 1000), null);
 });

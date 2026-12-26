@@ -62,16 +62,20 @@
       if (!(e.target instanceof Element && e.target.closest('.link-menu'))) oncloselinkmenu();
     };
     const key = (e: KeyboardEvent): void => {
-      if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
-      // Escape dismisses the menu and must not also reach the agent as an interrupt.
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); }
-      oncloselinkmenu();
+      if (!['Shift', 'Control', 'Alt', 'Meta', 'Escape'].includes(e.key)) oncloselinkmenu();
     };
+    // Escape dismisses the menu and must not also reach the agent as an interrupt.
+    const stopEsc = onEscapeCapture((e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      oncloselinkmenu();
+    });
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', key, true);
     return () => {
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', key, true);
+      stopEsc();
     };
   });
 </script>

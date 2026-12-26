@@ -8,11 +8,9 @@ import {
   pickVoiceTargets,
   type VoiceHostInfo,
 } from '../web/src/voice';
+import { concatInt16, downsampleTo16k, int16ToBase64 } from '../web/src/microphone';
+import { clearSpeakerSamples, enrollSpeakerSample } from '../web/src/speaker';
 import {
-  concatInt16,
-  downsampleTo16k,
-  enrollSpeakerSample,
-  int16ToBase64,
   mergeStreamText,
   startVoiceStream,
   type VoiceStreamCallbacks,
@@ -290,4 +288,41 @@ test('a voice sample reaches a host of an earlier version, which refuses its nam
     ['host-b.example', 'id', 'pcm_s16le_base64', 'label'],
     ['host-b.example', 'pcm_s16le_base64', 'label'],
   ]);
+});
+
+test('a voice server that loads its model first is waited for, but not long with another host to ask', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  fakeVoice(() => json({}));
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    asked.push(new URL(url).hostname);
+    return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+  });
+  let failure = '';
+  const failed = (e: unknown): void => {
+    failure = String(e);
+  };
+  const options = { language: '', context: '' };
+  startVoiceStream(async () => HOSTS.slice(0, 2), options, { onPartial() {}, onFailed: failed });
+  const pass = async (ms: number): Promise<void> => {
+    t.mock.timers.tick(ms);
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+  };
+  await pass(0);
+  await pass(14_000);
+  assert.deepEqual(asked, ['host-a.example']);
+  await pass(1_000);
+  assert.deepEqual(asked, ['host-a.example', 'host-b.example']);
+  await pass(46_000);
+  assert.equal(failure, '');
+  await pass(1_000);
+  assert.match(failure, /host-b: timeout/);
+});
+
+test('a host that keeps its voice samples is named', async (t) => {
+  t.mock.method(globalThis, 'fetch', (url: string) =>
+    Promise.resolve(url.includes('host-b') ? json({ error: 'busy' }, 503) : json({ samples: 0 })),
+  );
+  await assert.rejects(clearSpeakerSamples(HOSTS.slice(0, 2)), /^Error: host-b: .*busy/);
+  await clearSpeakerSamples(HOSTS.slice(0, 1));
 });

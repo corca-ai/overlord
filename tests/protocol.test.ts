@@ -39,7 +39,7 @@ test('working task time advances; completed task duration stays fixed regardless
   assert.equal(taskTime(task, 0), '0s');
 });
 
-test('task timing survives API and offline cache and rejects reversed or malformed intervals', () => {
+test('task timing survives API and offline cache and leaves out reversed or malformed intervals', () => {
   const parsed = parseSessions({ sessions: [{ ...baseRow, task: { started_at: 1000, finished_at: 31000 } }] });
   assert.equal(taskTime(parsed.sessions[0]!.task, 100000), '30s');
   assert.deepEqual(parseSessions(JSON.parse(JSON.stringify(parsed))), parsed);
@@ -49,7 +49,7 @@ test('task timing survives API and offline cache and rejects reversed or malform
     { started_at: '1000', finished_at: null },
     { started_at: -1, finished_at: null },
   ]) {
-    assert.throws(() => parseSessions({ sessions: [{ ...baseRow, task }] }));
+    assert.equal(parseSessions({ sessions: [{ ...baseRow, task }] }).sessions[0]!.task, null);
   }
 });
 

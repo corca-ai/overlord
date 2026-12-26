@@ -26,11 +26,9 @@ function findDropTarget(x: number, y: number): HTMLElement | null {
   if (vkb) {
     return isPointInDropTarget(x, y, vkb.getBoundingClientRect(), 10) ? vkb : null;
   }
-  for (const sel of ['.terminal-surface', '#toolbar']) {
-    const el = document.querySelector<HTMLElement>(sel);
-    if (el && isPointInDropTarget(x, y, el.getBoundingClientRect(), 6)) return el;
-  }
-  return null;
+  // Terminals that are kept open behind it have surfaces too.
+  const surface = document.querySelector<HTMLElement>('#detail:not(.parked) .terminal-surface');
+  return surface && isPointInDropTarget(x, y, surface.getBoundingClientRect(), 6) ? surface : null;
 }
 
 function setDropHighlight(prev: HTMLElement | null, next: HTMLElement | null): HTMLElement | null {

@@ -60,7 +60,13 @@ export class FilePanel {
     this.over = over;
   }
 
+  /** What is being asked for is not wanted any more. */
+  forget(): void {
+    this.seq++;
+  }
+
   close(notify = true): void {
+    this.forget();
     const shown = this.shown;
     if (!shown) return;
     this.loading?.abort();
@@ -68,7 +74,7 @@ export class FilePanel {
     this.editor = null;
     this.editing = false;
     this.syncedPath = '';
-    if (shown.src) URL.revokeObjectURL(shown.src);
+    for (const url of [shown.src, shown.fresh]) if (url) URL.revokeObjectURL(url);
     this.shown = null;
     if (notify && shown.path) this.over.onfile(null);
     this.focusBack();
@@ -97,16 +103,28 @@ export class FilePanel {
       expectedEtag,
       force,
     });
-    if (result.ok && this.shown?.path === path)
+    // One that is being opened anew brings its own text.
+    if (result.ok && this.shown?.path === path && this.shown.status === 'ready')
       this.shown = { ...this.shown, text: content, etag: result.etag, detail: fileSize(size ?? 0) };
     return result;
   };
 
   readonly reload = async (path: string): Promise<{ text: string; etag: string }> => {
-    const { text, format, locked, etag, bytes } = await fetchFileText(this.over.url(), this.over.pane(), path);
-    if (this.shown?.path === path)
-      this.shown = { ...this.shown, text, format, locked, etag, detail: sizeNote(bytes, locked) };
-    return { text, etag };
+    const page = this.shown?.path === path && this.shown.view === 'html';
+    // The address of a page is good only until its host restarts.
+    const [{ bytes, ...read }, info] = await Promise.all([
+      fetchFileText(this.over.url(), this.over.pane(), path),
+      page ? this.files.ask(path) : null,
+    ]);
+    const shown = this.shown;
+    if (shown?.path === path && shown.status === 'ready') {
+      if (shown.fresh) URL.revokeObjectURL(shown.fresh);
+      const blob = new Blob([bytes], { type: shown.blob?.type ?? '' });
+      const tabUrl = info ? viewUrl(this.over.url(), this.over.pane(), path, info.viewToken) : (shown.tabUrl ?? '');
+      const detail = sizeNote(bytes.byteLength, read.locked);
+      this.shown = { ...shown, ...read, blob, fresh: URL.createObjectURL(blob), tabUrl, detail };
+    }
+    return { text: read.text, etag: read.etag };
   };
 
   /** Opens the panel in place of whatever it showed. Keys belong to it while it is open, not to the agent behind it. */
@@ -149,11 +167,17 @@ export class FilePanel {
     if (this.shown === opened) this.shown = { ...opened, status: 'failed', note };
   }
 
-  /** `written`: the path as the terminal has it, which the answer was remembered under. */
-  show(info: FileInfo, written: string, line = 0, startPreview?: boolean): void {
+  /** `written`: the path as the terminal has it, which the answer was remembered under.
+   *  `replace`: the page's address names the file already, maybe by another path. */
+  show(
+    info: FileInfo,
+    written: string,
+    line = 0,
+    how: { preview?: boolean | undefined; replace?: boolean } = {},
+  ): void {
     const view = viewOf(info),
       { path } = info;
-    this.preview = startPreview ?? (view === 'html' ? true : undefined);
+    this.preview = how.preview ?? (view === 'html' ? true : undefined);
     const opened = this.open({
       title: baseName(path),
       detail: fileSize(info.size),
@@ -171,7 +195,7 @@ export class FilePanel {
       bottom: false,
     });
     this.syncedPath = path;
-    this.over.onfile({ path, line, preview: this.preview ?? false });
+    this.over.onfile({ path, line, preview: this.preview ?? false }, how.replace);
     if (info.previewable) void this.load(info, written, opened);
     else this.fail(opened, `Too large to preview (${fileSize(info.size)})`);
   }
@@ -196,7 +220,7 @@ export class FilePanel {
     const seq = ++this.seq;
     try {
       const info = await this.files.ask(path);
-      if (seq === this.seq && this.over.front() && info) this.show(info, path, line, startPreview);
+      if (seq === this.seq && this.over.front() && info) this.show(info, path, line, { preview: startPreview });
       return info !== null;
     } catch (e) {
       if (seq === this.seq && this.over.mounted()) this.over.error(errorMessage(e));
@@ -223,6 +247,14 @@ export class FilePanel {
     this.over.ondrawer({ tab: 'changes', dir: '', diff: found.path, ...since });
   };
 
+  /** To another line of the file that is open. */
+  private goTo(line: number): void {
+    const shown = this.shown;
+    if (!line || shown?.status !== 'ready' || shown.line === line) return;
+    this.shown = { ...shown, line };
+    this.editor?.goTo(line);
+  }
+
   /** The page's address names this file, or none. `wanted` tells whether it still does. */
   follow(target: FileRoute | null, wanted: () => boolean): void {
     if (!target) {
@@ -230,6 +262,7 @@ export class FilePanel {
       return;
     }
     const { path } = target;
+    if (this.shown?.path === path) this.goTo(target.line);
     if (this.shown?.path === path || this.syncedPath === path) return;
     this.syncedPath = path;
     const open = async (): Promise<void> => {
@@ -240,13 +273,14 @@ export class FilePanel {
           return;
         }
         if (info) {
-          this.show(info, path, target.line, target.preview);
+          this.show(info, path, target.line, { preview: target.preview, replace: true });
           return;
         }
         this.syncedPath = '';
         this.over.onfile(null);
-      } catch {
+      } catch (e) {
         if (this.syncedPath === path) this.syncedPath = '';
+        if (wanted()) this.over.error(errorMessage(e));
       }
     };
     void open();

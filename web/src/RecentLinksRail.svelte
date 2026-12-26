@@ -24,12 +24,14 @@
     links: readonly RecentLink[];
     scopeKey?: string;
     aboveVkb?: boolean;
+    /** Its terminal is kept behind another one. */
+    parked?: boolean;
     onfiles: () => void;
     onopenfile: (path: string) => void;
     oninserttext?: (text: string) => void;
   }
 
-  let { links, scopeKey = '', aboveVkb = false, onfiles, onopenfile, oninserttext }: Props = $props();
+  let { links, scopeKey = '', aboveVkb = false, parked = false, onfiles, onopenfile, oninserttext }: Props = $props();
 
   let railEl = $state<HTMLDivElement | null>(null);
   let freshKeys = $state<Set<string>>(new Set());
@@ -70,6 +72,13 @@
   $effect(() => {
     const scope = scopeKey;
     pinnedLinks = loadPinnedLinks(scope);
+    menuOpen = false;
+    ctxMenu = null;
+  });
+
+  // The menu of a chip is a child of the page, and would lie over the next terminal.
+  $effect(() => {
+    if (!parked) return;
     menuOpen = false;
     ctxMenu = null;
   });

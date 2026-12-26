@@ -161,9 +161,12 @@ export function expiresIn(seconds: number | null, now: number): string {
   return formatSingleDecimal(hours / 24, 'd');
 }
 export function quotaWindow(a: QuotaAccount | null, label: string, now: number): QuotaWindow | null {
+  // Antigravity counts some models apart, with their name before the period. What is lowest shows.
+  const named = (w: QuotaWindow): boolean =>
+    w.label === label || (a?.provider === 'google' && w.label.endsWith(` ${label}`));
   return (
     a?.windows
-      .filter((w) => w.label === label && (w.resetsAt === null || w.resetsAt * 1000 > now))
+      .filter((w) => named(w) && (w.resetsAt === null || w.resetsAt * 1000 > now))
       .reduce<QuotaWindow | null>((best, w) => (!best || w.remaining < best.remaining ? w : best), null) ?? null
   );
 }
@@ -179,7 +182,7 @@ export function bankedText(a: QuotaAccount | null, now: number): string {
 // reset's calendar/billing anniversary instead of treating every month as 30 days.
 export function quotaHeadroom(window: QuotaWindow, now: number): number | null {
   if (window.resetsAt === null || window.resetsAt * 1000 <= now) return null;
-  let period = window.label === '5h' ? 5 * 3600000 : window.label === '7d' ? 7 * 86400000 : 0;
+  let period = /\b5h$/.test(window.label) ? 5 * 3600000 : /\b7d$/.test(window.label) ? 7 * 86400000 : 0;
   if (window.label === 'month') {
     const end = new Date(window.resetsAt * 1000),
       start = new Date(end),

@@ -1,5 +1,5 @@
 import { clock, STORE } from './format';
-import { api, number, parsePeers, parseSessions, record } from './protocol';
+import { api, needsUser, number, parsePeers, parseSessions, record } from './protocol';
 import type { Peer, Session, Sessions, TailPeer } from './protocol';
 import { parseQuotas } from './quotas';
 import type { Quotas } from './quotas';
@@ -17,14 +17,6 @@ export interface Host extends Peer {
   metricsTimer: ReturnType<typeof setTimeout> | undefined;
   metricsBusy: boolean;
 }
-
-export const STATE_ORDER: Readonly<Record<string, number>> = {
-  needs_you: 0,
-  error: 1,
-  working: 2,
-  running: 3,
-  idle: 4,
-};
 
 const BACKOFF = [5000, 10000, 20000, 30000];
 
@@ -59,19 +51,8 @@ export function hostConnectionNotice(
   return `${host.name}: ${reason}${last ? ` · data ${clock(last)}` : ''} · retry ${backoffMs(host.fails) / 1000}s`;
 }
 
-export function sortSessionRows<H>(rows: { h: H; s: Session; live: boolean }[]): { h: H; s: Session; live: boolean }[] {
-  return [...rows]
-    .sort(
-      (a, b) =>
-        Number(b.live) - Number(a.live) ||
-        (STATE_ORDER[a.s.state] ?? 9) - (STATE_ORDER[b.s.state] ?? 9) ||
-        b.s.state_at - a.s.state_at,
-    )
-    .reverse();
-}
-
 function isSessionUnread(s: Session): boolean {
-  return s.unseen || s.state === 'needs_you' || s.pendingQuestions > 0;
+  return s.unseen || needsUser(s);
 }
 
 export function countUnreadSessions(
@@ -92,7 +73,7 @@ export function sessionPollInterval(opts: {
 }
 
 export function hasActiveSessions(sessions?: readonly Session[]): boolean {
-  return sessions?.some((s) => s.state === 'working' || s.state === 'needs_you' || s.pendingQuestions > 0) ?? true;
+  return sessions?.some((s) => s.state === 'working' || needsUser(s)) ?? true;
 }
 
 export async function fetchHostSessions(
@@ -107,7 +88,7 @@ export async function fetchHostSessions(
   const path = params.length ? `/api/sessions?${params.join('&')}` : '/api/sessions';
   const ctl = new AbortController();
   const timer = setTimeout(() => {
-    ctl.abort();
+    ctl.abort(new Error('timeout'));
   }, 6000);
   try {
     const res = await fetch(url + path, { signal: ctl.signal });

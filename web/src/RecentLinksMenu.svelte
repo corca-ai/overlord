@@ -1,8 +1,8 @@
 <script lang="ts">
   import CloseIcon from './CloseIcon.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { RecentLink } from './protocol';
-  import { isCoarsePointer, onEscapeCapture } from './dom-guards';
+  import { isCoarsePointer, onEscapeCapture, returnFocus } from './dom-guards';
   import { baseName, formatChipLabel, formatSubPath, itemKey, partitionLinks, type RailLink } from './recent-links';
 
   interface Props {
@@ -20,6 +20,7 @@
   let query = $state('');
   let activeIndex = $state(0);
   let searchInput = $state<HTMLInputElement | null>(null);
+  let list = $state<HTMLElement | null>(null);
 
   const groups = $derived(partitionLinks(pinned, recent, query));
   const flatItems = $derived<RailLink[]>([...groups.pinned, ...groups.recent]);
@@ -36,6 +37,7 @@
   });
 
   onMount(() => {
+    giveBack = returnFocus();
     if (!isCoarsePointer()) searchInput?.focus();
     const outside = (e: Event): void => {
       // The keyboard types into the search box: pressing it is not leaving the menu.
@@ -45,6 +47,7 @@
       e.preventDefault();
       e.stopPropagation();
       onclose();
+      giveBack();
     });
     document.addEventListener('pointerdown', outside, true);
     return () => {
@@ -53,19 +56,33 @@
     };
   });
 
+  /** The pointer picks only what is in sight already; the arrow keys go beyond. */
+  function goTo(index: number): void {
+    activeIndex = index;
+    void tick().then(() => list?.querySelector('.chip-menu-row.active')?.scrollIntoView({ block: 'nearest' }));
+  }
+
+  let giveBack = (): void => {};
+  let pointed = '';
+  /** Rows that scroll past under a resting pointer are not pointed at. */
+  function pointAt(e: PointerEvent, index: number): void {
+    const at = `${e.clientX} ${e.clientY}`;
+    if (at !== pointed && pointed) activeIndex = index;
+    pointed = at;
+  }
+
   function onSearchKeydown(e: KeyboardEvent): void {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (flatItems.length > 0) activeIndex = (activeIndex + 1) % flatItems.length;
+      if (flatItems.length > 0) goTo((activeIndex + 1) % flatItems.length);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (flatItems.length > 0) activeIndex = (activeIndex - 1 + flatItems.length) % flatItems.length;
+      if (flatItems.length > 0) goTo((activeIndex - 1 + flatItems.length) % flatItems.length);
     } else if (e.key === 'Enter') {
       const target = flatItems[activeIndex];
       if (!target) return;
       e.preventDefault();
-      onselect(target);
-      onclose();
+      pick(target);
     }
   }
 
@@ -76,11 +93,13 @@
   function pick(item: RecentLink): void {
     onselect(item);
     onclose();
+    // A file takes the keyboard itself; a page opens beside this one.
+    if (item.kind === 'url') giveBack();
   }
 </script>
 
 {#snippet linkRow(item: RailLink, idx: number)}
-  <div class="chip-menu-row" class:active={idx === activeIndex} role="presentation" onpointerenter={() => { activeIndex = idx; }}>
+  <div class="chip-menu-row" class:active={idx === activeIndex} role="presentation" onpointermove={(e) => { pointAt(e, idx); }}>
     <button
       type="button"
       class="chip-menu-main"
@@ -143,7 +162,7 @@
     {/if}
     <span class="search-count" aria-live="polite">{flatItems.length}</span>
   </div>
-  <div class="chip-menu-list">
+  <div class="chip-menu-list" bind:this={list}>
     {#if flatItems.length === 0}
       <p class="chip-menu-empty">{query ? 'No matching chips' : 'No chips yet'}</p>
     {:else}

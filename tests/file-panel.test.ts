@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import './page/svelte-loader';
-import { FakeHost, session } from './page/host';
+import { FakeHost, Refusal, session } from './page/host';
 
 const { FilePanel } = await import('../web/src/file-panel.svelte.ts');
 const { KnownFiles } = await import('../web/src/file-links.svelte.ts');
@@ -11,7 +11,11 @@ afterEach(() => {
 });
 
 /** A panel over the pane `%1` of a host that has the one file `/repo/a.txt`. */
-function start(): { host: FakeHost; panel: InstanceType<typeof FilePanel>; addresses: unknown[] } {
+function start(error: (message: string) => void = (message) => assert.fail(message)): {
+  host: FakeHost;
+  panel: InstanceType<typeof FilePanel>;
+  addresses: unknown[];
+} {
   const host = new FakeHost('mac', '', [session('%1')]);
   let text = 'one';
   const info = { exists: true, path: '/repo/a.txt', kind: 'text', mime: 'text/plain', size: 3, previewable: true };
@@ -38,7 +42,7 @@ function start(): { host: FakeHost; panel: InstanceType<typeof FilePanel>; addre
     leaving: () => {},
     onfile: (file) => addresses.push(file?.path ?? null),
     ondrawer: () => {},
-    error: (message) => assert.fail(message),
+    error,
   });
   return { host, panel, addresses };
 }
@@ -88,4 +92,81 @@ test('a save keeps the line endings and the mark a file began with, and refuses 
   await panel.reload('/repo/a.txt');
   assert.match(panel.shown?.detail ?? '', /mixed line endings, read-only/);
   await assert.rejects(panel.save('/repo/a.txt', 'x', undefined, true), /cannot be saved/);
+});
+
+test('a page that is read again gets the address and the download of now', async () => {
+  const { panel, host } = start();
+  let token = 'old';
+  const answer = host.answers['/api/file']!;
+  host.answers['/api/file'] = (body, query) =>
+    query.has('meta')
+      ? {
+          exists: true,
+          path: '/repo/a.html',
+          kind: 'text',
+          mime: 'text/html',
+          size: 3,
+          previewable: true,
+          view_token: token,
+        }
+      : answer(body, query);
+  await panel.openProjectFile('a.html');
+  await loaded(panel);
+  const { src } = panel.shown!;
+  answer({ content: 'new', force: true }, new URLSearchParams());
+  token = 'new';
+  await panel.reload('/repo/a.html');
+  assert.match(panel.shown?.tabUrl ?? '', /\/new\//);
+  assert.equal(panel.shown?.src, src, 'still the same opened file');
+  assert.ok(panel.shown?.fresh && panel.shown.fresh !== src);
+  assert.equal(await panel.shown?.blob?.text(), 'new');
+});
+
+test('a file that is opened again while it is being saved still loads', async () => {
+  const { panel, host } = start();
+  await panel.openProjectFile('a.txt');
+  await loaded(panel);
+  const answer = host.answers['/api/file']!;
+  let opened = (): void => {};
+  const opening = new Promise<void>((resolve) => (opened = resolve));
+  let saving: Promise<unknown> = Promise.resolve();
+  // The save is answered once the file is being read again, and the reading after the save.
+  host.answers['/api/file'] = async (body, query) => {
+    if ('content' in body) await opening;
+    else if (!query.has('meta')) {
+      opened();
+      await saving;
+    }
+    return answer(body, query);
+  };
+  saving = panel.save('/repo/a.txt', 'two', panel.shown?.etag);
+  await panel.openProjectFile('a.txt');
+  await saving;
+  await loaded(panel);
+  assert.equal(panel.shown?.text, 'two');
+});
+
+test('the address leads to another line of the open file without reading it again', async () => {
+  const { panel, host } = start();
+  const at = (line: number): void => panel.follow({ path: '/repo/a.txt', line, preview: false }, () => true);
+  at(1);
+  await loaded(panel);
+  const asked = host.sent('/api/file').length;
+  at(7);
+  assert.equal(panel.shown?.line, 7);
+  assert.equal(host.sent('/api/file').length, asked);
+});
+
+test('an address whose file cannot be looked up says why, and can be tried again', async () => {
+  const errors: string[] = [];
+  const { panel, host } = start((message) => errors.push(message));
+  const answer = host.answers['/api/file']!;
+  host.answers['/api/file'] = () => new Refusal(503, 'tmux did not answer');
+  const follow = (): void => panel.follow({ path: '/repo/a.txt', line: 1, preview: false }, () => true);
+  follow();
+  for (let i = 0; !errors.length && i < 200; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(errors, ['tmux did not answer']);
+  host.answers['/api/file'] = answer;
+  follow();
+  await loaded(panel);
 });

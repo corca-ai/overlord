@@ -163,6 +163,14 @@ function pickSchematicPaneDrop(ctx: DropCtx, win: WinTargetCtx): DropTarget | nu
   };
 }
 
+/** When dragging vertically on the left (agent/project columns), behave like a plain vertical list.
+ * A narrow sidebar is nothing but that list: its panes are drawn as the rows themselves. */
+function overList(rows: readonly DropRow[], x: number): boolean {
+  if (!rows.every((r) => r.rowBox)) return false;
+  const plain = rows.every((r) => r.box.left === r.rowBox?.left && r.box.width === r.rowBox.width);
+  return plain || x < Math.min(...rows.map((r) => r.box.left));
+}
+
 type PickDropArgs = [
   source: PanePlace,
   rows: readonly DropRow[],
@@ -192,12 +200,8 @@ export function pickDrop(...args: PickDropArgs): DropTarget | null {
   const winBox = winHit.windowBox;
   const winLabel = winHit.window.split(':').at(-1) ?? winHit.window;
   const win: WinTargetCtx = { winRows, winBox, winLabel };
-  const graphicLeft = Math.min(...winRows.map((r) => r.box.left));
 
-  // When dragging vertically on the left (agent/project columns), behave like a plain vertical list.
-  if (x < graphicLeft && winRows.every((r) => r.rowBox)) {
-    return pickLeftListDrop(ctx, win);
-  }
+  if (overList(winRows, x)) return pickLeftListDrop(ctx, win);
 
   const band = pickWindowBand(ctx, winHit, winBox);
   if (band !== 'middle') {

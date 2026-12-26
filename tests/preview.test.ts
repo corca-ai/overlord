@@ -275,6 +275,10 @@ test('excessive nesting and element counts show the complete source instead of c
   let nested = 'still readable';
   for (let i = 0; i < 100; i++) nested = `[${nested}](https://example.com)`;
   assert.deepEqual(parseInline(nested), [{ t: 'text', v: nested }]);
+  const began = performance.now();
+  assert.equal(parseMarkdown(`# a${' '.repeat(30_000)}b`)[0]!.t, 'heading');
+  assert.equal(parseMarkdown('forty characters of ordinary, plain text\n'.repeat(25_000)).length, 1);
+  assert.ok(performance.now() - began < 1500, 'long headings and paragraphs take no time');
   const prose = 'A **heading**\n\n' + 'This is ordinary prose. '.repeat(50_000);
   assert.equal(parseMarkdown(prose)[0]!.t, 'p');
   assert.equal(parseMarkdown(prose)[1]!.t, 'p', 'a long paragraph with few elements still keeps its formatting');
@@ -360,6 +364,15 @@ test('html-inspect formats relative path, selector, text, and injects srcdoc shi
   });
   const injected = injectInspectShim('<html><head><title>x</title></head><body></body></html>');
   assert.match(injected, /<head><script>.*overlordInspectPick.*<\/script><title>/);
+  const at = (html: string): string => injectInspectShim(html).split('<script>(()')[0]!;
+  assert.equal(at('<body>İstanbul<header><h1>'), '');
+  assert.equal(
+    at('<!-- <head> -->\n<!DOCTYPE html><html lang="a>b"><body>'),
+    '<!-- <head> -->\n<!DOCTYPE html><html lang="a>b">',
+  );
+  assert.equal(at('<HEAD data-x="a>b"><title>'), '<HEAD data-x="a>b">');
+  assert.equal(at('<header>'), '');
+  assert.equal(at('<head title="open'), '');
 });
 
 test('code editor language loader covers shell, config, diff, and major source files', async () => {
@@ -473,4 +486,67 @@ test('many formulas leave the page time to answer', async () => {
   const total = performance.now() - began;
   clearInterval(clock);
   assert.ok(longest < total / 2, `${longest} of ${total} ms`);
+});
+
+test('a list goes on after several blank lines, in its code and between its items', () => {
+  const doc = '- step:\n\n  ```py\n  a = 1\n\n\n  b = 2\n  ```\n\n\n- next\n\n# After';
+  const [list, after, ...more] = parseMarkdown(doc);
+  assert.equal(list?.t === 'list' && list.items.length, 2);
+  const code = list?.t === 'list' ? list.items[0]!.c.at(-1) : undefined;
+  assert.deepEqual(code, { t: 'code', lang: 'py', v: 'a = 1\n\n\nb = 2' });
+  assert.equal(after?.t, 'heading');
+  assert.deepEqual(more, []);
+});
+
+test('tabs nest a list as deep as spaces do, and stay in its code', () => {
+  assert.equal(md('- a\n\t- b\n\t\t- c'), md('- a\n    - b\n        - c'));
+  const [list] = parseMarkdown('- a\n\n\t```\n\tif x {\n\t\ty\n\t```');
+  const code = list?.t === 'list' ? list.items[0]!.c.at(-1) : undefined;
+  assert.equal(code?.t === 'code' && code.v.split('\n')[1]?.trim(), 'y');
+  assert.match(code?.t === 'code' ? code.v : '', /if x \{\n\s+y/);
+});
+
+test('an address keeps the bracket that belongs to it', () => {
+  const link = (source: string): string => {
+    const found = parseInline(source).find((node) => node.t === 'link');
+    return found?.t === 'link' ? found.href : '';
+  };
+  assert.equal(link('see https://x.org/Rust_(language).'), 'https://x.org/Rust_(language)');
+  assert.equal(link('(see https://x.org/Rust)'), 'https://x.org/Rust');
+});
+
+test('variables of a shell are no formula', () => {
+  for (const source of ['${dir}/${name}.log', '$a/$b', '$dir/$sub'])
+    assert.doesNotMatch(JSON.stringify(parseInline(source)), /"math"/, source);
+  for (const source of ['the $i$th of $x$', 'an $m$x$n$ matrix', '$n$by$m$'])
+    assert.equal(JSON.stringify(parseInline(source)).match(/"math"/g)?.length, 2, source);
+});
+
+test('quoted addresses in a list are links of their own', () => {
+  const found = parseInline("['https://x.example/a','https://x.example/b']");
+  const links = found.flatMap((node) => (node.t === 'link' ? [node.href] : []));
+  assert.deepEqual(links, ['https://x.example/a', 'https://x.example/b']);
+});
+
+test('an address in Markdown goes on in any script, and ends where a sentence does', () => {
+  const linked = (source: string): string[] =>
+    parseInline(source).flatMap((node) => (node.t === 'link' ? [inline(node.c)] : []));
+  assert.deepEqual(linked('see https://ko.wikipedia.org/wiki/대한민국 now'), [
+    'https://ko.wikipedia.org/wiki/대한민국',
+  ]);
+  assert.deepEqual(linked('https://example.com에서 봅니다'), ['https://example.com']);
+  assert.deepEqual(linked('**https://example.com/a**, ~~http://m5m:8787/b~~'), []);
+});
+
+test('emphasis inside emphasis may end together with it', () => {
+  const em = (...c: Inline[]): Inline => ({ t: 'em', c }),
+    strong = (...c: Inline[]): Inline => ({ t: 'strong', c }),
+    word = (v: string): Inline => ({ t: 'text', v });
+  assert.deepEqual(parseInline('**bold *italic***'), [strong(word('bold '), em(word('italic')))]);
+  assert.deepEqual(parseInline('*em **strong***'), [em(word('em '), strong(word('strong')))]);
+  assert.deepEqual(parseInline('**2 * 3** and ***both***'), [
+    strong(word('2 * 3')),
+    word(' and '),
+    strong(em(word('both'))),
+  ]);
 });

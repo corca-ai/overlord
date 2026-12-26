@@ -32,6 +32,7 @@ import {
   defaultHighlightStyle,
   HighlightStyle,
   indentOnInput,
+  indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
@@ -74,6 +75,7 @@ export interface EditorHandle {
   paste: () => Promise<void>;
   getValue: () => string;
   setValue: (doc: string) => void;
+  goTo: (line: number) => void;
   focus: () => void;
   destroy: () => void;
 }
@@ -296,7 +298,7 @@ async function pasteClipboard(insert: (text: string) => void): Promise<void> {
 
 async function cutSelection(view: EditorView): Promise<void> {
   const { from, to } = view.state.selection.main;
-  if (from === to) return;
+  if (from === to || view.state.readOnly) return;
   const text = view.state.sliceDoc(from, to);
   view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from }, scrollIntoView: true });
   try {
@@ -333,6 +335,34 @@ function buildKeymap(onSave: () => void, readOnly = false): Extension {
   ]);
 }
 
+const TABBED = /(?:\.go|\.mk|(?:^|\/)(?:GNU)?[Mm]akefile)$/;
+const FOUR_WIDE = /\.(?:py|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|zig)$/i;
+/** By how much a line is set in more than the one before it: a tab, some spaces, or '' for
+ *  neither. One space is the text of a comment, more than eight an alignment. */
+function step(blank: string, before: number): string {
+  if (blank.startsWith('\t')) return '\t';
+  const deeper = blank.length - before;
+  return deeper > 1 && deeper <= 8 ? ' '.repeat(deeper) : '';
+}
+/** What one level is in this file: what most of its indented lines go in by. A file with none
+ *  gets what its language is usually written with. */
+function indentOf(doc: string, path: string): string {
+  const seen = new Map<string, number>();
+  let before = 0;
+  for (const line of doc.split('\n', 2000)) {
+    if (!line.trim()) continue;
+    const [blank] = /^[ \t]*/.exec(line)!;
+    const unit = step(blank, before);
+    before = blank.length;
+    if (unit) seen.set(unit, (seen.get(unit) ?? 0) + 1);
+  }
+  const [most] = [...seen].sort((a, b) => b[1] - a[1]);
+  if (most) return most[0];
+  return TABBED.test(path) ? '\t' : ' '.repeat(FOUR_WIDE.test(path) ? 4 : 2);
+}
+/** As the document counts: every line break is one character there. */
+const unified = (text: string): string => text.replace(/\r\n?/g, '\n');
+
 function buildExtensions(opts: EditorOptions, lang: Extension[], onUpdate: Extension): Extension[] {
   const extensions: Extension[] = [
     lineNumbers(),
@@ -341,6 +371,7 @@ function buildExtensions(opts: EditorOptions, lang: Extension[], onUpdate: Exten
     history(),
     drawSelection(),
     indentOnInput(),
+    indentUnit.of(indentOf(opts.doc, opts.path)),
     bracketMatching(),
     highlightSelectionMatches(),
     overlordTheme,
@@ -379,7 +410,10 @@ class CodeEditorController {
     if (opts.line) scrollToTargetLine(this.view, opts.line);
   }
 
-  private replaceRange(from: number, to: number, insert: string): void {
+  private replaceRange(from: number, to: number, value: string): void {
+    const insert = unified(value);
+    // Only the editor's own keys respect this by themselves.
+    if (this.view.state.readOnly) return;
     this.internalDispatch = true;
     try {
       this.view.dispatch({
@@ -400,9 +434,11 @@ class CodeEditorController {
   };
 
   readonly composeText = (value: string): void => {
+    // Nothing was being composed: what is selected stays.
+    if (!value && !this.preedit) return;
     const base = this.preedit ?? this.view.state.selection.main;
     this.replaceRange(base.from, base.to, value);
-    this.preedit = value ? { from: base.from, to: base.from + value.length } : null;
+    this.preedit = value && !this.view.state.readOnly ? { from: base.from, to: base.from + value.length } : null;
   };
 
   readonly runKey = (k: string): void => {
@@ -426,7 +462,8 @@ class CodeEditorController {
     VKB_COMMANDS[k]?.(this.view);
   };
 
-  readonly setValue = (doc: string): void => {
+  readonly setValue = (value: string): void => {
+    const doc = unified(value);
     this.preedit = null;
     this.internalDispatch = true;
     try {
@@ -450,6 +487,9 @@ class CodeEditorController {
       paste: () => pasteClipboard(this.insertText),
       getValue: () => this.view.state.doc.toString(),
       setValue: this.setValue,
+      goTo: (line) => {
+        scrollToTargetLine(this.view, line);
+      },
       focus: () => {
         this.view.focus();
       },

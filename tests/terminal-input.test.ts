@@ -604,3 +604,38 @@ test('it is told when typing stops and goes on, and a paste too long for the hos
   assert.deepEqual(told, ['too long', true, false]);
   controller.destroy();
 });
+
+test('much that is deleted at once goes as one, and what is typed next arrives', async () => {
+  const f = fixture();
+  f.input('x'.repeat(400));
+  await pause();
+  f.commands.length = 0;
+  f.input('');
+  f.input('new');
+  f.event('keydown', { key: 'Enter' });
+  await pause();
+  const text = f.commands.map((c) => ('text' in c ? c.text : `<${c.key}>`)).join('');
+  assert.equal(text, `${'\x7f'.repeat(400)}new<Enter>`);
+});
+
+test('a control key pressed over a syllable being composed comes after it', async () => {
+  const f = fixture();
+  f.event('compositionstart');
+  f.input('한', true);
+  f.event('keydown', { key: 'ㅓ', code: 'KeyJ', ctrlKey: true, isComposing: true });
+  f.event('compositionend');
+  await pause();
+  assert.deepEqual(f.commands, [{ text: '한', submit: false, raw: true }, { key: 'C-j' }]);
+});
+
+test('an IME that writes its syllable after the control key does not send it twice', async () => {
+  const f = fixture();
+  f.event('compositionstart');
+  f.input('한', true);
+  f.event('keydown', { key: 'ㅊ', code: 'KeyC', ctrlKey: true, isComposing: true });
+  f.input('한', true);
+  f.event('compositionend');
+  f.input('한');
+  await pause();
+  assert.deepEqual(f.commands, [{ text: '한', submit: false, raw: true }, { key: 'C-c' }]);
+});

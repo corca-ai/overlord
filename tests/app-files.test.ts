@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { clipboard } from './page/browser';
 import { Refusal, session, type FakeHost } from './page/host';
-import { Page, until } from './page/page';
+import { EditorView } from '@codemirror/view';
+import { Page, pause, until } from './page/page';
 
 let page: Page;
 let mac: FakeHost;
@@ -239,4 +240,102 @@ test('a mouse draws the area, a key copies it, and Escape gives up the choice be
   page.press('Escape');
   assert.equal(page.find('.area-bar'), null);
   assert.ok(page.find('.file-body img'), 'the image is still open');
+});
+
+test('a diff that comes after it was left does not open again', async () => {
+  start('/t/mac/1?drawer=changes');
+  const row = await until('the changed file', () => button('src/main.rs'));
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let answered = false;
+  mac.answers['/api/git-diff'] = async () => {
+    await held;
+    answered = true;
+    return { path: 'src/main.rs', diff: '+new', abs: '/repo/src/main.rs', previewable: true };
+  };
+  row.click();
+  await until('the diff on its way', () => page.find('.diff-body'));
+  await page.click('Changes list');
+  await until('the list', () => !page.find('.diff-body'));
+  release();
+  await until('the late answer', () => answered);
+  await pause(50);
+  assert.ok(!page.find('.diff-body'));
+});
+
+test('Back leaves a file the host knows by another path', async () => {
+  start('/t/mac/1');
+  await until('the terminal', () => page.find('#screen.remote'));
+  const answer = mac.answers['/api/file']!;
+  mac.answers['/api/file'] = (body, query) => {
+    const path = (query.get('path') ?? '').replace('/link/', '/repo/');
+    return answer(body, new URLSearchParams({ ...Object.fromEntries(query), path }));
+  };
+  history.pushState({ ...(history.state as object), depth: 1 }, '', '/t/mac/1?file=%2Flink%2FREADME.md');
+  window.dispatchEvent(new PopStateEvent('popstate', { state: history.state as unknown }));
+  await until('the file', () => new URLSearchParams(location.search).get('file') === '/repo/README.md');
+  history.back();
+  await until('the terminal alone', () => location.search === '' && !page.find('.side-panel'));
+  await pause(50);
+  assert.equal(location.search, '');
+});
+
+test('Escape in the terminal goes to the agent, whatever is open in the sidebar', async () => {
+  start('/t/mac/1', true);
+  mac.answers['/api/quotas'] = () => ({ updated_at: Date.now(), accounts: [] });
+  await until('the terminal', () => page.find('#screen.remote'));
+  page.find('.quota-row')!.click();
+  await until('the detail', () => page.find('.quota-detail'));
+  const input = page.find('#terminal-input')!;
+  input.focus();
+  page.press('Escape', input);
+  await until('the key', () => mac.typed('%1') !== '');
+  assert.ok(page.find('.quota-detail'));
+});
+
+/** Holds back the answers `which` picks until the returned function is called. */
+function hold(which: (path: string, meta: boolean) => boolean): () => void {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const answer = mac.answers['/api/file']!;
+  mac.answers['/api/file'] = async (body, query) => {
+    if (which(query.get('path') ?? '', query.has('meta'))) await held;
+    return answer(body, query);
+  };
+  return release;
+}
+
+for (const how of ['Close', 'Back'])
+  test(`a file that answers after ${how} stays closed`, async () => {
+    start('/t/mac/1', true);
+    history.pushState(null, '', '/t/mac/1?drawer=files');
+    dispatchEvent(new PopStateEvent('popstate'));
+    const file = await until('the file', () => button('README.md'));
+    const release = hold((_, meta) => meta);
+    file.click();
+    await pause(20);
+    if (how === 'Back') history.back();
+    else await page.click('Close');
+    await until('no panel', () => !page.find('.side-panel'));
+    release();
+    await pause(100);
+    assert.equal(page.find('.side-panel'), null);
+  });
+
+test('a refresh that hangs does not hold up saving the next file', async () => {
+  start('/t/mac/1?file=/repo/README.md&preview=0', true);
+  const editor = (): EditorView | null => {
+    const dom = document.querySelector<HTMLElement>('.cm-editor');
+    return dom && EditorView.findFromDOM(dom);
+  };
+  const shows = (text: string) => (): boolean => editor()?.state.doc.toString() === text;
+  await until('the first file', shows(FILES['/repo/README.md']!));
+  const release = hold((path, meta) => path === '/repo/README.md' && !meta);
+  await page.click('Refresh');
+  history.pushState(null, '', '/t/mac/1?file=/repo/src/main.rs&preview=0');
+  dispatchEvent(new PopStateEvent('popstate'));
+  await until('the next file', shows(FILES['/repo/src/main.rs']!));
+  editor()!.dispatch({ changes: { from: 0, insert: '// ' } });
+  await until('it can be saved', () => (page.named('Save') as HTMLButtonElement | null)?.disabled === false);
+  release();
 });

@@ -138,7 +138,6 @@
   --err-fg: oklch(from var(--accent-ink) l c var(--hue-red));
   --need-bg: oklch(from var(--accent-wash) l c var(--hue-amber));
   --shortcut-bg: oklch(from var(--accent-bg) l c var(--hue-green));
-  --shortcut-bg-press: oklch(from var(--accent-bg-press) l c var(--hue-green));
   --shortcut-wash: oklch(from var(--accent-wash) l c var(--hue-green));
   --shortcut-fg: oklch(from var(--accent-fg) l c var(--hue-green));
 

@@ -12,7 +12,9 @@ import type { SnapshotView } from './terminal';
 const FOUND_FOR = 30_000,
   MISSING_FOR = 10_000,
   RESTS = 120,
-  NOTE_FOR = 1800;
+  NOTE_FOR = 1800,
+  REPAINT_PACE = 200,
+  REMEMBERED = 64;
 type Timer = ReturnType<typeof setTimeout> | undefined;
 
 /** Which files the host has, as far as it was asked lately. */
@@ -34,6 +36,8 @@ export class KnownFiles {
   }
 
   private learn(path: string, info: FileInfo | null): FileInfo | null {
+    if (this.files.size >= REMEMBERED)
+      for (const old of this.files.keys()) if (this.known(old) === undefined) this.files.delete(old);
     this.files.set(path, { info, at: Date.now() });
     return info;
   }
@@ -84,6 +88,8 @@ export class ScreenLinks {
   private frame = 0;
   private lastCell = '';
   private lastPainted = -1;
+  private lastUpdate = 0;
+  private repaint: Timer;
   private askTimer: Timer;
   private askingAbout = '';
   private menuTimer: Timer;
@@ -121,6 +127,7 @@ export class ScreenLinks {
     if (key === this.lastCell && this.on.painted() === this.lastPainted) return;
     this.lastCell = key;
     this.lastPainted = this.on.painted();
+    this.lastUpdate = performance.now();
     const next = this.confirmed(cell && view ? view.linkAt(cell) : null);
     if (!sameLink(this.hovered, next)) this.hovered = next;
   };
@@ -142,7 +149,20 @@ export class ScreenLinks {
     });
   }
 
+  /** After a repaint, which may come many times a second while all links are looked for anew. */
+  private scheduleRepainted(): void {
+    const wait = this.lastUpdate + REPAINT_PACE - performance.now();
+    if (wait <= 0) this.schedule();
+    else
+      this.repaint ??= setTimeout(() => {
+        this.repaint = undefined;
+        this.update();
+      }, wait);
+  }
+
   private readonly unschedule = (): void => {
+    clearTimeout(this.repaint);
+    this.repaint = undefined;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
   };
@@ -226,13 +246,9 @@ export class ScreenLinks {
   repainted(remote: boolean): void {
     const shown = untrack(() => this.menu);
     if (!this.mouse && !shown) return;
-    this.schedule();
-    const there =
-      remote &&
-      this.on
-        .view()
-        ?.links()
-        .some((link) => sameLink(link, shown?.link ?? null));
-    if (shown && !there) this.close();
+    this.scheduleRepainted();
+    if (!shown) return;
+    const links = remote ? this.on.view()?.links() : undefined;
+    if (!links?.some((link) => sameLink(link, shown.link))) this.close();
   }
 }

@@ -144,3 +144,57 @@ test('what was typed while a recording ran does not turn up afterwards', async (
   assert.equal(syllable, '', 'the keyboard has nothing left to hand over');
   assert.equal(field().value, 'all of it');
 });
+
+async function finish(): Promise<void> {
+  await until('the recording', () => button('Done'));
+  button('Done').click();
+  await until('the end', () => {
+    const again = button('Record voice') as HTMLButtonElement | undefined;
+    return again && !again.disabled;
+  });
+}
+
+/** Records with this microphone, after what began as the composer opened. */
+async function recordWith(tracks: object[]): Promise<void> {
+  ready();
+  await finish();
+  microphone = () => Promise.resolve({ getTracks: () => tracks });
+  button('Record voice').click();
+}
+
+test('a microphone that goes away ends the recording and keeps what was said', async () => {
+  const track = { onended: null as (() => void) | null, stop() {} };
+  await recordWith([track]);
+  await until('the microphone', () => track.onended);
+  say(1);
+  track.onended!();
+  await until('the text', () => field().value === 'all of it');
+  await until('the reason', () => document.body.textContent.includes('microphone was turned off'));
+  assert.ok(button('Record voice'));
+});
+
+test('a composer closed before the sound has begun lets the microphone go', async () => {
+  let stopped = 0;
+  const Ready = Reflect.get(globalThis, 'AudioContext') as new () => object;
+  let asked = false;
+  class Waiting extends Ready {
+    state = 'suspended';
+    // Some browsers never answer this without a touch.
+    resume = (): Promise<void> => {
+      asked = true;
+      return new Promise(() => {});
+    };
+  }
+  await recordWith([]);
+  await finish();
+  Object.assign(globalThis, { AudioContext: Waiting });
+  microphone = () => Promise.resolve({ getTracks: () => [{ stop: () => stopped++ }] });
+  button('Record voice').click();
+  await until('the question', () => asked);
+  await unmount(composer);
+  await until('it let go', () => stopped > 0);
+  composer = mount(VoiceComposer, {
+    target: document.body,
+    props: { hosts: [], voiceHosts: '', language: '', keywords: '', session: null, onsend() {}, onclose() {} },
+  }) as unknown as Composer;
+});

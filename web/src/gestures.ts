@@ -344,7 +344,7 @@ class GesturesController {
   private readonly move = (e: PointerEvent): void => {
     const c = this.contact;
     if (!c || c.id !== e.pointerId) return;
-    if (!this.options.enabled()) {
+    if (!this.options.enabled() || letGo(e)) {
       this.cancel();
       return;
     }
@@ -451,6 +451,9 @@ class GesturesController {
     this.node.removeEventListener('touchend', this.touchEnd);
   }
 }
+/** The button of a mouse may have been let go where this page could not see it. */
+const letGo = (e: PointerEvent): boolean => e.pointerType === 'mouse' && e.buttons === 0;
+
 // Pointer Events work with iOS touch, a desktop mouse and a stylus. Fast swipes
 // retain their accumulated distance; each POST carries at most ten wheel steps.
 export function gestures(
