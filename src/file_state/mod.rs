@@ -3,6 +3,7 @@
 
 mod activity;
 mod checkpoint;
+mod claude_session;
 mod codex;
 pub(crate) mod links;
 mod log;

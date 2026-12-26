@@ -98,7 +98,7 @@ pub(super) fn claude_between_turns(
     false
 }
 
-fn parse_claude_state(v: &Value, start: u64, session_id: &Option<String>) -> Option<State> {
+pub(super) fn parse_claude_state(v: &Value, start: u64, session_id: &Option<String>) -> Option<State> {
     let kind = match v["status"].as_str()? {
         "busy" | "working" | "running" | "thinking" => "working",
         // "shell": the turn is over and only a background shell is still running.
@@ -117,30 +117,6 @@ fn parse_claude_state(v: &Value, start: u64, session_id: &Option<String>) -> Opt
         source: "claude_session",
         session_id: session_id.clone(),
     })
-}
-
-pub(super) fn claude(path: &Path, pid: i32, start: u64, _cwd: &str) -> Option<(Option<State>, Option<String>)> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(64 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() > 64 * 1024 {
-        return None;
-    }
-    let v: Value = serde_json::from_slice(&bytes).ok()?;
-    if v["pid"].as_i64()? != pid as i64 {
-        return None;
-    }
-    // Session files survive crashes and PID reuse. Compare the actual process birth time.
-    let began = v["startedAt"].as_u64()? / 1000;
-    if began.abs_diff(start) > 10 {
-        return None;
-    }
-    let session_id = v["sessionId"].as_str().map(String::from);
-    let state = parse_claude_state(&v, start, &session_id);
-    Some((state, session_id))
 }
 
 pub(super) struct PiBridge {

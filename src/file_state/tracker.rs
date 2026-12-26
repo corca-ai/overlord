@@ -1,10 +1,11 @@
 use super::checkpoint::Checkpoint;
+use super::claude_session::claude;
 use super::codex::{
     CodexTitleTrack, Served, apply_served, codex_log, is_current_thread, reconcile_codex_title_state, title_thread,
 };
 use super::log::Log;
 use super::sessions::{
-    PiBridge, active_activity, claude, claude_between_turns, claude_task, collect_codex_daemon_files,
+    PiBridge, active_activity, claude_between_turns, claude_task, collect_codex_daemon_files,
     collect_direct_open_files, find_claude_project_log, home, is_valid_claude_session_id, pi_request, pi_transcript,
 };
 use super::watch::{STATE, STATE_LOG, TRANSCRIPT, Watched};
@@ -28,6 +29,8 @@ struct MatchedLog<'a> {
 pub struct Tracker {
     pub(super) logs: HashMap<PathBuf, Log>,
     claude_paths: HashMap<String, PathBuf>,
+    /// The files of background processes that have a pane's conversation.
+    claude_jobs: Vec<PathBuf>,
     pi_paths: HashMap<String, PathBuf>,
     codex_titles: HashMap<i32, CodexTitleTrack>,
     codex_served: HashMap<i32, Served>,
@@ -220,14 +223,15 @@ impl Tracker {
         paths: &mut HashSet<PathBuf>,
     ) -> (HashMap<i32, Option<State>>, HashMap<i32, PathBuf>) {
         let (mut native, mut claude_logs, mut live_keys) = (HashMap::new(), HashMap::new(), HashSet::new());
-        for (pid, _, cwd, _) in agents.iter().filter(|(_, a, _, _)| *a == Agent::Claude) {
+        self.claude_jobs.clear();
+        for (pid, ..) in agents.iter().filter(|(_, a, _, _)| *a == Agent::Claude) {
             let Some(info) = procs::bsd_info(*pid) else { continue };
-            let session_file = claude_home.join(format!("sessions/{pid}.json"));
-            let Some((state, id)) = claude(&session_file, *pid, info.start_secs, cwd) else {
+            let Some(session) = claude(claude_home, *pid, info.start_secs) else {
                 continue;
             };
-            native.insert(*pid, state);
-            let Some(id) = id.filter(|id| is_valid_claude_session_id(id)) else {
+            native.insert(*pid, session.state);
+            self.claude_jobs.extend(session.job);
+            let Some(id) = session.id.filter(|id| is_valid_claude_session_id(id)) else {
                 continue;
             };
             let key = format!("{pid}:{}:{id}", info.start_secs);
@@ -428,6 +432,7 @@ impl Tracker {
                 Agent::Codex | Agent::Agy => None,
             })
             .collect();
+        files.extend(self.claude_jobs.iter().map(|path| (path.clone(), STATE)));
         // Also a session that starts.
         files.push((sessions, STATE));
         files.extend(self.logs.iter().map(|(path, log)| {
