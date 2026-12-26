@@ -79,6 +79,102 @@ fn a_claude_session_is_read_from_its_status_and_its_transcript() {
     assert_eq!(kind(&observe(&[(&program, Agent::Claude)])[0]), None);
 }
 
+/// The files of a conversation sent to the background: the pane's still says busy.
+fn parked(program: &Program, job: &str) -> std::path::PathBuf {
+    let sessions = home("", ".claude").join("sessions");
+    let at = program.started();
+    write(
+        &sessions.join(format!("{}.json", program.pid())),
+        &[
+            json!({"pid": program.pid(), "sessionId": format!("{job}-old"), "startedAt": at, "status": "busy", "statusUpdatedAt": at + 1000, "parkedJobId": job}),
+        ],
+    );
+    for (id, request) in [(format!("{job}-old"), "Before"), (format!("{job}-new"), "After")] {
+        write(
+            &home("", ".claude").join(format!("projects/repo/{id}.jsonl")),
+            &[
+                json!({"type":"user","timestamp":"2026-12-02T01:00:00Z","message":{"role":"user","content":request}}),
+                json!({"type":"assistant","timestamp":"2026-12-02T01:00:09Z","message":{"role":"assistant","stop_reason":"tool_use","content":[]}}),
+            ],
+        );
+    }
+    sessions
+}
+
+#[test]
+fn a_conversation_in_the_background_is_as_its_own_process_says() {
+    let (pane, worker) = (Program::start(None), Program::start(None));
+    let sessions = parked(&pane, "job1");
+    let file = sessions.join(format!("{}.json", worker.pid()));
+    for (status, shown) in [("idle", "idle"), ("busy", "working"), ("waiting", "needs_you")] {
+        write(
+            &file,
+            &[
+                json!({"pid": worker.pid(), "sessionId": "job1-new", "startedAt": worker.started(), "status": status, "statusUpdatedAt": worker.started() + 5000, "jobId": "job1"}),
+            ],
+        );
+        let mut tracker = Tracker::default();
+        let seen = tracker
+            .scan(&[(pane.pid(), Agent::Claude, "/repo".into(), String::new())])
+            .remove(0);
+        assert_eq!(
+            (kind(&seen), seen.latest_request.as_deref()),
+            (Some(shown), Some("After"))
+        );
+        assert!(
+            tracker
+                .watched(std::iter::empty())
+                .iter()
+                .any(|(path, _)| *path == file)
+        );
+    }
+}
+
+#[test]
+fn a_conversation_whose_background_process_ended_is_not_at_work() {
+    let pane = Program::start(None);
+    parked(&pane, "job2");
+    assert_eq!(
+        kind(&observe(&[(&pane, Agent::Claude)])[0]),
+        Some("idle"),
+        "nothing known"
+    );
+    write(
+        &home("", ".claude").join("jobs/job2/state.json"),
+        &[json!({"state": "done", "sessionId": "job2-new", "updatedAt": "2099-12-26T10:38:19.538Z"})],
+    );
+    let seen = observe(&[(&pane, Agent::Claude)]).remove(0);
+    assert_eq!(
+        (kind(&seen), seen.latest_request.as_deref()),
+        (Some("idle"), Some("After"))
+    );
+    // The pane's own process wrote a status since: it goes on by itself.
+    write(
+        &home("", ".claude").join("jobs/job2/state.json"),
+        &[json!({"state": "done", "sessionId": "job2-new", "updatedAt": "2020-12-26T10:38:19.538Z"})],
+    );
+    assert_eq!(kind(&observe(&[(&pane, Agent::Claude)])[0]), Some("working"));
+}
+
+#[test]
+fn a_claude_that_restarted_in_place_is_known_by_the_birth_of_its_process() {
+    let program = Program::start(None);
+    let status = home("", ".claude").join(format!("sessions/{}.json", program.pid()));
+    let birth = Command::new("ps")
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .args(["-o", "lstart=", "-p", &program.pid().to_string()])
+        .output()
+        .unwrap();
+    let birth = String::from_utf8(birth.stdout).unwrap();
+    let later = program.started() + 3_600_000;
+    let session = |born: &str| json!({"pid": program.pid(), "sessionId": "again", "startedAt": later, "procStart": born, "status": "busy", "statusUpdatedAt": later});
+    write(&status, &[session(birth.trim())]);
+    assert_eq!(kind(&observe(&[(&program, Agent::Claude)])[0]), Some("working"));
+    write(&status, &[session("Wed Dec 23 21:05:27 2020")]);
+    assert_eq!(kind(&observe(&[(&program, Agent::Claude)])[0]), None);
+}
+
 fn rollout(name: &str, cwd: &str) -> std::path::PathBuf {
     let path = crate::state_file("codex").join(format!("rollout-{name}.jsonl"));
     write(
