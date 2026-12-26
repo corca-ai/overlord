@@ -54,6 +54,10 @@ OS=$(uname -s)
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT="$UNIT_DIR/$LABEL.service"
 
+# Text as an XML property list and a quoted systemd value take it.
+xml_text() { printf %s "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+unit_text() { printf %s "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g'; }
+
 remove_service() {
   if [ "$OS" = Linux ]; then
     systemctl --user disable --now "$LABEL.service" 2>/dev/null || true
@@ -75,8 +79,8 @@ install_systemd_unit() {
 Description=Overlord dashboard daemon
 
 [Service]
-ExecStart="$BIN" daemon --name $NAME --listen 127.0.0.1:$LOCAL_PORT$1
-Environment="PATH=$(printf %s "$PATH" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"$UNIT_ENV
+ExecStart="$(unit_text "$BIN")" daemon --name $NAME --listen 127.0.0.1:$LOCAL_PORT$1
+Environment="PATH=$(unit_text "$PATH")"$UNIT_ENV
 Restart=always
 RestartSec=1
 KillMode=process
@@ -132,7 +136,9 @@ done
 mkdir -p "$(dirname "$BIN")"
 install -m 755 "$BIN_SRC" "$BIN"
 if [ "$NO_STATUSLINE" != 1 ]; then
-  "$BIN" install-quota-statusline
+  # Settings that cannot be read are the user's to repair, and no reason to go without the daemon.
+  "$BIN" install-quota-statusline ||
+    echo "overlord: Claude Code status line not configured" >&2
 fi
 
 STATUS=$(tailscale status --json --peers=false 2>/dev/null || true)
@@ -157,8 +163,8 @@ for setting in "OVERLORD_ALLOWED_LOGINS=${OVERLORD_ALLOWED_LOGINS:-}" "OVERLORD_
   "OVERLORD_FILE_ROOTS=${OVERLORD_FILE_ROOTS:-}"; do
   [ -n "${setting#*=}" ] || continue
   UNIT_ENV="$UNIT_ENV
-Environment=\"$setting\""
-  PLIST_ENV="$PLIST_ENV<key>${setting%%=*}</key><string>${setting#*=}</string>"
+Environment=\"$(unit_text "$setting")\""
+  PLIST_ENV="$PLIST_ENV<key>${setting%%=*}</key><string>$(xml_text "${setting#*=}")</string>"
 done
 
 PEER_ARGS=""
@@ -173,7 +179,7 @@ if [ "$OS" = Linux ]; then
   install_systemd_unit "$UNIT_PEER_ARGS"
 else
   mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-  cat > "$PLIST" <<EOF
+  cat > "$PLIST.new" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -181,7 +187,7 @@ else
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$BIN</string><string>daemon</string>
+    <string>$(xml_text "$BIN")</string><string>daemon</string>
     <string>--name</string><string>$NAME</string>
     <string>--listen</string><string>127.0.0.1:$LOCAL_PORT</string>$PEER_ARGS
   </array>
@@ -190,10 +196,13 @@ else
   <key>ProcessType</key><string>Standard</string>
   <key>AbandonProcessGroup</key><true/>
   <key>EnvironmentVariables</key><dict>$PLIST_ENV</dict>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/overlord.log</string>
+  <key>StandardErrorPath</key><string>$(xml_text "$HOME")/Library/Logs/overlord.log</string>
 </dict>
 </plist>
 EOF
+  # A broken one must not take the place of the one that works.
+  plutil -lint -s "$PLIST.new" >&2
+  mv -f "$PLIST.new" "$PLIST"
   launchctl bootout "$DOMAIN_TARGET/$LABEL" 2>/dev/null || true
   # Unloading may still be under way when loading is first tried.
   tries=0
