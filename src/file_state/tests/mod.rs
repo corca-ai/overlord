@@ -1,4 +1,5 @@
 mod activity;
+mod claude_turns;
 mod links;
 mod parsing;
 mod recovery;

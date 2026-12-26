@@ -65,13 +65,33 @@ fn run_new(args: &[&str]) -> Result<String, String> {
 
 #[cfg(not(test))]
 fn run_new(args: &[&str]) -> Result<String, String> {
+    run_with(args, Stdio::null())
+}
+
+/// What a command that tmux left unanswered fails with. It may have been carried out.
+pub const NO_ANSWER: &str = "tmux did not answer";
+
+/// Whether a command that failed so may have been carried out all the same.
+pub(crate) fn may_have_run(error: &str) -> bool {
+    error == NO_ANSWER
+}
+
+/// Whether tmux was asked in vain, which says nothing about what was asked for.
+pub(crate) fn unanswered(error: &str) -> bool {
+    may_have_run(error) || error.starts_with("tmux: ")
+}
+
+/// A server that hangs must not take the daemon with it, which has only so many workers.
+#[cfg(not(test))]
+fn run_with(args: &[&str], input: Stdio) -> Result<String, String> {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
     // -u: a launchd or systemd service has no UTF-8 locale; without it tmux rewrites tabs/non-ASCII to '_'.
-    let out = Command::new(tmux_bin())
-        .arg("-u")
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("tmux: {e}"))?;
+    let mut command = Command::new(tmux_bin());
+    command.arg("-u").args(args).stdin(input);
+    let out = crate::daemon::output_within(&mut command, LIMIT).map_err(|e| match e.kind() {
+        std::io::ErrorKind::TimedOut => NO_ANSWER.to_string(),
+        _ => format!("tmux: {e}"),
+    })?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -96,9 +116,17 @@ fn ensure_bell_hook(server_pid: u64) {
     }
 }
 
-const PANE_FORMAT: &str = "#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_name}\t#{session_id}\t#{pane_top}\t#{pane_left}\t#{@overlord_bell}\t#{pid}\t#{pane_title}";
+/// A directory may be named with tabs and line breaks, but no path has two slashes in a row:
+/// they tell where it begins and ends.
+const PANE_FORMAT: &str = "#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_pid}\t#{window_name}\t#{session_id}\t#{pane_top}\t#{pane_left}\t#{@overlord_bell}\t#{pid}\t#{pane_title}\t//#{pane_current_path}//";
 
+/// None at all where tmux gives no answer, too.
 pub fn list_panes() -> Vec<Pane> {
+    panes().unwrap_or_default()
+}
+
+/// The panes, or nothing if tmux does not answer. Without a server there are none.
+pub fn panes() -> Option<Vec<Pane>> {
     // Run every few seconds while a dashboard is open: report a failure (e.g. no server
     // running) when it starts or changes, not on every poll into an unrotated log.
     static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
@@ -111,11 +139,12 @@ pub fn list_panes() -> Vec<Pane> {
                 out
             }
             Err(e) => {
+                let ended = !unanswered(&e);
                 if *last != e {
                     eprintln!("overlord: tmux list-panes: {e}");
                     *last = e;
                 }
-                return Vec::new();
+                return ended.then(Vec::new);
             }
         }
     };
@@ -123,7 +152,7 @@ pub fn list_panes() -> Vec<Pane> {
     if let Some(pid) = server_pid {
         ensure_bell_hook(pid);
     }
-    panes
+    Some(panes)
 }
 
 /// The panes, if that costs next to nothing.
@@ -137,33 +166,39 @@ fn parse_panes(out: &str) -> (Vec<Pane>, Option<u64>) {
     let mut seen = std::collections::HashSet::new();
     let mut server_pid = None;
     let panes = out
-        .lines()
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            if f.len() < 13 {
-                return None;
-            }
-            if server_pid.is_none() {
-                server_pid = f[11].parse::<u64>().ok();
-            }
-            Some(Pane {
-                id: f[0].into(),
-                session: f[1].into(),
-                session_id: f[7].into(),
-                window: f[2].into(),
-                pane: f[3].into(),
-                top: f[8].parse().ok()?,
-                left: f[9].parse().ok()?,
-                pid: f[4].parse().ok()?,
-                path: f[5].into(),
-                window_name: f[6].into(),
-                title: f[12..].join("\t"),
-                bell: f[10].parse().unwrap_or(0),
-            })
+        .split("//\n")
+        .filter_map(|record| {
+            let (pane, server) = parse_pane(record)?;
+            server_pid = server_pid.or(server);
+            Some(pane)
         })
         .filter(|pane| seen.insert(pane.id.clone()))
         .collect();
     (panes, server_pid)
+}
+
+/// One pane, and the process of its server.
+fn parse_pane(record: &str) -> Option<(Pane, Option<u64>)> {
+    let (fields, path) = record.rsplit_once("\t//")?;
+    let f: Vec<&str> = fields.splitn(12, '\t').collect();
+    if f.len() < 12 {
+        return None;
+    }
+    let pane = Pane {
+        id: f[0].into(),
+        session: f[1].into(),
+        session_id: f[6].into(),
+        window: f[2].into(),
+        pane: f[3].into(),
+        top: f[7].parse().ok()?,
+        left: f[8].parse().ok()?,
+        pid: f[4].parse().ok()?,
+        path: path.into(),
+        window_name: f[5].into(),
+        title: f[11].into(),
+        bell: f[9].parse().unwrap_or(0),
+    };
+    Some((pane, f[10].parse().ok()))
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
@@ -183,7 +218,7 @@ pub struct Screen {
     pub mode: String,
 }
 
-pub const SCREEN_FORMAT: &str = "#{pane_width}|#{pane_height}|#{mouse_any_flag}|#{mouse_sgr_flag}|#{mouse_utf8_flag}|#{mouse_button_flag}|#{mouse_all_flag}|#{pane_mode}|#{scroll_position}|#{cursor_x}|#{cursor_y}|#{cursor_flag}";
+pub const SCREEN_FORMAT: &str = "#{pane_width}|#{pane_height}|#{mouse_any_flag}|#{mouse_sgr_flag}|#{mouse_utf8_flag}|#{mouse_button_flag}|#{mouse_all_flag}|#{pane_mode}|#{scroll_position}|#{cursor_x}|#{cursor_y}|#{cursor_flag}|#{alternate_on}";
 #[derive(Default)]
 pub struct ScreenInfo {
     pub cursor: Cursor,
@@ -195,6 +230,8 @@ pub struct ScreenInfo {
     pub motion: bool,
     pub mode: String,
     pub scroll: u32,
+    /// A program shows a screen of its own.
+    pub alternate: bool,
 }
 impl ScreenInfo {
     /// First and last capture-pane rows actually shown, including copy-mode history.
@@ -209,7 +246,7 @@ impl ScreenInfo {
     }
     pub fn parse(s: &str) -> Result<Self, String> {
         let f: Vec<_> = s.trim_end().split('|').collect();
-        if f.len() != 12 {
+        if f.len() != 13 {
             return Err("invalid screen info".into());
         }
         let width: u32 = f[0].parse().map_err(|_| "invalid width")?;
@@ -231,6 +268,7 @@ impl ScreenInfo {
             motion: f[5] == "1" || f[6] == "1",
             mode: f[7].into(),
             scroll: f[8].parse().unwrap_or(0),
+            alternate: f[12] == "1",
         })
     }
 }
@@ -244,30 +282,67 @@ pub fn send_bytes(pane: &str, bytes: &[u8]) -> Result<(), String> {
     run(&args).map(|_| ())
 }
 
+/// These rows of a pane, as `flags` have them.
+fn capture_rows(pane: &str, flags: &[&str], (start, end): (i64, i64)) -> Result<String, String> {
+    let (start, end) = (start.to_string(), end.to_string());
+    let rows = ["-S", &start, "-E", &end, "-t", pane];
+    run(&[&["capture-pane", "-p"], flags, &rows].concat())
+}
+
 fn capture_ansi(pane: &str, info: &ScreenInfo) -> Result<String, String> {
-    let (start, end) = info.range();
-    let out = run(&[
-        "capture-pane",
-        "-p",
-        "-e",
-        "-N",
-        "-S",
-        &start.to_string(),
-        "-E",
-        &end.to_string(),
-        "-t",
-        pane,
-    ])?;
+    let out = capture_rows(pane, &["-e", "-N"], info.range())?;
     Ok(out.strip_suffix('\n').unwrap_or(&out).to_string())
 }
 
-fn capture_plain(pane: &str, lines: usize) -> Result<String, String> {
-    let out = run(&["capture-pane", "-p", "-J", "-t", pane])?;
+/// The text ends where the shown part of the pane does, which in copy mode is not its newest
+/// row. What is above it is the shell's, not that of a program with a screen of its own.
+fn capture_plain(pane: &str, lines: usize, info: &ScreenInfo) -> Result<String, String> {
+    let (shown, end) = info.range();
+    let above = if info.alternate {
+        0
+    } else {
+        lines.saturating_sub(info.height as usize) as i64
+    };
+    let out = capture_rows(pane, &["-J"], (shown - above, end))?;
     let mut v: Vec<&str> = out.lines().map(|l| l.trim_end()).collect();
     while v.last().is_some_and(|l| l.is_empty()) {
         v.pop();
     }
     Ok(v[v.len().saturating_sub(lines)..].join("\n"))
+}
+
+/// The shown rows whose line goes on in the next row, each with the number of blanks the line has
+/// at the row's end. tmux tells only by joining them. None if the pane changed in between.
+pub fn wrapped_rows(pane: &str) -> Result<Option<Vec<(usize, usize)>>, String> {
+    let info = screen_info(pane)?;
+    let rows = capture_rows(pane, &[], info.range())?;
+    Ok(wraps_of(&rows, &capture_rows(pane, &["-J"], info.range())?))
+}
+
+fn wraps_of(rows: &str, joined: &str) -> Option<Vec<(usize, usize)>> {
+    let blanks = |text: &str| text.len() - text.trim_start_matches(' ').len();
+    let mut rows = rows.lines().map(|row| row.trim_end_matches(' ')).enumerate().peekable();
+    let mut wraps = Vec::new();
+    for line in joined.lines() {
+        let mut rest = line.trim_end_matches(' ');
+        loop {
+            let (at, row) = rows.next()?;
+            rest = rest.strip_prefix(row)?;
+            if rest.is_empty() {
+                break;
+            }
+            // A row of blanks alone tells nothing of how many are its own.
+            let next = rows.peek()?.1;
+            let own = if next.is_empty() {
+                0
+            } else {
+                blanks(rest).checked_sub(blanks(next))?
+            };
+            wraps.push((at, own));
+            rest = &rest[own..];
+        }
+    }
+    Some(wraps)
 }
 
 /// ANSI snapshots preserve SGR, trailing spaces/backgrounds and physical pane rows:
@@ -281,7 +356,7 @@ pub fn capture(pane: &str, lines: usize, ansi: bool) -> Result<Screen, String> {
     } else if ansi {
         capture_ansi(pane, &info)?
     } else {
-        capture_plain(pane, lines)?
+        capture_plain(pane, lines, &info)?
     };
     Ok(Screen {
         text,
@@ -300,23 +375,16 @@ fn load_buffer(buf: &str, text: &str) -> Result<(), String> {
 
 #[cfg(not(test))]
 fn load_buffer(buf: &str, text: &str) -> Result<(), String> {
-    let mut child = Command::new(tmux_bin())
-        .args(["-u", "load-buffer", "-b", buf, "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+    let (reader, mut writer) = std::io::pipe().map_err(|e| format!("tmux: {e}"))?;
+    let text = text.to_string();
+    // It ends with tmux, whose end of the pipe is the only one.
+    let written = std::thread::Builder::new()
+        .name("paste".into())
+        .stack_size(256 * 1024)
+        .spawn(move || writer.write_all(text.as_bytes()))
         .map_err(|e| format!("tmux: {e}"))?;
-    // Reap the child even when it exited before reading everything; its stderr explains why.
-    let written = child
-        .stdin
-        .take()
-        .ok_or_else(|| "tmux: missing stdin".to_string())?
-        .write_all(text.as_bytes());
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
+    run_with(&["load-buffer", "-b", buf, "-"], reader.into())?;
+    let written = written.join().map_err(|_| "tmux: paste failed".to_string())?;
     written.map_err(|e| e.to_string())
 }
 
@@ -328,7 +396,8 @@ pub fn paste(pane: &str, text: &str) -> Result<(), String> {
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     );
-    load_buffer(&buf, text)?;
+    // Without the text in a buffer nothing has been pasted yet.
+    load_buffer(&buf, text).map_err(|e| format!("tmux: paste: {e}"))?;
     let pasted = run(&["paste-buffer", "-p", "-d", "-b", &buf, "-t", pane]).map(|_| ());
     // `-d` deletes only after a successful paste; never leave the text in a named buffer.
     if pasted.is_err() {
@@ -410,13 +479,26 @@ mod prefix_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_joined_text_tells_which_rows_go_on() {
+        let rows = "$ git commit\n -m \"so that\n it\"\n\nab\n한글\n한글\n";
+        let joined = "$ git commit -m \"so that  it\"\n\nab\n한글 한글\n";
+        assert_eq!(wraps_of(rows, joined), Some(vec![(0, 0), (1, 1), (5, 1)]));
+        assert_eq!(wraps_of(rows, "another screen\n"), None);
+        assert_eq!(wraps_of("", ""), Some(vec![]));
+        let (apart, wide) = ("name\n\n   value\ngit a\ndd\n", "name             value\ngit add\n");
+        let wraps = wraps_of(apart, wide).unwrap();
+        assert_eq!(wraps.iter().map(|w| w.0).collect::<Vec<_>>(), [0, 1, 3]);
+        assert_eq!(wraps[0].1 + wraps[1].1, 10);
+    }
     #[test]
     fn panes_parse_titles_with_tabs_and_list_grouped_sessions_once() {
-        let out = "%0\ta\t0\t0\t100\t/x\tzsh\t$0\t0\t0\t3\t4200\tReady | one\ttwo\n\
-                   %1\ta\t0\t1\t101\t/y\tzsh\t$0\t0\t40\t\t4200\t\n\
-                   %0\tb\t0\t0\t100\t/x\tzsh\t$1\t0\t0\t3\t4200\tReady | one\ttwo\n\
-                   %2\tb\tbad\n\
-                   %3\tb\t1\t0\tnot-a-pid\t/z\tzsh\t$1\t0\t0\t0\t4200\t\n";
+        let out = "%0\ta\t0\t0\t100\tzsh\t$0\t0\t0\t3\t4200\tReady | one\ttwo\t///tab\tand\nline//\n\
+                   %1\ta\t0\t1\t101\tzsh\t$0\t0\t40\t\t4200\t\t/////\n\
+                   %0\tb\t0\t0\t100\tzsh\t$1\t0\t0\t3\t4200\tReady | one\ttwo\t///x//\n\
+                   %2\tb\tbad\t////\n\
+                   %3\tb\t1\t0\tnot-a-pid\tzsh\t$1\t0\t0\t0\t4200\t\t///z//\n";
         let (panes, server_pid) = parse_panes(out);
         assert_eq!(server_pid, Some(4200));
         assert_eq!(
@@ -427,6 +509,10 @@ mod tests {
             vec![("%0", "a", 0, 3), ("%1", "a", 40, 0)]
         );
         assert_eq!(panes[0].title, "Ready | one\ttwo");
+        assert_eq!(
+            (panes[0].path.as_str(), panes[1].path.as_str()),
+            ("/tab\tand\nline", "/")
+        );
         assert_eq!((panes[0].pid, panes[0].session_id.as_str()), (100, "$0"));
     }
 
@@ -451,7 +537,7 @@ mod tests {
     }
     #[test]
     fn screen_info_clamps_pending_wrap_cursor() {
-        let info = ScreenInfo::parse("80|24|0|0|0|0|0|||80|23|1\n").unwrap();
+        let info = ScreenInfo::parse("80|24|0|0|0|0|0|||80|23|1|0\n").unwrap();
         assert_eq!((info.cursor.x, info.cursor.y, info.cursor.visible), (79, 23, true));
     }
 }

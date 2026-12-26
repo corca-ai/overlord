@@ -124,19 +124,6 @@ fn strip_injected_tags(mut text: &str) -> Option<&str> {
     }
 }
 
-fn truncate_normalized(text: &str) -> Option<String> {
-    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.is_empty() {
-        return None;
-    }
-    let mut chars = normalized.chars();
-    let mut prefix: String = chars.by_ref().take(240).collect();
-    if chars.next().is_some() {
-        prefix.push('…');
-    }
-    Some(prefix)
-}
-
 /// Only retain a bounded, one-line prefix, never tool results or injected context.
 pub(crate) fn request_prefix(text: &str) -> Option<String> {
     let mut text = text.trim();
@@ -151,7 +138,7 @@ pub(crate) fn request_prefix(text: &str) -> Option<String> {
     if let Some(reply) = crate::questions::reply_text(text) {
         return reply.and_then(|s| request_prefix(&s));
     }
-    truncate_normalized(text)
+    super::activity::clip_activity(text, 240)
 }
 
 fn user_content(content: &Value) -> Option<String> {
@@ -195,7 +182,7 @@ pub(super) fn user_request(v: &Value) -> Option<String> {
     if is_ignored_user_record(v) {
         return None;
     }
-    let p = &v["payload"];
+    let (p, a) = (&v["payload"], &v["attachment"]);
     match v["type"].as_str()? {
         "event_msg" if p["type"] == "user_message" => user_content(&p["message"]).or_else(|| {
             p["images"]
@@ -207,6 +194,8 @@ pub(super) fn user_request(v: &Value) -> Option<String> {
         "user" | "message" if v["message"]["role"] == "user" && v["isMeta"] != true && v["isSidechain"] != true => {
             user_content(&v["message"]["content"])
         }
+        // Typed while Claude Code was working. Its other queued commands are not the user's.
+        "attachment" if a["type"] == "queued_command" && a["origin"]["kind"] == "human" => user_content(&a["prompt"]),
         _ => None,
     }
 }

@@ -5,6 +5,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
+use crate::fs_util::write_atomic;
+
 fn home_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
@@ -56,6 +58,48 @@ pub fn run_statusline() {
     run_statusline_with(&home, &claude_json_path(&home), &raw);
 }
 
+/// How long a lower use or an earlier end counts as one from before. Both can really come, with
+/// another plan.
+const OUTDATES_FOR_MS: u64 = 60 * 60 * 1000;
+
+/// Whether `limits` are from before `kept`. A session that has been idle draws its line with what
+/// it was told last, while others have used more since.
+fn is_older(limits: &Value, kept: &Value) -> bool {
+    let now_ms = crate::now_ms();
+    let now = now_ms as f64 / 1000.0;
+    let recent = kept["told_at"]
+        .as_u64()
+        .is_some_and(|at| now_ms.saturating_sub(at) < OUTDATES_FOR_MS);
+    let kept = &kept["rate_limits"];
+    let number = |limit: &Value, name: &str| limit.get(name).and_then(Value::as_f64);
+    let windows = limits.as_object().into_iter().flatten();
+    windows.into_iter().any(|(name, new)| {
+        let old = &kept[name];
+        let (Some(resets), Some(reset)) = (number(new, "resets_at"), number(old, "resets_at")) else {
+            return false;
+        };
+        let used = number(new, "used_percentage") < number(old, "used_percentage");
+        recent && reset > now && (resets < reset - 60.0 || (resets < reset + 60.0 && used))
+    })
+}
+
+/// `limits` as they are to be kept, unless what is kept of the same account is newer.
+fn dated(root: &Path, account: Option<String>, limits: &Value) -> Option<Value> {
+    let now = crate::now_ms();
+    let kept = std::fs::read(root.join("claude-quotas.json")).ok();
+    let kept = kept
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .filter(|kept| kept["account_id"] == json!(account));
+    if kept.as_ref().is_some_and(|kept| is_older(limits, kept)) {
+        return None;
+    }
+    // The same figures again may come from an idle session: they are no news, neither here nor to
+    // another host that knows better.
+    let known = kept.filter(|kept| kept["rate_limits"] == *limits);
+    let updated_at = known.and_then(|kept| kept["updated_at"].as_u64()).unwrap_or(now);
+    Some(json!({ "account_id": account, "rate_limits": limits, "updated_at": updated_at, "told_at": now }))
+}
+
 fn capture_rate_limits(root: &Path, claude_json: &Path, raw: &[u8]) {
     let Ok(payload) = serde_json::from_slice::<Value>(raw) else {
         return;
@@ -70,18 +114,10 @@ fn capture_rate_limits(root: &Path, claude_json: &Path, raw: &[u8]) {
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|c| c.get("oauthAccount")?.get("accountUuid")?.as_str().map(String::from));
-    let value = json!({
-        "account_id": acct_id,
-        "rate_limits": limits,
-        "updated_at": crate::now_ms(),
-    });
-    if std::fs::create_dir_all(root).is_ok() {
-        let tmp = root.join(format!("claude-quotas-{}.tmp", std::process::id()));
-        if let Ok(text) = serde_json::to_vec(&value)
-            && std::fs::write(&tmp, text).is_ok()
-        {
-            let _ = std::fs::rename(&tmp, root.join("claude-quotas.json"));
-        }
+    if let Some(value) = dated(root, acct_id, limits)
+        && let Ok(text) = serde_json::to_vec(&value)
+    {
+        let _ = write_atomic(&root.join("claude-quotas.json"), &text);
     }
 }
 
@@ -149,8 +185,9 @@ fn load_settings(path: &Path) -> Result<Value, String> {
     if !path.exists() {
         return Ok(json!({}));
     }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let parsed: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let bytes = std::fs::read(path).map_err(|e| failed(&e))?;
+    let parsed: Value = serde_json::from_slice(&bytes).map_err(|e| failed(&e))?;
     Ok(if parsed.is_object() { parsed } else { json!({}) })
 }
 
@@ -185,7 +222,6 @@ fn backup_settings_file(path: &Path) {
 }
 
 struct InstallPaths<'a> {
-    root: &'a Path,
     path: &'a Path,
     saved: &'a Path,
 }
@@ -198,12 +234,8 @@ fn install_statusline(
 ) -> Result<(), String> {
     let current_cmd = original.get("command").and_then(Value::as_str).unwrap_or("");
     if !is_wrapper_cmd(current_cmd, command) {
-        let tmp = paths
-            .root
-            .join(format!("claude-statusline-original.{}.tmp", std::process::id()));
         let bytes = serde_json::to_vec(original).map_err(|e| e.to_string())?;
-        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, paths.saved).map_err(|e| e.to_string())?;
+        write_atomic(paths.saved, &bytes).map_err(|e| e.to_string())?;
     }
     backup_settings_file(paths.path);
     let mut next_sl = original.as_object().cloned().unwrap_or_default();
@@ -249,7 +281,6 @@ fn run_install_with(home: &Path, claude_dir: &Path, exe: &Path, uninstall: bool)
     }
     if current_cmd != command {
         let paths = InstallPaths {
-            root: &root,
             path: &path,
             saved: &saved,
         };
@@ -340,6 +371,50 @@ mod tests {
             read_json(&f.settings_path),
             json!({"statusLine": f.original, "unrelated": true})
         );
+    }
+
+    #[test]
+    fn a_session_that_was_idle_does_not_bring_back_old_figures() {
+        let f = Fixture::new("capture-old");
+        let reset = crate::now_ms() / 1000 + 3600;
+        let kept = |used: u32, resets: u64| {
+            let limits = json!({"rate_limits": {"five_hour": {"used_percentage": used, "resets_at": resets}}});
+            run_statusline_with(&f.home, &f.claude_json, limits.to_string().as_bytes());
+            let kept = std::fs::read(f.home.join(".overlord/claude-quotas.json")).unwrap();
+            serde_json::from_slice::<Value>(&kept).unwrap()["rate_limits"]["five_hour"]["used_percentage"].clone()
+        };
+        assert_eq!(kept(80, reset), 80);
+        assert_eq!(kept(20, reset), 80);
+        assert_eq!(kept(99, reset - 18_000), 80, "of the window before");
+        assert_eq!(kept(81, reset), 81);
+        assert_eq!(kept(2, reset + 18_000), 2, "of the next window");
+        assert_eq!(kept(50, reset + 18_000), 50);
+        let file = f.home.join(".overlord/claude-quotas.json");
+        let mut stored = read_json(&file);
+        stored["told_at"] = json!(crate::now_ms() - OUTDATES_FOR_MS);
+        std::fs::write(&file, stored.to_string()).unwrap();
+        assert_eq!(kept(10, reset + 18_000), 10, "a larger plan");
+        stored["told_at"] = json!(crate::now_ms() - OUTDATES_FOR_MS);
+        std::fs::write(&file, stored.to_string()).unwrap();
+        assert_eq!(kept(30, reset + 9000), 30, "a window that ends sooner than it was to");
+    }
+
+    #[test]
+    fn the_same_figures_told_again_are_as_old_as_they_were() {
+        let f = Fixture::new("capture-same");
+        let file = f.home.join(".overlord/claude-quotas.json");
+        let tell = |used: u32| {
+            let limits =
+                json!({"rate_limits": {"five_hour": {"used_percentage": used, "resets_at": 9_999_999_999u64}}});
+            run_statusline_with(&f.home, &f.claude_json, limits.to_string().as_bytes());
+            read_json(&file)["updated_at"].as_u64().unwrap()
+        };
+        tell(20);
+        let mut stored = read_json(&file);
+        stored["updated_at"] = json!(1000);
+        std::fs::write(&file, stored.to_string()).unwrap();
+        assert_eq!(tell(20), 1000);
+        assert!(tell(21) > 1000);
     }
 
     #[test]

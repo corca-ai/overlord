@@ -1,6 +1,7 @@
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
+use std::hash::Hash;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -62,53 +63,51 @@ impl DbCache {
     }
 
     pub(super) fn summary(&mut self, path: &Path, id: &str) -> rusqlite::Result<Option<Summary>> {
-        let stamp = db_stamp(path);
         let key = (path.to_path_buf(), id.to_owned());
-        if let Some((cached_stamp, cached)) = self.summaries.get(&key)
-            && *cached_stamp == stamp
-        {
-            return Ok(cached.clone());
-        }
-        let fresh = summary(path, id)?;
-        self.summaries.insert(key, (stamp, fresh.clone()));
-        Ok(fresh)
+        cached(&mut self.summaries, key, path, || summary(path, id))
     }
 
     pub(super) fn latest_request(&mut self, path: &Path) -> rusqlite::Result<Option<String>> {
-        let stamp = db_stamp(path);
-        if let Some((cached_stamp, cached)) = self.requests.get(path)
-            && *cached_stamp == stamp
-        {
-            return Ok(cached.clone());
-        }
-        let fresh = latest_request(path)?;
-        self.requests.insert(path.to_path_buf(), (stamp, fresh.clone()));
-        Ok(fresh)
+        cached(&mut self.requests, path.to_path_buf(), path, || latest_request(path))
     }
 
     pub(super) fn latest_response(&mut self, path: &Path) -> rusqlite::Result<Option<String>> {
-        let stamp = db_stamp(path);
-        if let Some((cached_stamp, cached)) = self.responses.get(path)
-            && *cached_stamp == stamp
-        {
-            return Ok(cached.clone());
-        }
-        let fresh = latest_response(path)?;
-        self.responses.insert(path.to_path_buf(), (stamp, fresh.clone()));
-        Ok(fresh)
+        cached(&mut self.responses, path.to_path_buf(), path, || latest_response(path))
     }
 
     pub(super) fn recent_links(&mut self, path: &Path) -> rusqlite::Result<Vec<RecentLink>> {
-        let stamp = db_stamp(path);
-        if let Some((cached_stamp, cached)) = self.links.get(path)
-            && *cached_stamp == stamp
-        {
-            return Ok(cached.clone());
-        }
-        let fresh = recent_links(path)?;
-        self.links.insert(path.to_path_buf(), (stamp, fresh.clone()));
-        Ok(fresh)
+        cached(&mut self.links, path.to_path_buf(), path, || recent_links(path))
     }
+}
+
+/// What was read last, unless the database has changed since. While the agent has it locked,
+/// that is still true as far as anybody knows, and the next look asks again.
+fn cached<K: Eq + Hash, T: Clone>(
+    known: &mut HashMap<K, (DbStamp, T)>,
+    key: K,
+    path: &Path,
+    read: impl FnOnce() -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    let stamp = db_stamp(path);
+    let before = known.get(&key);
+    if let Some((_, value)) = before.filter(|(at, _)| *at == stamp) {
+        return Ok(value.clone());
+    }
+    match read() {
+        Ok(fresh) => {
+            known.insert(key, (stamp, fresh.clone()));
+            Ok(fresh)
+        }
+        Err(e) => before
+            .filter(|_| is_locked(&e))
+            .map(|(_, value)| value.clone())
+            .ok_or(e),
+    }
+}
+
+fn is_locked(e: &rusqlite::Error) -> bool {
+    let code = e.sqlite_error_code();
+    matches!(code, Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked))
 }
 
 /// A read-only connection that leaves nothing behind in the agent's directory.

@@ -100,6 +100,34 @@ fn status_names_each_change_and_how_far_it_got() {
 }
 
 #[test]
+fn a_repository_without_a_commit_shows_what_is_staged() {
+    let dir = crate::state_file("unborn");
+    fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    fs::write(dir.join("first.rs"), "new\n").unwrap();
+    git(&dir, &["add", "first.rs"]);
+    assert_eq!(git_status(&dir)["branch"], "main");
+    let diff = git_diff(&dir, "first.rs", None, true).unwrap();
+    assert!(diff["diff"].as_str().unwrap().contains("+new"), "{diff}");
+}
+
+#[test]
+fn a_name_that_looks_like_a_pattern_names_one_file() {
+    let dir = repo();
+    for name in ["[id].rs", "i.rs", ":x.rs"] {
+        fs::write(dir.join(name), "old\n").unwrap();
+    }
+    commit(&dir, "2026-01-02T00:00:00Z");
+    for name in ["[id].rs", "i.rs", ":x.rs"] {
+        fs::write(dir.join(name), "new\n").unwrap();
+    }
+    for name in ["[id].rs", ":x.rs"] {
+        let diff = git_diff(&dir, name, None, true).unwrap();
+        assert_eq!(diff["diff"].as_str().unwrap().matches("+new").count(), 1, "{diff}");
+    }
+}
+
+#[test]
 fn a_folder_without_a_repository_has_no_status() {
     let nowhere = crate::state_file("plain");
     fs::create_dir_all(&nowhere).unwrap();
@@ -199,6 +227,20 @@ fn a_folder_lists_its_folders_first() {
         names(&listed["entries"], "name"),
         ["sub", "Zoo", "changed.rs", "kept.rs"]
     );
+    // A link opens like the folder it leads to, unless that is outside the project.
+    std::os::unix::fs::symlink("sub", dir.join("linked")).unwrap();
+    std::os::unix::fs::symlink("/etc", dir.join("way-out")).unwrap();
+    let listed = list_files(&dir, "", "").unwrap();
+    let folders: Vec<_> = listed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["is_dir"] == true)
+        .collect();
+    assert_eq!(
+        folders.iter().map(|e| e["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["linked", "sub", "Zoo"]
+    );
     let inner = list_files(&dir, "sub", "").unwrap();
     assert_eq!(
         (inner["dir"].as_str(), names(&inner["entries"], "rel")),
@@ -246,10 +288,20 @@ fn a_changed_file_is_listed_by_its_own_name_and_its_diff_is_found_by_it() {
         let name = file["path"].as_str().unwrap();
         let diff = git_diff(&dir, name, None, true).unwrap();
         assert!(file["previewable"] == true, "{name}");
-        assert!(diff["diff"].as_str().unwrap().contains("\n+"), "{name}: {diff}");
+        let mark = if file["status"] == "R" {
+            "rename from kept.rs"
+        } else {
+            "\n+"
+        };
+        assert!(diff["diff"].as_str().unwrap().contains(mark), "{name}: {diff}");
     }
-    let korean = git_diff(&dir, "한글.rs", None, true).unwrap();
-    assert!(korean["diff"].as_str().unwrap().contains("+++ b/한글.rs"), "{korean}");
+}
+
+#[test]
+fn a_diff_names_a_file_in_its_own_letters() {
+    let dir = repo();
+    fs::write(dir.join("한글.rs"), "new\n").unwrap();
+    assert!(diff_of(&dir, "한글.rs", None).contains("+++ b/한글.rs"));
 }
 
 #[test]
@@ -355,4 +407,76 @@ fn a_file_untracked_but_kept_is_listed_once_and_a_cut_list_says_so() {
     let status = git_status(&dir);
     assert_eq!(status["files"].as_array().unwrap().len(), MAX_STATUS_ENTRIES);
     assert_eq!(status["more"], true);
+}
+
+#[test]
+fn a_name_that_a_mac_took_apart_is_found_as_it_is_typed() {
+    let dir = crate::test_dir::path().join("apart");
+    fs::create_dir_all(&dir).unwrap();
+    // 한글.txt with each syllable in two or three parts.
+    let apart = "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}.txt";
+    fs::write(dir.join(apart), "").unwrap();
+    for typed in ["한글", "한글.txt", "글", apart] {
+        assert_eq!(search(&dir, typed).0.len(), 1, "{typed}");
+    }
+    assert!(search(&dir, "한그").0.is_empty());
+}
+
+fn diff_of(dir: &Path, file: &str, since: Option<u64>) -> String {
+    let found = git_diff(dir, file, since, false).unwrap();
+    assert_eq!(found["path"], file);
+    found["diff"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_file_of_a_repository_within_is_compared_with_that_one() {
+    let dir = repo();
+    let worktree = ".claude/worktrees/w";
+    git(&dir, &["worktree", "add", "-q", "-b", "side", worktree]);
+    inner_repository(&dir.join("module"), "lib.rs");
+    for file in [&format!("{worktree}/changed.rs"), "module/lib.rs"] {
+        fs::write(dir.join(file), "new\n").unwrap();
+        let diff = diff_of(&dir, file, None);
+        assert!(diff.contains("+new") && !diff.contains("new file"), "{file}: {diff}");
+    }
+    fs::write(dir.join("module/fresh.rs"), "fresh\n").unwrap();
+    assert!(diff_of(&dir, "module/fresh.rs", None).contains("+fresh"));
+}
+
+#[test]
+fn a_moved_file_shows_only_what_changed_in_it() {
+    let dir = repo();
+    let body: String = (0..50).map(|i| format!("line {i}\n")).collect();
+    fs::write(dir.join("long.rs"), &body).unwrap();
+    commit(&dir, "2026-01-02T00:00:00Z");
+    git(&dir, &["mv", "long.rs", "moved.rs"]);
+    fs::write(dir.join("moved.rs"), body.replace("line 7\n", "line seven\n")).unwrap();
+    let diff = diff_of(&dir, "moved.rs", None);
+    assert!(diff.contains("rename from long.rs"), "{diff}");
+    assert_eq!(diff.matches("\n+").count(), 2, "its header and one line: {diff}");
+}
+
+#[test]
+fn what_the_first_commit_brought_and_what_git_hides_are_shown() {
+    let dir = repo();
+    let before_all = Some(1_700_000_000_000);
+    assert!(diff_of(&dir, "kept.rs", before_all).contains("+old"));
+    git(&dir, &["config", "status.showUntrackedFiles", "no"]);
+    fs::write(dir.join("loose.rs"), "loose\n").unwrap();
+    assert!(diff_of(&dir, "loose.rs", None).contains("+loose"));
+}
+
+#[test]
+fn looking_at_a_repository_starts_no_command_that_it_names() {
+    let dir = repo();
+    let ran = dir.with_file_name("ran");
+    let command = format!("touch '{}'; cat", ran.display());
+    fs::write(dir.join(".gitattributes"), "*.rs diff=x\n").unwrap();
+    for setting in ["core.fsmonitor", "diff.x.textconv", "diff.x.command"] {
+        git(&dir, &["config", setting, &command]);
+    }
+    fs::write(dir.join("changed.rs"), "new\n").unwrap();
+    assert!(!names(&git_status(&dir)["files"], "path").is_empty());
+    assert!(diff_of(&dir, "changed.rs", None).contains("+new"));
+    assert!(!ran.exists());
 }

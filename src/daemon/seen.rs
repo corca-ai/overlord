@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::scan::Session;
-use crate::fs_util::{lock, write_atomic};
+use crate::fs_util::{lock, write_atomic_private};
 
 pub(super) fn stop_fingerprint(s: &Session) -> Option<String> {
     if !s.has_agent() {
@@ -55,13 +55,15 @@ pub(super) fn save_seen(seen: &Mutex<HashMap<String, String>>) {
         serde_json::to_vec(&*map)
     };
     if let Ok(bytes) = bytes {
-        let _ = write_atomic(&path, &bytes);
+        // It holds what agents answered.
+        let _ = write_atomic_private(&path, &bytes);
     }
 }
 
 /// Clears `seen` entries for panes that disappeared or resumed working so their next stop is unseen.
 pub(super) fn sync_seen(seen: &mut HashMap<String, String>, sessions: &[Session]) -> bool {
-    // Without any pane tmux has ended, or it did not answer, which must not make all unread.
+    // Without any pane tmux has ended, or did not answer yet since the daemon began: neither
+    // must make all unread.
     if sessions.is_empty() {
         return false;
     }

@@ -34,8 +34,12 @@ fn run_git(dir: &Path, args: &[&str]) -> Option<(bool, String)> {
         .arg(dir)
         // Looking must not lock the index: an agent's own `git add` would fail meanwhile.
         .args(["--no-optional-locks", "-c", "diff.autoRefreshIndex=false"])
+        // Nor may it start a command that the repository's settings name.
+        .args(["-c", "core.fsmonitor=false"])
         // Names in a diff as they are, not with every non-ASCII byte escaped.
         .args(["-c", "core.quotePath=false"])
+        // A file is asked for by its name, and `[id].tsx` is one, not a pattern.
+        .arg("--literal-pathspecs")
         .args(args)
         .stdin(Stdio::null());
     let out = crate::daemon::output_within(&mut git, GIT_LIMIT).ok()?;
@@ -44,7 +48,7 @@ fn run_git(dir: &Path, args: &[&str]) -> Option<(bool, String)> {
 
 /// A plain patch, whatever the user has set up for their own terminal.
 fn run_diff(root: &Path, args: &[&str]) -> Option<String> {
-    let plain = ["diff", "--no-ext-diff", "--no-color"];
+    let plain = ["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
     run_git(root, &[&plain, args].concat()).map(|(_, diff)| diff)
 }
 
@@ -115,7 +119,8 @@ fn parse_status(root: &Path, out: &str) -> (String, Vec<Value>, bool) {
     let mut records = out.split('\0');
     while let Some(record) = records.next() {
         if let Some(rest) = record.strip_prefix("## ") {
-            branch = rest.split("...").next().unwrap_or(rest).to_string();
+            let name = rest.strip_prefix("No commits yet on ").unwrap_or(rest);
+            branch = name.split("...").next().unwrap_or(name).to_string();
             continue;
         }
         let Some(change) = split_status(record) else { continue };
@@ -179,7 +184,7 @@ fn is_untracked_previewable(root: &Path, clean: &Path, rel_str: &str) -> bool {
     if !canon_abs.starts_with(&canon_root) {
         return false;
     }
-    run_git(root, &["status", "--porcelain", "--", rel_str])
+    run_git(root, &["status", "--porcelain", "-uall", "--", rel_str])
         .is_some_and(|(_, s)| s.lines().any(|line| line.starts_with("?? ")))
 }
 
@@ -209,27 +214,76 @@ fn resolve_git_rel(root: &Path, cwd: &Path, raw: &str) -> Option<PathBuf> {
 
 fn committed_diff_since(root: &Path, rel_str: &str, since_ms: u64) -> Option<String> {
     let since_secs = (since_ms / 1000).to_string();
-    let (_, head) = run_git(root, &["rev-parse", "HEAD"])?;
-    let (_, base) = run_git(
-        root,
-        &["rev-list", "--first-parent", "-n1", "--before", &since_secs, "HEAD"],
-    )?;
-    let (head, base) = (head.trim(), base.trim());
+    let ask = |args: &[&str]| run_git(root, args).map(|(_, out)| out.trim().to_string());
+    let head = ask(&["rev-parse", "HEAD"])?;
+    let mut base = ask(&["rev-list", "--first-parent", "-n1", "--before", &since_secs, "HEAD"])?;
+    // All commits are newer, unless the older ones were left out of the clone.
+    if base.is_empty() && ask(&["rev-parse", "--is-shallow-repository"])? == "false" {
+        base = empty_tree(root)?;
+    }
     if base.is_empty() || base == head {
         return None;
     }
-    let range = format!("{base}..{head}");
-    let diff = run_diff(root, &[&range, "--", rel_str])?;
+    let diff = run_diff(root, &[&base, &head, "--", rel_str])?;
     (!diff.is_empty()).then_some(diff)
+}
+
+fn empty_tree(root: &Path) -> Option<String> {
+    let (ok, tree) = run_git(root, &["hash-object", "-t", "tree", "/dev/null"])?;
+    ok.then(|| tree.trim().to_string())
+}
+
+/// The tree without files, which stands for the last commit where there is none yet.
+fn nothing_committed(root: &Path) -> Option<String> {
+    let (committed, _) = run_git(root, &["rev-parse", "--verify", "-q", "HEAD"])?;
+    if committed { None } else { empty_tree(root) }
+}
+
+/// The name a file had before it was moved, if Git takes it for the same file.
+fn moved_from(root: &Path, rel_str: &str) -> Option<String> {
+    let moves = run_diff(root, &["-M", "-l200", "--diff-filter=R", "--name-status", "-z", "HEAD"])?;
+    let fields: Vec<&str> = moves.split('\0').collect();
+    let (changes, _) = fields.as_chunks::<3>();
+    let change = changes.iter().find(|[_, _, new]| *new == rel_str);
+    change.map(|[_, old, _]| old.to_string())
+}
+
+/// Its own repository, if a file belongs to a submodule or a worktree inside this one: the outer
+/// one does not know how it changed.
+fn inner_root(root: &Path, clean: &Path) -> Option<PathBuf> {
+    let abs = root.join(clean);
+    let folders = abs.ancestors().skip(1).take_while(|dir| *dir != root);
+    let inner = folders.into_iter().find(|dir| dir.join(".git").exists())?;
+    std::fs::canonicalize(inner).ok().filter(|dir| dir.starts_with(root))
 }
 
 fn uncommitted_diff(root: &Path, clean: &Path, rel_str: &str) -> String {
     let diff = |args: &[&str]| run_diff(root, args).unwrap_or_default();
-    let tracked = diff(&["HEAD", "--", rel_str]);
-    if tracked.is_empty() && is_untracked_previewable(root, clean, rel_str) {
+    let mut tracked = diff(&["HEAD", "--", rel_str]);
+    if tracked.contains("\nnew file mode ")
+        && let Some(old) = moved_from(root, rel_str)
+    {
+        tracked = diff(&["-M", "HEAD", "--", &old, rel_str]);
+    }
+    if !tracked.is_empty() {
+        return tracked;
+    }
+    if is_untracked_previewable(root, clean, rel_str) {
         return diff(&["--no-index", "--", "/dev/null", rel_str]);
     }
-    tracked
+    nothing_committed(root).map_or(tracked, |empty| diff(&[&empty, "--", rel_str]))
+}
+
+/// How a file of this very repository changed, and whether that is committed already.
+fn file_diff(root: &Path, clean: &Path, since_ms: Option<u64>) -> (String, bool) {
+    let rel_str = clean.to_string_lossy();
+    let diff = uncommitted_diff(root, clean, &rel_str);
+    if !diff.is_empty() {
+        return (diff, false);
+    }
+    let since = since_ms.filter(|&v| v > 0);
+    let committed = since.and_then(|ms| committed_diff_since(root, &rel_str, ms));
+    (committed.clone().unwrap_or_default(), committed.is_some())
 }
 
 /// How `rel` changed. A relative one is looked for in `cwd` first, as an agent names
@@ -241,15 +295,9 @@ pub fn git_diff(cwd: &Path, rel: &str, since_ms: Option<u64>, from_root: bool) -
     let rel_str = clean.to_string_lossy();
     let abs = root.join(&clean);
     let previewable = abs.is_file() && crate::files::kind(&abs).is_some();
-    let mut committed = false;
-    let mut diff = uncommitted_diff(&root, &clean, &rel_str);
-    if diff.is_empty()
-        && let Some(ms) = since_ms.filter(|&v| v > 0)
-        && let Some(since_diff) = committed_diff_since(&root, &rel_str, ms)
-    {
-        diff = since_diff;
-        committed = true;
-    }
+    let inner = inner_root(&root, &clean);
+    let own = inner.as_deref().unwrap_or(&root);
+    let (diff, committed) = file_diff(own, abs.strip_prefix(own).unwrap_or(&clean), since_ms);
     let (body, truncated) = truncate_utf8(&diff, MAX_DIFF_BYTES);
     Ok(json!({
         "path": rel_str,
@@ -286,12 +334,21 @@ fn resolve_target_dir(root: &Path, dir: &str) -> Result<PathBuf, String> {
     Ok(joined)
 }
 
+/// Links count too, if they lead to a folder that `resolve_target_dir` would open.
+fn is_folder(root: &Path, entry: &std::fs::DirEntry) -> bool {
+    entry.file_type().is_ok_and(|kind| {
+        kind.is_dir()
+            || kind.is_symlink()
+                && std::fs::canonicalize(entry.path()).is_ok_and(|real| real.starts_with(root) && real.is_dir())
+    })
+}
+
 fn read_dir_entries(root: &Path, target: &Path) -> Result<Vec<Value>, String> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     for entry in std::fs::read_dir(target).map_err(|e| e.to_string())?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        let is_dir = is_folder(root, &entry);
         if is_dir && name == ".git" {
             continue;
         }

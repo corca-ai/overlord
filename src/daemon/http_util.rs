@@ -22,29 +22,13 @@ pub(super) fn header<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
         .map(|h| h.value.as_str())
 }
 
+/// A part of a query, in which a space may be a plus.
 pub(super) fn percent_decode(s: &str) -> String {
-    // Exactly two hex digits: `from_str_radix` would also accept a sign ("%+5").
-    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match (
-            b[i],
-            b.get(i + 1).copied().and_then(hex),
-            b.get(i + 2).copied().and_then(hex),
-        ) {
-            (b'%', Some(high), Some(low)) => {
-                out.push(high << 4 | low);
-                i += 3;
-            }
-            (c, _, _) => {
-                out.push(if c == b'+' { b' ' } else { c });
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    percent_decode_path(&s.replace('+', " "))
+}
+
+pub(super) fn percent_decode_path(s: &str) -> String {
+    String::from_utf8_lossy(&crate::file_state::links::percent_bytes(s)).into_owned()
 }
 
 pub(super) fn query(url: &str) -> HashMap<String, String> {

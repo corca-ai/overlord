@@ -58,6 +58,12 @@ pub(crate) struct Fake {
     pub clients: String,
     /// Commands starting with this are refused.
     pub refuse: Option<&'static str>,
+    /// Commands starting with this are never answered.
+    pub silent: Option<&'static str>,
+    /// Nothing is answered any more once a command starting with this has run.
+    pub hang_after: Option<&'static str>,
+    /// What to do before a command starting with this runs.
+    pub before: Option<(&'static str, fn())>,
     /// `pane_mode` of every pane, such as `copy-mode`.
     pub mode: &'static str,
     /// Format variables of every pane that differ from an idle shell's.
@@ -122,6 +128,9 @@ impl Fake {
             log: Vec::new(),
             clients: String::new(),
             refuse: None,
+            silent: None,
+            hang_after: None,
+            before: None,
             mode: "",
             vars: HashMap::new(),
             pane_pid: std::process::id(),
@@ -209,8 +218,17 @@ impl Fake {
     fn run(&mut self, args: &[&str]) -> Result<String, String> {
         let line = args.join(" ");
         self.log.push(line.clone());
+        if let Some((_, act)) = self.before.filter(|(prefix, _)| line.starts_with(prefix)) {
+            act();
+        }
         if self.refuse.is_some_and(|prefix| line.starts_with(prefix)) {
             return Err("refused".into());
+        }
+        if self.silent.is_some_and(|prefix| line.starts_with(prefix)) {
+            return Err(super::NO_ANSWER.into());
+        }
+        if self.hang_after.is_some_and(|prefix| line.starts_with(prefix)) {
+            self.silent = Some("");
         }
         let a = Args::parse(&args[1..]);
         match args[0] {
@@ -354,17 +372,14 @@ impl Fake {
             return Err("can't break with only one pane".into());
         }
         let size = (self.windows[&old].width, self.windows[&old].height);
-        let session = self
-            .sessions
-            .iter()
-            .find(|s| s.windows.values().any(|w| *w == old))
-            .expect("a session")
-            .id;
+        // Without a target it is the session used last, whichever the pane is in.
+        let last = self.sessions.last().map(|s| format!("${}:", s.id));
+        let target = a.get('t').map(String::from).ok().or(last).ok_or("no session")?;
         self.remove_pane(pane)?;
         let id = self.next_window;
         self.next_window += 1;
         self.windows.insert(id, Window::new(pane, "zsh", size));
-        self.link(id, &format!("${session}:"))?;
+        self.link(id, &target)?;
         self.expand_for(a, pane)
     }
 
@@ -440,6 +455,7 @@ impl Fake {
             ("cursor_x", "0".into()),
             ("cursor_y", "0".into()),
             ("cursor_flag", "1".into()),
+            ("alternate_on", "0".into()),
         ]);
         out.extend(self.vars.iter().map(|(name, value)| (*name, value.to_string())));
         out

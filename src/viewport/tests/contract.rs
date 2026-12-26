@@ -85,8 +85,14 @@ fn a_terminal_opens_in_a_folder_whose_name_tmux_could_take_for_a_format() {
             .unwrap(),
         )
         .unwrap();
-        let start = tmux::run(&["display-message", "-p", "-t", &pane, "#{pane_start_path}"]).unwrap();
-        assert_eq!(start.trim(), dir.to_str().unwrap(), "{kind}");
+        // tmux 3.2 does not tell where a pane started, only where it is once its program runs.
+        let place = "#{?pane_start_path,#{pane_start_path},#{pane_current_path}}";
+        let opened = || tmux::run(&["display-message", "-p", "-t", &pane, place]).unwrap();
+        let there = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            opened().trim() == dir.to_str().unwrap()
+        });
+        assert!(there, "{kind}: {}", opened());
     }
     let _ = std::fs::remove_dir(&dir);
 }

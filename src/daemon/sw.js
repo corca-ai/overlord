@@ -4,9 +4,13 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
 const pages = () => self.clients.matchAll({ type: 'window', includeUncontrolled: true });
 
+const showsFile = (page) => new URL(page.url).pathname.startsWith('/f/');
+
 async function show(message) {
   const data = { title: 'Overlord', body: 'Agent update', url: '/', tag: 'overlord', ...message };
-  const watched = (await pages()).some((c) => c.visibilityState === 'visible');
+  // In sight is not looked at: the window may stand beside the one that is worked in. A tab that
+  // shows only a file tells of no terminal.
+  const watched = (await pages()).some((c) => c.visibilityState === 'visible' && c.focused && !showsFile(c));
   if (watched && data.tag !== 'overlord:test') return;
   await self.registration.showNotification(data.title, {
     body: data.body,
@@ -44,7 +48,7 @@ function asked(page, open) {
 
 async function lead(target) {
   // A tab that shows only a file is left alone.
-  const page = (await pages()).find((c) => !new URL(c.url).pathname.startsWith('/f/'));
+  const page = (await pages()).find((c) => !showsFile(c));
   if (!page) return self.clients.openWindow(target);
   const focused = await page.focus();
   if (await asked(focused, target)) return focused;

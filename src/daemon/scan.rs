@@ -6,16 +6,21 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use super::http_util::{Resp, err};
 use super::seen::stop_fingerprint;
 use super::{Http, States};
 use crate::file_state::Watched;
-use crate::fs_util::lock;
+use crate::fs_util::{lock, write_atomic};
 use crate::{live, procs, tmux};
 
 #[derive(Default)]
 pub(super) struct ScanCache {
     version: u64,
-    entry: Option<(Instant, Arc<Vec<Session>>)>,
+    /// When the sessions were found, unless something has changed since.
+    at: Option<Instant>,
+    sessions: Arc<Vec<Session>>,
+    /// They are from before tmux stopped to answer.
+    outdated: bool,
 }
 
 fn git_branch(dir: &str) -> Option<String> {
@@ -122,19 +127,69 @@ fn build_session(pane: tmux::Pane, enabled: &BuiltinAgentFlags) -> Session {
     }
 }
 
-fn assign_bells(sessions: &mut [Session]) {
-    let mut win_counts: HashMap<(&str, &str), usize> = HashMap::new();
-    for s in sessions.iter() {
-        *win_counts.entry((&s.pane.session_id, &s.pane.window)).or_insert(0) += 1;
+/// The bells of each pane. tmux counts them for a window, so they are a pane's only while it is
+/// alone there: a bell of one pane must not make its neighbours look finished.
+#[derive(Default)]
+pub(super) struct Bells {
+    /// The count at which each pane came to be alone, or nothing while it has neighbours. Its
+    /// process is in the key: a tmux that is started again gives the same names anew.
+    since: HashMap<String, Option<u64>>,
+    /// As it is on the disk: started again, the daemon must not take old bells for new ones.
+    kept: HashMap<String, Option<u64>>,
+}
+
+fn bell_key(pane: &tmux::Pane) -> String {
+    format!("{}/{}", pane.id, pane.pid)
+}
+
+impl Bells {
+    pub(super) fn load() -> Self {
+        let kept: HashMap<_, _> = std::fs::read(crate::state_file("bells.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let since = kept.clone();
+        Self { since, kept }
     }
-    let solo_flags: Vec<bool> = sessions
-        .iter()
-        .map(|s| win_counts.get(&(&s.pane.session_id, &s.pane.window)).copied() == Some(1))
-        .collect();
-    for (s, solo) in sessions.iter_mut().zip(solo_flags) {
-        // tmux alert-bell is window-scoped; only attribute it when the window has a single pane
-        // so a bell in one pane cannot falsely trigger unseen/push on sibling panes.
-        s.bell = if solo { s.pane.bell } else { 0 };
+
+    fn keep(&mut self) {
+        // One that was always alone is counted from nothing anyway.
+        let telling = self.since.iter().filter(|(_, since)| **since != Some(0));
+        let now: HashMap<_, _> = telling.map(|(id, since)| (id.clone(), *since)).collect();
+        if now == self.kept {
+            return;
+        }
+        if let Ok(bytes) = serde_json::to_vec(&now) {
+            let _ = write_atomic(&crate::state_file("bells.json"), &bytes);
+        }
+        self.kept = now;
+    }
+
+    /// What rang before a pane was left alone may have been another one.
+    fn count(&mut self, pane: &tmux::Pane, alone: bool) -> u64 {
+        let key = bell_key(pane);
+        let since = match self.since.get(&key) {
+            _ if !alone => None,
+            None => Some(0),
+            Some(None) => Some(pane.bell),
+            Some(Some(since)) => Some(*since.min(&pane.bell)),
+        };
+        self.since.insert(key, since);
+        since.map_or(0, |since| pane.bell - since)
+    }
+
+    pub(super) fn assign(&mut self, sessions: &mut [Session]) {
+        let mut panes: HashMap<(String, String), usize> = HashMap::new();
+        let window = |s: &Session| (s.pane.session_id.clone(), s.pane.window.clone());
+        for s in sessions.iter() {
+            *panes.entry(window(s)).or_insert(0) += 1;
+        }
+        let known: HashSet<String> = sessions.iter().map(|s| bell_key(&s.pane)).collect();
+        self.since.retain(|key, _| known.contains(key));
+        for s in sessions {
+            s.bell = self.count(&s.pane, panes.get(&window(s)) == Some(&1));
+        }
+        self.keep();
     }
 }
 
@@ -161,13 +216,11 @@ fn apply_external_agents(sessions: &mut [Session]) {
     }
 }
 
-pub(super) fn scan(states: &States) -> Vec<Session> {
+/// Nothing if tmux does not answer.
+pub(super) fn scan(states: &States, bells: &mut Bells) -> Option<Vec<Session>> {
     let enabled = BuiltinAgentFlags::snapshot();
-    let mut sessions: Vec<Session> = tmux::list_panes()
-        .into_iter()
-        .map(|p| build_session(p, &enabled))
-        .collect();
-    assign_bells(&mut sessions);
+    let mut sessions: Vec<Session> = tmux::panes()?.into_iter().map(|p| build_session(p, &enabled)).collect();
+    bells.assign(&mut sessions);
     populate_branches(&mut sessions);
     let agents: Vec<_> = sessions
         .iter()
@@ -184,42 +237,47 @@ pub(super) fn scan(states: &States) -> Vec<Session> {
         s.recent_links = crate::file_state::sanitize_links(&s.cwd, &observed.recent_links);
     }
     apply_external_agents(&mut sessions);
-    sessions
+    Some(sessions)
 }
 
 /// A pane ID is authorized by membership in this host's tmux server, regardless
 /// of whether it currently runs an agent, a shell or another terminal program.
-pub(super) fn requested_panes(ids: &[&str]) -> Vec<tmux::Pane> {
-    tmux::list_panes()
-        .into_iter()
-        .filter(|pane| ids.contains(&pane.id.as_str()))
-        .collect()
+pub(super) fn requested_panes(ids: &[&str]) -> Result<Vec<tmux::Pane>, Resp> {
+    // Asked again, a tmux that is only slow may know the pane.
+    let mut panes = tmux::panes().ok_or_else(|| err(503, tmux::NO_ANSWER))?;
+    panes.retain(|pane| ids.contains(&pane.id.as_str()));
+    if panes.len() == ids.len() {
+        Ok(panes)
+    } else {
+        Err(err(404, "unknown pane"))
+    }
 }
 
-pub(super) fn is_pane(pane: &str) -> bool {
-    !requested_panes(&[pane]).is_empty()
+pub(super) fn requested_pane(id: &str) -> Result<tmux::Pane, Resp> {
+    requested_panes(&[id])?.pop().ok_or_else(|| err(404, "unknown pane"))
 }
 
 impl Http {
-    pub(super) fn is_known_pane(&self, pane: &str) -> bool {
+    pub(super) fn known_pane(&self, pane: &str) -> Result<(), Resp> {
         const PANE_TTL: Duration = Duration::from_secs(5);
         if !live::valid_id(pane, '%') {
-            return false;
+            return Err(err(404, "unknown pane"));
         }
         let in_cache = {
             let cache = lock(&self.scan_cache);
-            cache
-                .entry
-                .as_ref()
-                .is_some_and(|(at, sessions)| at.elapsed() < PANE_TTL && sessions.iter().any(|s| s.pane.id == pane))
+            cache.at.is_some_and(|at| at.elapsed() < PANE_TTL) && cache.sessions.iter().any(|s| s.pane.id == pane)
         };
-        in_cache || is_pane(pane)
+        if in_cache {
+            Ok(())
+        } else {
+            requested_pane(pane).map(drop)
+        }
     }
 
     pub(super) fn invalidate_scan(&self) {
         let mut cache = lock(&self.scan_cache);
         cache.version = cache.version.wrapping_add(1);
-        cache.entry = None;
+        cache.at = None;
     }
 
     /// The files behind the agents' states, as the last scan found them.
@@ -231,29 +289,37 @@ impl Http {
 
     fn fresh_cached_scan(&self, ttl: Duration) -> Result<Arc<Vec<Session>>, u64> {
         let cache = lock(&self.scan_cache);
-        if let Some((at, ref cached)) = cache.entry
-            && at.elapsed() < ttl
-        {
-            return Ok(Arc::clone(cached));
+        if cache.at.is_some_and(|at| at.elapsed() < ttl) {
+            return Ok(Arc::clone(&cache.sessions));
         }
         Err(cache.version)
     }
 
+    /// Whether tmux last gave no answer, and the sessions are those from before.
+    pub(super) fn scan_is_outdated(&self) -> bool {
+        lock(&self.scan_cache).outdated
+    }
+
+    /// The sessions. While tmux does not answer they stay as they were: an empty list would tell
+    /// that every terminal has ended.
     pub(super) fn cached_scan(&self) -> Arc<Vec<Session>> {
         const TTL: Duration = Duration::from_millis(800);
         if let Ok(cached) = self.fresh_cached_scan(TTL) {
             return cached;
         }
-        let _flight = lock(&self.scan_flight);
+        let mut bells = lock(&self.scan_flight);
         let version = match self.fresh_cached_scan(TTL) {
             Ok(cached) => return cached,
             Err(v) => v,
         };
-        let fresh = Arc::new(scan(&self.states));
+        let found = scan(&self.states, &mut bells);
         let mut cache = lock(&self.scan_cache);
+        cache.outdated = found.is_none();
+        let fresh = found.map_or_else(|| Arc::clone(&cache.sessions), Arc::new);
+        cache.sessions = Arc::clone(&fresh);
         if cache.version == version {
             cache.version = cache.version.wrapping_add(1);
-            cache.entry = Some((Instant::now(), Arc::clone(&fresh)));
+            cache.at = Some(Instant::now());
         }
         fresh
     }

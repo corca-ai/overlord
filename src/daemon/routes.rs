@@ -13,7 +13,7 @@ use super::http_util::{
     Resp, add_cors_headers, add_header, add_security_headers, err, gzip_text, header, json_resp, query, with_headers,
     with_mutation,
 };
-use super::scan::{Session, requested_panes, session_json};
+use super::scan::{Session, requested_pane, requested_panes, session_json};
 use super::seen::{save_seen, stop_fingerprint, sync_seen};
 use crate::fs_util::lock;
 use crate::{live, procs, tmux};
@@ -41,13 +41,15 @@ struct MoveReq {
 pub(super) fn prepare_live(url: &str) -> Result<(live::Target, live::Slot), Resp> {
     let q = query(url);
     let pane = q.get("pane").ok_or_else(|| err(400, "pane required"))?;
-    let pane = requested_panes(&[pane]).pop().ok_or_else(|| err(404, "unknown pane"))?;
+    let pane = requested_pane(pane)?;
     let pid = pane.pid;
     if !live::valid_id(&pane.id, '%') || !live::valid_id(&pane.session_id, '$') {
         return Err(err(400, "invalid tmux identifier"));
     }
     let started = procs::bsd_info(pid).ok_or_else(|| err(404, "pane ended"))?.start_secs;
-    let slot = live::Slot::acquire().ok_or_else(|| err(429, "too many live viewers"))?;
+    let slot = live::Slot::acquire()
+        .or_else(live::Slot::reclaim)
+        .ok_or_else(|| err(429, "too many live viewers"))?;
     Ok((
         live::Target {
             pane: pane.id,
@@ -79,9 +81,7 @@ fn validate_pane_move(m: &MoveReq) -> Result<(), Resp> {
     } else {
         vec![&m.source, &m.target]
     };
-    if requested_panes(&needed).len() != needed.len() {
-        return Err(err(404, "unknown pane"));
-    }
+    requested_panes(&needed)?;
     if !VALID_MOVE_MODES.contains(&m.mode.as_str()) {
         return Err(err(400, "invalid move mode"));
     }
@@ -107,20 +107,6 @@ fn refuse_stream(req: Request, origin: Option<&str>, mut response: Resp) {
         add_header(&mut response, "Access-Control-Allow-Origin", origin);
     }
     let _ = req.respond(response);
-}
-
-/// More than there may be memory for. Every route has a smaller limit of its own.
-const MAX_BODY: u64 = 256 * 1024 * 1024;
-
-pub(super) fn oversized(req: &Request) -> bool {
-    header(req, "Content-Length").is_some_and(|length| length.parse::<u64>().is_ok_and(|length| length > MAX_BODY))
-}
-
-/// `tiny_http` reads what is left of a body when it lets go of the request, into a buffer
-/// as large as the length the request claims. A false claim would end the daemon, so such a
-/// request is answered and never let go of: it costs its connection for good, and no memory.
-fn refuse_unread(req: Request) {
-    std::mem::forget(req.upgrade("none", err(413, "body too large")));
 }
 
 impl Http {
@@ -214,8 +200,8 @@ impl Http {
     }
 
     pub(super) fn handle(&self, mut req: Request) {
-        if oversized(&req) {
-            refuse_unread(req);
+        if super::uploads::oversized(&req) {
+            super::uploads::refuse_unread(req, 413, "body too large");
             return;
         }
         let (allowed_origin, refusal) = self.admit(&req);
@@ -487,11 +473,17 @@ impl Http {
         let Some(pane) = q.get("pane") else {
             return err(400, "pane required");
         };
-        if !self.is_known_pane(pane) {
-            return err(404, "unknown pane");
+        if let Err(refusal) = self.known_pane(pane) {
+            return refusal;
         }
         let lines = q.get("lines").and_then(|l| l.parse().ok()).unwrap_or(60usize).min(2000);
         let ansi = q.get("ansi").is_some_and(|v| v == "1");
+        if q.contains_key("wraps") {
+            return match tmux::wrapped_rows(pane) {
+                Ok(wraps) => json_resp(200, &json!({ "pane": pane, "wraps": wraps })),
+                Err(e) => err(500, &e),
+            };
+        }
         match tmux::capture(pane, lines, ansi) {
             Ok(sc) => json_resp(
                 200,

@@ -155,7 +155,8 @@ pub fn create(req: Create) -> Result<String, String> {
         return existing;
     }
     let mut registry = registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let panes = tmux::list_panes();
+    // Without an answer it would seem to have none, and get another session.
+    let panes = tmux::panes().ok_or(tmux::NO_ANSWER)?;
     let base = match req.target.as_deref() {
         Some(id) => Some(panes.iter().find(|p| p.id == id).ok_or("target pane disappeared")?),
         None => panes.first(),
@@ -242,14 +243,30 @@ fn pane_session_id(pane: &str) -> Result<String, String> {
         .to_string())
 }
 
+/// Gives the pane a window of its own in its session. Left to itself, tmux takes the session it
+/// thinks best, which is the one a desktop is attached to. Returns the new window.
+fn break_out(source: &str) -> Result<String, String> {
+    let session = format!("{}:", pane_session_id(source)?);
+    let args = [
+        "break-pane",
+        "-d",
+        "-s",
+        source,
+        "-t",
+        &session,
+        "-P",
+        "-F",
+        "#{window_id}",
+    ];
+    Ok(tmux::run(&args)?.trim().to_string())
+}
+
 fn break_or_take_window(source: &str, from_window: String, source_order: &mut Vec<String>) -> Result<String, String> {
     if source_order.len() <= 1 {
         return Ok(from_window);
     }
     source_order.retain(|pane| pane != source);
-    let new_win = tmux::run(&["break-pane", "-d", "-s", source, "-P", "-F", "#{window_id}"])?
-        .trim()
-        .to_string();
+    let new_win = break_out(source)?;
     arrange_panes(source_order)?;
     Ok(new_win)
 }
@@ -281,7 +298,7 @@ fn move_pane_to_new_window(source: &str, from: Geometry) -> Result<(), String> {
         return Err("pane is already in its own window".into());
     }
     source_order.retain(|pane| pane != source);
-    tmux::run(&["break-pane", "-d", "-s", source])?;
+    break_out(source)?;
     arrange_panes(&source_order)
 }
 

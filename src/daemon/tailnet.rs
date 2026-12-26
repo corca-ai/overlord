@@ -42,6 +42,9 @@ fn fetch_tailscale_status() -> Result<Value, String> {
 
 fn extract_hosts(st: &Value) -> Map<String, Value> {
     let mut hosts = Map::new();
+    // A node somebody shares from another tailnet may have the name of a host of ours.
+    let suffix = st.get("MagicDNSSuffix").and_then(Value::as_str).unwrap_or("");
+    let ours = |name: &&str| name.trim_end_matches('.').ends_with(suffix);
     let nodes = st
         .get("Peer")
         .and_then(Value::as_object)
@@ -52,6 +55,7 @@ fn extract_hosts(st: &Value) -> Map<String, Value> {
         let Some(name) = n
             .get("DNSName")
             .and_then(Value::as_str)
+            .filter(ours)
             .and_then(|d| d.split('.').next())
             .filter(|name| !name.is_empty())
         else {
@@ -86,5 +90,25 @@ impl Http {
         let v = json!({ "observer": self.cfg.name, "hosts": extract_hosts(&st) });
         *cache = Some((Instant::now(), v.clone()));
         Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_node_shared_from_another_tailnet_does_not_pass_for_a_host_of_ours() {
+        let status = json!({
+            "MagicDNSSuffix": "mine.ts.net",
+            "Self": {"DNSName": "mac.mine.ts.net.", "Online": true},
+            "Peer": {
+                "a": {"DNSName": "studio.mine.ts.net.", "Online": true},
+                "b": {"DNSName": "studio.friend.ts.net.", "Online": false},
+            },
+        });
+        let hosts = extract_hosts(&status);
+        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts["studio"]["online"], true);
     }
 }

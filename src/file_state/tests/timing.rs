@@ -1,11 +1,10 @@
-use super::{claude_user_event, event, feed_json};
+use super::{event, feed_json};
 use crate::file_state::codex::{apply_action_required, apply_served, codex_initial_state, codex_log};
 use crate::file_state::log::Log;
 use crate::file_state::parse::timestamp;
-use crate::file_state::sessions::{claude_between_turns, claude_task};
-use crate::file_state::{LIVE_RECORD, MAX_RECORD, State, Task};
+use crate::file_state::{LIVE_RECORD, MAX_RECORD, State};
 use crate::procs::{self, Agent};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::PathBuf;
@@ -186,133 +185,6 @@ fn pi_task_clock_follows_requests_and_final_answers() {
     );
     let task = log.task.as_ref().unwrap();
     assert_eq!(task.finished_at.unwrap() - task.started_at, 45_000);
-}
-
-fn claude_state(kind: &'static str, since: u64) -> State {
-    State {
-        kind,
-        since,
-        approx: false,
-        source: "claude_session",
-        session_id: None,
-    }
-}
-
-fn open_log_at(start: u64) -> Log {
-    Log {
-        task: Some(Task {
-            started_at: start,
-            finished_at: None,
-        }),
-        ..Log::default()
-    }
-}
-
-fn claude_answer(second: &str, block: &str) -> Value {
-    json!({
-        "type": "assistant",
-        "timestamp": format!("2026-12-02T01:00:{second}Z"),
-        "message": { "stop_reason": "end_turn", "content": [{ "type": block }] }
-    })
-}
-
-/// The kind a busy session status is reported as, given its transcript.
-fn busy_with(log: &Log, start: u64) -> (&'static str, u64, &'static str) {
-    let mut state = Some(claude_state("working", start));
-    claude_between_turns(&mut state, Some(log), || false);
-    state.map_or(("", 0, ""), |s| (s.kind, s.since, s.source))
-}
-
-#[test]
-fn a_claude_turn_ends_with_the_final_answer_of_its_main_chain() {
-    let start = timestamp("2026-12-02T01:00:00Z").unwrap();
-    let mut log = Log::default();
-    feed_json(&mut log, claude_user_event("00", "request"));
-    // The thinking block of the final answer is not yet the answer.
-    feed_json(&mut log, claude_answer("04", "thinking"));
-    assert_eq!(log.turn_ended, None);
-    feed_json(&mut log, claude_answer("05", "text"));
-    // Neither a subagent's records nor a command typed at the prompt continue the turn.
-    let mut sidechain = claude_answer("06", "tool_use");
-    sidechain["isSidechain"] = json!(true);
-    feed_json(&mut log, sidechain);
-    feed_json(
-        &mut log,
-        claude_user_event("07", "<local-command-stdout>ok</local-command-stdout>"),
-    );
-    assert_eq!(log.turn_ended, Some(start + 5_000));
-    // A message nobody typed starts a turn as well: a teammate's, a finished task's.
-    feed_json(
-        &mut log,
-        claude_user_event("20", "<teammate-message>done</teammate-message>"),
-    );
-    assert_eq!(log.turn_ended, None);
-    feed_json(&mut log, claude_user_event("30", "[Request interrupted by user]"));
-    assert_eq!(log.turn_ended, Some(start + 30_000));
-}
-
-#[test]
-fn a_claude_turn_that_ended_is_idle_though_its_status_stays_busy() {
-    let start = timestamp("2026-12-02T01:00:00Z").unwrap();
-    let mut log = Log::default();
-    feed_json(&mut log, claude_user_event("00", "request"));
-    assert_eq!(busy_with(&log, start), ("working", start, "claude_session"));
-    // The status went busy with the request and stays so while a teammate is there.
-    feed_json(&mut log, claude_answer("05", "text"));
-    assert_eq!(busy_with(&log, start), ("idle", start + 5_000, "claude_turn_ended"));
-    // A status written after the answer belongs to a turn the transcript does not show yet.
-    assert_eq!(busy_with(&log, start + 6_000).0, "working");
-    let idle = claude_state("idle", start + 5_000);
-    assert_eq!(
-        claude_task(Some(&log), Some(&idle)).and_then(|task| task.finished_at),
-        Some(start + 5_000)
-    );
-    for (kind, source) in [("needs_you", "claude_session"), ("working", "claude_transcript")] {
-        let mut other = Some(State {
-            source,
-            ..claude_state(kind, start)
-        });
-        claude_between_turns(&mut other, Some(&log), || false);
-        assert_eq!(other.map(|s| s.kind), Some(kind));
-    }
-}
-
-#[test]
-fn a_claude_session_works_while_agents_it_started_do() {
-    let start = timestamp("2026-12-02T01:00:00Z").unwrap();
-    let mut log = Log::default();
-    feed_json(&mut log, claude_user_event("00", "request"));
-    feed_json(&mut log, claude_answer("05", "text"));
-    let mut state = Some(claude_state("working", start));
-    assert!(claude_between_turns(&mut state, Some(&log), || true));
-    let state = state.unwrap();
-    assert_eq!((state.kind, state.since), ("working", start));
-    // The time goes on from the request, though the turn it began has ended.
-    log.task.as_mut().unwrap().finish(start + 5_000);
-    let task = claude_task(Some(&log), Some(&state)).unwrap();
-    assert_eq!((task.started_at, task.finished_at), (start, None));
-}
-
-#[test]
-fn claude_native_status_closes_a_task_without_counting_idle_time() {
-    let start = timestamp("2026-12-02T01:00:00Z").unwrap();
-    let mut log = open_log_at(start);
-    let idle = claude_state("idle", start + 30_000);
-    let task = claude_task(Some(&log), Some(&idle)).unwrap();
-    assert_eq!(task.finished_at, Some(start + 30_000));
-    log.task = Some(task);
-    let later = claude_task(Some(&log), Some(&claude_state("idle", start + 60_000))).unwrap();
-    assert_eq!(later.finished_at, Some(start + 30_000));
-    let next = claude_task(Some(&log), Some(&claude_state("working", start + 120_000))).unwrap();
-    assert_eq!((next.started_at, next.finished_at), (start + 120_000, None));
-    assert!(claude_task(None, Some(&idle)).is_none());
-    let unfinished = open_log_at(start);
-    assert!(claude_task(Some(&unfinished), Some(&claude_state("idle", start - 1))).is_none());
-    let still_working = claude_task(Some(&unfinished), Some(&claude_state("working", start - 1))).unwrap();
-    assert!(still_working.finished_at.is_none());
-    // An intermediate end_turn while native status remains working must not freeze the timer.
-    let reopened = claude_task(Some(&log), Some(&claude_state("working", start + 10))).unwrap();
-    assert_eq!((reopened.started_at, reopened.finished_at), (start, None));
 }
 
 #[test]
@@ -516,4 +388,24 @@ fn the_word_of_codex_s_server_is_final_but_the_rollout_tells_since_when() {
     assert_eq!(asked("needs_you", working(), 700), ("needs_you", 600, "codex_server"));
     assert_eq!(asked("working", working(), 800), ("working", 100, "codex_rollout"));
     assert_eq!(asked("needs_you", None, 900), ("needs_you", 900, "codex_server"));
+}
+
+#[test]
+fn a_turn_ends_though_the_clock_was_set_back_in_it() {
+    let start = timestamp("2026-12-02T01:00:10Z").unwrap();
+    let mut log = Log::default();
+    feed_json(
+        &mut log,
+        json!({"type": "session", "id": "s", "cwd": "/x", "timestamp": "2026-12-02T01:00:00Z"}),
+    );
+    feed_json(
+        &mut log,
+        json!({"type": "message", "timestamp": "2026-12-02T01:00:10Z", "message": {"role": "user", "content": [{"type": "text", "text": "go"}]}}),
+    );
+    feed_json(
+        &mut log,
+        json!({"type": "message", "timestamp": "2026-12-02T01:00:09Z", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "done"}]}}),
+    );
+    let task = log.task.unwrap();
+    assert_eq!((task.started_at, task.finished_at), (start, Some(start)));
 }

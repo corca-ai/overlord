@@ -13,7 +13,8 @@ pub const DEFAULT_MAX_STDOUT: usize = 256 * 1024;
 const POLL_STEP: Duration = Duration::from_millis(15);
 const DRAIN_GRACE: Duration = Duration::from_millis(500);
 
-fn kill_process_group(child: &mut Child) {
+/// Ends a child that was started with `process_group(0)`, and whatever it started itself.
+pub fn kill_process_group(child: &mut Child) {
     if let Ok(pgid) = i32::try_from(child.id())
         && pgid > 0
     {

@@ -583,3 +583,45 @@ test('a tag before a name, and words of a name, are told from the text around a 
   assert.deepEqual(paths(120, '/usr/bin and docs/plan.md'), ['docs/plan.md']);
   assert.deepEqual(paths(120, '`cat "my notes.md" docs/a.md`'), ['my notes.md', 'docs/a.md']);
 });
+
+test('an address ends at the quote or star that also stands before it', () => {
+  const [a, b] = ['https://x.example/a', 'https://x.example/b'];
+  assert.deepEqual(urls(80, `['${a}','${b}']`), [a, b]);
+  assert.deepEqual(urls(80, `'${a}'에서 *${b}*를`), [a, b]);
+  assert.deepEqual(urls(80, "https://x.example/it's*b"), ["https://x.example/it's*b"]);
+});
+
+test('an address or path that ends at the edge of a wrapped paragraph is whole', () => {
+  assert.deepEqual(urls(40, '  See the guide at https://a.example/set', '  before you start it.'), [
+    'https://a.example/set',
+  ]);
+  assert.deepEqual(paths(40, '  The change is in web/src/lib/format.ts', '  and it is tested there.'), [
+    'web/src/lib/format.ts',
+  ]);
+  // Longer than a row, it was cut, whatever its rest looks like.
+  assert.deepEqual(urls(40, '  https://a.example/one/two/three/four/fi', '  ve and more'), [
+    'https://a.example/one/two/three/four/five',
+  ]);
+  assert.deepEqual(paths(40, '  at web/src/one/two/three/four/five/six.t', '  sx:12 it fails'), [
+    'web/src/one/two/three/four/five/six.tsx',
+  ]);
+  assert.deepEqual(urls(20, 'https://a.example/xy', 'https://b.example/zz'), [
+    'https://a.example/xy',
+    'https://b.example/zz',
+  ]);
+});
+
+test('what an agent says goes on below its first word, not below its mark', () => {
+  const url = 'https://github.com/anthropics/claude-code/issues/12';
+  assert.deepEqual(urls(40, `⏺ ${url.slice(0, 38)}`, `  ${url.slice(38)} is open`), [url]);
+  assert.deepEqual(urls(40, `  ⎿  ${url.slice(0, 35)}`, `     ${url.slice(35)} is open`), [url]);
+  const page = 'https://example.com/some/long/folder/index.html?tab=1';
+  const cut = page.indexOf('tml');
+  assert.deepEqual(urls(cut + 2, `  ${page.slice(0, cut)}`, `  ${page.slice(cut)}`), [page]);
+});
+
+test('a file name that fills its row is not joined with the sentence that goes on', () => {
+  assert.deepEqual(paths(40, '  The change is in web/src/lib/format.ts', '  2 tests cover it.'), [
+    'web/src/lib/format.ts',
+  ]);
+});

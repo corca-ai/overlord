@@ -3,6 +3,7 @@ mod http;
 mod socket;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::http_util::percent_decode;
@@ -52,6 +53,50 @@ fn subprocess_output_is_collected_and_a_hung_child_is_killed() {
         started.elapsed() < Duration::from_secs(5),
         "an inherited pipe is not awaited"
     );
+}
+
+#[test]
+fn a_child_that_takes_too_long_goes_with_what_it_started() {
+    let dir = crate::test_dir::path();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mark = dir.join("still-here");
+    let mut slow = std::process::Command::new("/bin/sh");
+    slow.args(["-c", "(sleep 0.6; : > \"$0\") & wait"]).arg(&mark);
+    output_within(&mut slow, Duration::from_millis(100)).unwrap_err();
+    std::thread::sleep(Duration::from_millis(900));
+    assert!(!mark.exists());
+}
+
+#[test]
+fn uploads_that_never_end_hold_no_worker() {
+    use std::io::{Read, Write};
+    let http = Arc::new(http::Daemon::new().0);
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let address = server.server_addr().to_ip().unwrap();
+    // A single worker, which any of them would hold.
+    std::thread::spawn(move || {
+        while let Ok(req) = server.recv() {
+            super::uploads::handle(&http, req);
+        }
+    });
+    let send = |head: &str| {
+        let mut client = std::net::TcpStream::connect(address).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        client.write_all(head.as_bytes()).unwrap();
+        client
+    };
+    let (here, long) = ("Host: 127.0.0.1:7377", "Content-Length: 5000\r\n\r\n{");
+    let _stalled = [
+        (here, long),
+        ("Host: elsewhere", long),
+        (here, "Transfer-Encoding: chunked\r\n\r\n5\r\n{"),
+    ]
+    .map(|(host, body)| send(&format!("POST /api/file HTTP/1.1\r\n{host}\r\nX-Overlord: 1\r\n{body}")));
+    std::thread::sleep(Duration::from_millis(100));
+    let mut client = send("GET /sw.js HTTP/1.1\r\nHost: 127.0.0.1:7377\r\nConnection: close\r\n\r\n");
+    let mut answer = [0; 12];
+    client.read_exact(&mut answer).unwrap();
+    assert!(answer.starts_with(b"HTTP/1.1 "));
 }
 
 #[test]
@@ -176,6 +221,48 @@ fn bell_bypasses_idle_settle_and_marks_solo_shells_unseen() {
     assert_eq!(session_json(&shell, &seen, &HashSet::new())["unseen"], false);
     shell.bell = 2;
     assert_eq!(session_json(&shell, &seen, &HashSet::new())["unseen"], true);
+}
+
+#[test]
+fn a_pane_left_alone_in_its_window_does_not_take_over_the_bells_of_the_other() {
+    let mut bells = super::scan::Bells::default();
+    let mut rang = |panes: &[&str], count: u64| -> Vec<u64> {
+        let mut sessions: Vec<_> = panes.iter().map(|p| test_session(p, None, None, 0)).collect();
+        sessions.iter_mut().for_each(|s| s.pane.bell = count);
+        bells.assign(&mut sessions);
+        sessions.iter().map(|s| s.bell).collect()
+    };
+    assert_eq!(rang(&["%0"], 2), [2], "it was alone when the daemon started");
+    assert_eq!(rang(&["%0", "%1"], 5), [0, 0], "one of the two rang");
+    assert_eq!(rang(&["%1"], 5), [0]);
+    assert_eq!(rang(&["%1"], 6), [1]);
+    let mut restarted = super::scan::Bells::load();
+    let mut left = [test_session("%1", None, None, 0)];
+    left[0].pane.bell = 6;
+    restarted.assign(&mut left);
+    assert_eq!(
+        left[0].bell, 1,
+        "the bells of its neighbour are not new after a restart"
+    );
+    left[0].pane.pid += 1;
+    left[0].pane.bell = 1;
+    super::scan::Bells::load().assign(&mut left);
+    assert_eq!(left[0].bell, 1, "of a tmux that was started anew");
+}
+
+#[test]
+fn what_agents_answered_is_kept_from_other_accounts() {
+    use std::os::unix::fs::PermissionsExt;
+    let seen = Mutex::new(HashMap::from([("%1".to_string(), "idle|an answer".to_string())]));
+    let mode = |name: &str| {
+        let file = std::fs::metadata(crate::state_file(name)).unwrap();
+        file.permissions().mode() & 0o777
+    };
+    // As an earlier version left it when it was stopped.
+    std::fs::create_dir_all(crate::state_file("seen.json.tmp").parent().unwrap()).unwrap();
+    std::fs::write(crate::state_file("seen.json.tmp"), "").unwrap();
+    super::seen::save_seen(&seen);
+    assert_eq!(mode("seen.json"), 0o600);
 }
 
 #[test]

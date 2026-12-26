@@ -3,8 +3,8 @@
 use super::{check_static_dir, extensions_config_path, extensions_dir, is_builtin_id, secrets_path};
 use overlord_core::config::resolve_runtime_config;
 use overlord_core::{
-    DEFAULT_MAX_STDOUT, ExtensionEntry, ExtensionKind, discover_extensions, load_extensions_config, load_secrets,
-    run_cli, save_extensions_config, save_secrets,
+    DEFAULT_MAX_STDOUT, ExtensionEntry, ExtensionKind, LoadedExtension, discover_extensions, load_extensions_config,
+    load_secrets, run_cli, save_extensions_config, save_secrets,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -39,6 +39,7 @@ fn arg(args: &[String], idx: usize) -> Result<&str, String> {
 fn cmd_list() -> Result<(), String> {
     let cfg = load_extensions_config(&extensions_config_path());
     let found = discover_extensions(&extensions_dir(), &cfg);
+    report_broken(&found);
     if found.is_empty() {
         println!("No external extensions installed in {}", extensions_dir().display());
         return Ok(());
@@ -61,6 +62,21 @@ fn cmd_list() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Tells of the folders that hold no extension the daemon could load.
+fn report_broken(found: &[LoadedExtension]) {
+    for entry in std::fs::read_dir(extensions_dir()).into_iter().flatten().flatten() {
+        let (name, dir) = (entry.file_name().to_string_lossy().into_owned(), entry.path());
+        if name.starts_with('.') || !dir.is_dir() || found.iter().any(|e| e.manifest.id == name) {
+            continue;
+        }
+        let why = match check_static_dir(&dir) {
+            Ok((manifest, _)) => format!("its extension.json says {:?}", manifest.id),
+            Err(e) => e,
+        };
+        eprintln!("{name}: not loaded: {why}");
+    }
 }
 
 fn cmd_check(id: &str) -> Result<(), String> {
@@ -163,34 +179,44 @@ fn print_added_summary(manifest: &overlord_core::ExtensionManifest, dest: &Path,
     );
 }
 
+/// One of the same name may have been enabled, and its folder removed by hand. What comes now has
+/// not been reviewed.
+fn forget_enabled(id: &str) -> Result<(), String> {
+    let mut cfg = load_extensions_config(&extensions_config_path());
+    match cfg.extensions.get_mut(id).filter(|entry| entry.enabled) {
+        Some(entry) => entry.enabled = false,
+        None => return Ok(()),
+    }
+    save_extensions_config(&extensions_config_path(), &cfg)
+}
+
+fn add_staged(source: &str, root: &Path, tmp: &Path) -> Result<(), String> {
+    stage_source(source, tmp)?;
+    let (manifest, missing) = check_static_dir(tmp)?;
+    let id = &manifest.id;
+    if is_builtin_id(id) {
+        return Err(format!("extension id {id:?} conflicts with a built-in extension"));
+    }
+    let dest = root.join(id);
+    if dest.exists() {
+        return Err(format!("extension {id:?} already exists; remove it first"));
+    }
+    forget_enabled(id)?;
+    std::fs::rename(tmp, &dest).map_err(|e| e.to_string())?;
+    print_added_summary(&manifest, &dest, &missing);
+    Ok(())
+}
+
 fn cmd_add(source: &str) -> Result<(), String> {
     let root = extensions_dir();
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let tmp = root.join(format!(".staging-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    let res = stage_source(source, &tmp).and_then(|()| check_static_dir(&tmp));
-    let (manifest, missing) = match res {
-        Ok(ok) => ok,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&tmp);
-            return Err(e);
-        }
-    };
-    if is_builtin_id(&manifest.id) {
+    let added = add_staged(source, &root, &tmp);
+    if added.is_err() {
         let _ = std::fs::remove_dir_all(&tmp);
-        return Err(format!(
-            "extension id {:?} conflicts with a built-in extension",
-            manifest.id
-        ));
     }
-    let dest = root.join(&manifest.id);
-    if dest.exists() {
-        let _ = std::fs::remove_dir_all(&tmp);
-        return Err(format!("extension {:?} already exists; remove it first", manifest.id));
-    }
-    std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
-    print_added_summary(&manifest, &dest, &missing);
-    Ok(())
+    added
 }
 
 fn cmd_remove(id: &str) -> Result<(), String> {
@@ -201,14 +227,15 @@ fn cmd_remove(id: &str) -> Result<(), String> {
     if !dir.exists() {
         return Err(format!("extension {id:?} not found"));
     }
-    std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Its folder last: while that is there, a removal that failed can be repeated.
     let mut cfg = load_extensions_config(&extensions_config_path());
     cfg.extensions.remove(id);
-    let _ = save_extensions_config(&extensions_config_path(), &cfg);
+    save_extensions_config(&extensions_config_path(), &cfg)?;
     let mut secrets = load_secrets(&secrets_path());
     if secrets.secrets.remove(id).is_some() {
-        let _ = save_secrets(&secrets_path(), &secrets);
+        save_secrets(&secrets_path(), &secrets)?;
     }
+    std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
     println!("Removed {id}");
     Ok(())
 }
@@ -217,9 +244,20 @@ fn cmd_toggle(id: &str, enable: bool) -> Result<(), String> {
     if !overlord_core::manifest::is_valid_id(id) {
         return Err(format!("invalid extension id {id:?}"));
     }
-    if !is_builtin_id(id) {
-        let (_, missing) = check_static_dir(&extensions_dir().join(id))?;
-        if enable && !missing.is_empty() {
+    let dir = extensions_dir().join(id);
+    if !is_builtin_id(id) && !dir.exists() {
+        return Err(format!("extension {id:?} not found"));
+    }
+    // One that is broken can still be turned off.
+    if enable && !is_builtin_id(id) {
+        let (manifest, missing) = check_static_dir(&dir)?;
+        if manifest.id != id {
+            return Err(format!(
+                "its folder is named {id:?}, but its extension.json says {:?}",
+                manifest.id
+            ));
+        }
+        if !missing.is_empty() {
             return Err(format!("missing dependencies in PATH: {}", missing.join(", ")));
         }
     }

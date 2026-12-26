@@ -1,7 +1,7 @@
 use crate::{live::Target, tmux};
 use serde::Deserialize;
 
-use super::geometry::{Geometry, geometry, mobile_policy_only, unchanged};
+use super::geometry::{Geometry, geometry, left_half_done, mobile_policy_only, unchanged};
 use super::registry::{
     Lease, Registry, ensure_activity_watcher, registry, release_all_leases, release_locked, release_or_stick_viewer,
     save, suspend_window_lease,
@@ -25,7 +25,7 @@ pub struct Resize {
 }
 
 fn handoff_original(before: &Geometry, old: &Lease) -> Geometry {
-    if geometry(&old.pane).is_ok_and(|now| unchanged(&now, &old.applied)) {
+    if geometry(&old.pane).is_ok_and(|now| unchanged(&now, &old.applied) || left_half_done(&now, old)) {
         return old.original.clone(); // Keep the original desktop layout through any number of handoffs.
     }
     let mut edited = before.clone();
@@ -41,6 +41,8 @@ fn new_lease(viewer: &str, target: &Target, original: Geometry, applied: Geometr
         pane: target.pane.clone(),
         session: target.session.clone(),
         sticky: false,
+        due: false,
+        wanted: (0, 0),
         last_touched: crate::now_ms(),
         original,
         applied,
@@ -57,6 +59,7 @@ fn acquire_lease(r: &mut Registry, viewer: &str, target: &Target, before: &Geome
         }
         let mut next = lease.clone();
         next.sticky = false;
+        next.due = false;
         next.last_touched = crate::now_ms();
         return Ok(Some(next));
     }
@@ -75,20 +78,20 @@ fn acquire_lease(r: &mut Registry, viewer: &str, target: &Target, before: &Geome
 
 fn record_applied(r: &mut Registry, window: &str, pane: &str, lease: &mut Lease) -> Result<Geometry, String> {
     lease.applied = geometry(pane)?;
+    lease.due = false;
     lease.last_touched = crate::now_ms();
     r.windows.insert(window.to_string(), lease.clone());
     save(r)?;
     Ok(lease.applied.clone())
 }
 
-fn target_window_size(working: &Geometry, cols: u32, rows: u32) -> (String, String) {
-    let width = (working.width as i64 + cols as i64 - working.pane_width as i64)
-        .max(cols as i64)
-        .to_string();
-    let height = (working.height as i64 + rows as i64 - working.pane_height as i64)
-        .max(rows as i64)
-        .to_string();
-    (width, height)
+fn target_window_size(working: &Geometry, cols: u32, rows: u32) -> (u32, u32) {
+    // A pane may have been wider than its window for a moment.
+    let grown = |window: u32, pane: u32, wanted: u32| (window + wanted).saturating_sub(pane).max(wanted);
+    (
+        grown(working.width, working.pane_width, cols),
+        grown(working.height, working.pane_height, rows),
+    )
 }
 
 fn apply_pane_resize(
@@ -103,10 +106,18 @@ fn apply_pane_resize(
         // The requested pane is hidden behind a different zoomed pane.
         // Unzoom temporarily without selecting a different window; restore
         // the original active/zoomed pane when the mobile lease ends.
+        r.windows.insert(before.window.clone(), lease.clone());
+        save(r)?; // fail closed if we cannot record how to restore
         tmux::run(&["resize-pane", "-Z", "-t", &before.active])?;
         working = record_applied(r, &before.window, &target.pane, lease)?;
     }
     let (width, height) = target_window_size(&working, cols, rows);
+    // Should tmux stop to answer from here on, the lease tells what the window was to become.
+    lease.due = true;
+    lease.wanted = (width, height);
+    r.windows.insert(before.window.clone(), lease.clone());
+    save(r)?;
+    let (width, height) = (width.to_string(), height.to_string());
     tmux::run(&["resize-window", "-t", &before.window, "-x", &width, "-y", &height])?;
     record_applied(r, &before.window, &target.pane, lease)?;
     if !working.zoomed {
@@ -135,8 +146,6 @@ fn commit_resize(
     }
     // Shrink/grow the whole window by the selected pane's delta, then adjust that
     // pane exactly. Siblings stay in the split layout; no window selection swap.
-    r.windows.insert(before.window.clone(), lease.clone());
-    save(r)?; // fail closed if we cannot record how to restore
     let result = apply_pane_resize(r, target, before, &mut lease, (cols, rows));
     if result.is_err() {
         release_locked(r, viewer);

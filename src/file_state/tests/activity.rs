@@ -223,3 +223,62 @@ fn handles_pi_error_message_and_claude_scheduled_task_fire() {
     assert_eq!(claude.latest_response, None);
     assert!(claude.task.as_ref().is_some_and(|t| t.finished_at.is_none()));
 }
+
+#[test]
+fn a_prompt_typed_while_claude_works_is_the_latest_request() {
+    let queued = |prompt: serde_json::Value, origin: &str| {
+        format!(
+            "{{\"attachment\":{{\"type\":\"queued_command\",\"prompt\":{prompt},\"origin\":{{\"kind\":\"{origin}\"}}}},\"type\":\"attachment\",\"timestamp\":\"2026-12-04T01:00:01Z\"}}\n"
+        )
+    };
+    let mut claude = Log::default();
+    feed_json(
+        &mut claude,
+        json!({"type":"user","timestamp":"2026-12-04T01:00:00Z","message":{"role":"user","content":"first"}}),
+    );
+    claude.feed(queued(json!("done"), "task-notification").as_bytes());
+    assert_eq!(claude.latest_request.as_deref(), Some("first"));
+    let started = claude.task.as_ref().map(|t| t.started_at);
+    claude.feed(queued(json!("second"), "human").as_bytes());
+    assert_eq!(claude.latest_request.as_deref(), Some("second"));
+    claude.feed(queued(json!([{"type":"text","text":"third"}]), "human").as_bytes());
+    assert_eq!(claude.latest_request.as_deref(), Some("third"));
+    assert_eq!(claude.task.as_ref().map(|t| t.started_at), started, "the same turn");
+}
+
+#[test]
+fn an_attachment_is_told_by_its_beginning_and_a_prompt_about_one_is_not() {
+    use crate::file_state::earlier::is_bloat_record;
+    let bloat = |line: &str| is_bloat_record(line.as_bytes());
+    assert!(bloat(
+        r#"{"parentUuid":"a","attachment":{"type":"skill_listing","content":"x"},"type":"attachment"}"#
+    ));
+    assert!(bloat(r#"{"type":"attachment","attachment":{"type":"file"}}"#));
+    assert!(!bloat(
+        r#"{"attachment":{"type":"queued_command","prompt":"x"},"type":"attachment"}"#
+    ));
+    assert!(!bloat(
+        r#"{"type":"user","message":{"role":"user","content":"why \"attachment\":{ ?"}}"#
+    ));
+}
+
+#[test]
+fn a_codex_command_is_read_from_any_kind_of_string() {
+    for (args, activity) in [
+        ("{cmd:`cargo test`}", "Run: cargo test"),
+        ("{ cmd: \"cargo test\" }", "Run: cargo test"),
+        ("{\"cmd\":\"cargo test\"}", "Run: cargo test"),
+        ("{'cmd' : 'echo \"a\"'}", "Run: echo \"a\""),
+        ("{subcmd:\"no\", cmd:\"yes\"}", "Run: yes"),
+        ("{cmd:한}", "Running command"),
+        ("{cmd}", "Running command"),
+    ] {
+        let mut codex = Log::default();
+        let input = format!("await tools.exec_command({args})");
+        feed_json(
+            &mut codex,
+            json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":input}}),
+        );
+        assert_eq!(codex.activity.as_deref(), Some(activity), "{args}");
+    }
+}

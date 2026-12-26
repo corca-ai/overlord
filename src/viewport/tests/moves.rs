@@ -162,3 +162,25 @@ fn a_terminal_that_cannot_be_created_is_refused() {
     }
     assert_eq!(windows().len(), 1);
 }
+
+#[test]
+fn a_silent_tmux_gets_no_session_for_a_new_window() {
+    desktop(1);
+    fake::with(|t| t.silent = Some("list-panes"));
+    let asked = || request("moves-test-0016", "window", None, "");
+    assert_eq!(create(asked()), Err(tmux::NO_ANSWER.into()));
+    fake::with(|t| t.silent = None);
+    assert_eq!(windows().len(), 1);
+    assert!(create(asked()).is_ok());
+}
+
+#[test]
+fn a_pane_gets_its_window_in_its_own_session() {
+    for mode in ["new-window", "window-before"] {
+        desktop(2);
+        tmux::run(&["new-session", "-d", "-s", "used-last", "sleep 600"]).unwrap();
+        move_pane("%1", "%0", mode).unwrap();
+        let session = tmux::run(&["display-message", "-p", "-t", "%1", "#{session_id}"]).unwrap();
+        assert_eq!(session.trim(), "$0", "{mode}");
+    }
+}

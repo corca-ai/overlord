@@ -62,7 +62,7 @@ function trimUnbalancedClosers(text: string): string {
 }
 /** Drops what belongs to the sentence around a URL rather than to it: any closing
  *  bracket that was never opened inside the URL, and trailing sentence punctuation. */
-function trimUrl(text: string): string {
+export function trimUrl(text: string): string {
   let trimmed = trimUnbalancedClosers(text);
   while (trimmed.length > 0 && ".,;:!?'*".includes(trimmed.at(-1)!)) {
     trimmed = trimmed.slice(0, -1);
@@ -203,7 +203,8 @@ interface RowSlice {
   rightEdge: number;
 }
 const BOX_BORDERS = '│┃║';
-const BULLET_PREFIX = /^[•\-*>]\s/;
+/** Of a list, or as agents begin what they say (⏺) and what a tool answered (⎿). */
+const BULLET_PREFIX = /^(?:[•\-*>⏺●] |⎿ {1,2})/;
 function isRowFilled(row: ScreenRow, width: number): boolean {
   const col = row.cols.at(-1);
   return col !== undefined && !row.text.endsWith(' ') && col + widthAt(row.text, row.text.length - 1) >= width;
@@ -256,14 +257,25 @@ function sliceRow(row: ScreenRow, width: number): RowSlice {
   if (first > last) return { start: 0, end: 0, border: '', contentCol: 0, endCol: 0, rightEdge: width };
   const { border, start, end, rightEdge } = stripBoxBorders(row, first, last, width);
   if (end <= start) return { start, end, border, contentCol: 0, endCol: 0, rightEdge };
-  const hasBullet = BULLET_PREFIX.test(row.text.slice(start, end)) && start + 2 < end;
-  const contentCol = row.cols[hasBullet ? start + 2 : start]!;
+  const bullet = BULLET_PREFIX.exec(row.text.slice(start, end))?.[0].length ?? 0;
+  const contentCol = row.cols[start + bullet < end ? start + bullet : start]!;
   const endCol = row.cols[end - 1]! + widthAt(row.text, end - 1);
   return { start, end, border, contentCol, endCol, rightEdge };
 }
 function looksLikeLinkTail(text: string): boolean {
   const tail = text.slice(text.lastIndexOf(' ') + 1);
   return tail.includes('/') || /^https?:\/\//i.test(tail);
+}
+/** The row starts with an address or an item of a list, neither of which goes on from the row above. */
+const startsAnew = (head: string): boolean => /^https?:\/\//i.test(head) || BULLET_PREFIX.test(head);
+const FILE_AT_END = new RegExp(String.raw`[^/]\.(?:${DOCUMENT}|${SOURCE})(?::\d{1,7}){0,2}$`, 'iu');
+/** Whether an address or path that ends at the row's edge is complete there, and `head` the sentence after
+ *  it. Words are wrapped whole: only what is longer than a row of `room` columns is cut in two. */
+function endsAtEdge(text: string, head: string, room: number): boolean {
+  const tail = text.slice(text.lastIndexOf(' ') + 1),
+    word = /^\S*/.exec(head)![0].replace(/[.,;:!?)]+$/, '');
+  if (!tail.includes('://') && FILE_AT_END.test(tail) && !FILE_AT_END.test(tail + word)) return true;
+  return /^[\p{L}'’-]+$/u.test(word) && tail.length + word.length <= room;
 }
 function shouldContinueTui(
   cur: RowSlice,
@@ -276,7 +288,7 @@ function shouldContinueTui(
   if (cur.rightEdge - cur.endCol > margin || next.contentCol !== base.contentCol) return false;
   if (!looksLikeLinkTail(ctx.accText)) return false;
   const head = ctx.nextRow.text.slice(next.start, next.end);
-  return !/^https?:\/\//i.test(head) && !BULLET_PREFIX.test(head);
+  return !startsAnew(head) && !endsAtEdge(ctx.accText, head, cur.rightEdge - base.contentCol - margin);
 }
 function stepWrappedRow(
   row: ScreenRow,
@@ -284,7 +296,7 @@ function stepWrappedRow(
   ctx: { isFirst: boolean; width: number; base: RowSlice; accText: string },
 ): { from: number; to: number; more: boolean } {
   const { isFirst, width, base, accText } = ctx;
-  if (isRawWrap(row, next, width)) {
+  if (next && isRawWrap(row, next, width) && !startsAnew(next.text)) {
     return { from: 0, to: isRowFilled(row, width) ? row.text.length : row.text.trimEnd().length, more: true };
   }
   const cur = sliceRow(row, width);

@@ -86,8 +86,11 @@ fn asks_anew(prev: &PaneSnapshot, cur: &PaneSnapshot) -> bool {
 
 /// A turn began since the look before. In another conversation it may be of any age.
 fn began_turn(prev: &PaneSnapshot, cur: &PaneSnapshot) -> bool {
-    let switched = prev.session.is_some() && cur.session.is_some() && prev.session != cur.session;
-    !switched && is_newer(cur.turn_at, prev.turn_at)
+    let known = prev.session.is_some() && cur.session.is_some();
+    let switched = known && prev.session != cur.session;
+    // The first turn of a conversation that was seen before it.
+    let first = known && prev.turn_at.is_none() && cur.turn_at.is_some() && is_newer(cur.state_at, prev.state_at);
+    !switched && (first || is_newer(cur.turn_at, prev.turn_at))
 }
 
 /// The agent stopped, and worked since the look before, whether or not that saw it work.
@@ -155,7 +158,9 @@ pub(crate) struct PushDedup {
 impl PushDedup {
     pub fn reset_if_resumed(&mut self, key: &str, prev: &PaneSnapshot, cur: &PaneSnapshot) {
         let resumed = is_active_state(&cur.state) || began_turn(prev, cur);
-        if (!is_active_state(&prev.state) && resumed) || asks_anew(prev, cur) {
+        // It was answered, and did the rest of its work between two looks.
+        let answered = prev.state == "needs_you" && cur.state == "idle" && is_newer(cur.state_at, prev.state_at);
+        if (!is_active_state(&prev.state) && resumed) || asks_anew(prev, cur) || answered {
             self.forget(key);
         }
     }
@@ -175,6 +180,12 @@ impl PushDedup {
             .last_pushed
             .get(key)
             .is_some_and(|t| now.saturating_duration_since(*t) < PUSH_DEDUP_WINDOW);
+        // An agent writes its question down before its status says that it waits.
+        let same_question =
+            event == "needs_you" && cur.pending > 0 && cur.pending == prev.pending && is_active_state(&prev.state);
+        if same_question && within_cooldown {
+            return None;
+        }
         let idle_new_bell = prev.state == "idle" && cur.state == "idle" && cur.bell > prev.bell;
         if !urgent && (within_cooldown || (self.turn_notified.contains(key) && !idle_new_bell)) {
             return None;

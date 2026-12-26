@@ -156,3 +156,18 @@ fn file_drop_reads_valid_pane_observation_and_rejects_traversal() {
     assert!(!check_requires(&["definitely-nonexistent-overlord-bin-xyz".into()]).is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_damaged_file_is_not_written_over() {
+    let root = temp_dir("damaged");
+    let (cfg_path, sec_path) = (root.join("extensions.json"), root.join("ext-secrets.json"));
+    std::fs::write(&cfg_path, "").unwrap();
+    save_extensions_config(&cfg_path, &ExtensionsConfig::default()).unwrap();
+    let damaged = r#"{"secrets": {"ntfy": {"topic_url": "https://secret"},}}"#;
+    std::fs::write(&sec_path, damaged).unwrap();
+    let error = save_secrets(&sec_path, &load_secrets(&sec_path)).unwrap_err();
+    assert!(error.contains("ext-secrets.json is damaged"), "{error}");
+    assert!(!error.contains("https://secret"), "{error}");
+    assert_eq!(std::fs::read_to_string(&sec_path).unwrap(), damaged);
+    let _ = std::fs::remove_dir_all(&root);
+}

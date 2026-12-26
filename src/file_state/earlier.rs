@@ -34,24 +34,30 @@ fn is_claude_or_pi_end(v: &Value) -> bool {
     is_assistant_turn_stop(v) || (v["type"] == "system" && v["subtype"] == "turn_duration") || is_interrupt(v)
 }
 
-pub(super) fn is_bloat_record(line: &[u8]) -> bool {
+fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
+    bytes.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The first `"type"` in the beginning of a record, its own or that of an object before it.
+fn first_type(head: &[u8]) -> Option<&[u8]> {
     const NEEDLE: &[u8] = b"\"type\":";
+    let rest = head[find(head, NEEDLE)? + NEEDLE.len()..].trim_ascii_start();
+    let rest = rest.strip_prefix(b"\"")?;
+    Some(&rest[..rest.iter().position(|&b| b == b'"')?])
+}
+
+/// Whether a record is of a kind that says nothing here, told without parsing it.
+pub(super) fn is_bloat_record(line: &[u8]) -> bool {
     let head = &line[..line.len().min(256)];
-    let Some(pos) = head.windows(NEEDLE.len()).position(|w| w == NEEDLE) else {
+    let Some(kind) = first_type(head) else {
         return false;
     };
-    let mut rest = &head[pos + NEEDLE.len()..];
-    while rest.first().is_some_and(u8::is_ascii_whitespace) {
-        rest = &rest[1..];
+    // Claude Code writes an attachment before the type of its record. One of them is a prompt.
+    if find(head, b"\"attachment\":{").is_some() {
+        return find(head, b"\"queued_command\"").is_none();
     }
-    let Some(rest) = rest.strip_prefix(b"\"") else {
-        return false;
-    };
-    let Some(end) = rest.iter().position(|&b| b == b'"') else {
-        return false;
-    };
     matches!(
-        &rest[..end],
+        kind,
         b"api-request"
             | b"api-request-blob"
             | b"api-request-route"

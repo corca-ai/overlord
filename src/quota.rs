@@ -2,15 +2,18 @@
 use crate::fs_util::{lock, write_atomic};
 use crate::push_http::HttpClient;
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 pub type Cache = Arc<Mutex<Value>>;
 const REFRESH_MS: u64 = 600_000;
 const EXPIRED_RETRY_MS: u64 = 60_000;
 const RESET_GRACE_MS: u64 = 2_000;
+const STALE_RESET_MS: u64 = 300_000;
+const CLOCK_SKEW_MS: u64 = 300_000;
 const IDLE_CUTOFF_MS: u64 = 30 * 60_000;
 static LAST_DEMAND: AtomicU64 = AtomicU64::new(0);
+static ASKED: AtomicBool = AtomicBool::new(false);
 fn wake() -> &'static (Mutex<bool>, Condvar) {
     static WAKE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
     WAKE.get_or_init(|| (Mutex::new(false), Condvar::new()))
@@ -20,10 +23,18 @@ pub fn touch() {
     let now = crate::now_ms();
     let prev = LAST_DEMAND.swap(now, Ordering::Relaxed);
     if now.saturating_sub(prev) >= IDLE_CUTOFF_MS {
-        let (mutex, cvar) = wake();
-        *lock(mutex) = true;
-        cvar.notify_one();
+        wake_collector();
     }
+}
+fn wake_collector() {
+    let (mutex, cvar) = wake();
+    *lock(mutex) = true;
+    cvar.notify_one();
+}
+/// Collects again now: where the figures come from has changed.
+pub fn refresh_soon() {
+    ASKED.store(true, Ordering::Relaxed);
+    wake_collector();
 }
 fn load_initial() -> Value {
     let path = crate::state_file("quotas.json");
@@ -68,7 +79,8 @@ fn refresh_once(shared: &Cache, peers: &[String], http: &mut Option<HttpClient>)
     }
 }
 
-fn earliest_reset_ms(value: &Value) -> Option<u64> {
+/// The next reset to look at. One that a refresh long after it still reports is no news.
+fn earliest_reset_ms(value: &Value, last_refresh: u64) -> Option<u64> {
     value["accounts"]
         .as_array()?
         .iter()
@@ -77,12 +89,13 @@ fn earliest_reset_ms(value: &Value) -> Option<u64> {
         .flatten()
         .filter_map(|w| w["resets_at"].as_u64().filter(|&s| s > 0))
         .map(|s| s.saturating_mul(1000))
+        .filter(|reset| reset.saturating_add(STALE_RESET_MS) > last_refresh)
         .min()
 }
 
 fn next_refresh_at(value: &Value, now: u64, last_refresh: u64) -> u64 {
     let regular = last_refresh.saturating_add(REFRESH_MS);
-    let Some(reset_ms) = earliest_reset_ms(value) else {
+    let Some(reset_ms) = earliest_reset_ms(value, last_refresh) else {
         return regular;
     };
     if reset_ms <= now {
@@ -110,7 +123,7 @@ fn sleep_until_next(active: bool, next_at: u64) {
 
 pub fn start(peers: Vec<String>) -> Cache {
     let initial = load_initial();
-    let initial_updated = initial["updated_at"].as_u64().unwrap_or(0);
+    let initial_updated = initial["updated_at"].as_u64().unwrap_or(0).min(crate::now_ms());
     let cache = Arc::new(Mutex::new(initial));
     let shared = cache.clone();
     let _ = std::thread::Builder::new().name("quota".into()).spawn(move || {
@@ -121,7 +134,8 @@ pub fn start(peers: Vec<String>) -> Cache {
             let demanded = LAST_DEMAND.load(Ordering::Relaxed);
             let active = demanded > 0 && now.saturating_sub(demanded) < IDLE_CUTOFF_MS;
             let due_at = next_refresh_at(&lock(&shared), now, last_refresh);
-            if (active || last_refresh == 0) && now >= due_at {
+            let asked = ASKED.swap(false, Ordering::Relaxed);
+            if asked || ((active || last_refresh == 0) && now >= due_at) {
                 refresh_once(&shared, &peers, &mut http);
                 last_refresh = crate::now_ms();
             }
@@ -223,7 +237,11 @@ fn better(new: &Value, old: &Value, now: u64) -> bool {
             usable(a, now),
             // A reading that is kept after a failed refresh may still be the latest one.
             usable(a, now) || a["error"].is_null(),
-            a["updated_at"].as_u64().unwrap_or(0),
+            // One from a clock that runs ahead would outlast all that are right.
+            a["updated_at"]
+                .as_u64()
+                .filter(|&at| at <= now + CLOCK_SKEW_MS)
+                .unwrap_or(0),
         )
     };
     rank(new) > rank(old)
@@ -328,7 +346,26 @@ mod tests {
         assert_eq!(next_refresh_at(&soon, last + 1_000, last), 1_120_000 + RESET_GRACE_MS);
         let expired = json!({"accounts":[{"windows":[{"resets_at": 1_050}]}]});
         assert_eq!(next_refresh_at(&expired, 1_060_000, last), last + EXPIRED_RETRY_MS);
+        let stuck = json!({"accounts":[{"windows":[{"resets_at": 600}, {"resets_at": 1_120}]}]});
+        assert_eq!(
+            next_refresh_at(&stuck, last + 1_000, last),
+            1_120_000 + RESET_GRACE_MS,
+            "a reset that stays in the past is not asked about each minute"
+        );
         let errored_expired = json!({"accounts":[{"error":"usage unavailable","windows":[{"resets_at": 1_050}]}]});
         assert_eq!(next_refresh_at(&errored_expired, 1_060_000, last), last + REFRESH_MS);
+    }
+
+    #[test]
+    fn a_clock_that_runs_ahead_does_not_freeze_the_figures() {
+        let now = crate::now_ms();
+        let reading = |at: u64, left: f64| {
+            json!({"accounts": [{"id": "codex:a", "provider": "codex", "banked": null, "updated_at": at, "error": null,
+                "windows": [{"label": "7d", "remaining": left, "resets_at": now / 1000 + 500_000}]}]})
+        };
+        let mut shared = json!({"accounts": [], "updated_at": 1});
+        merge_shared(&mut shared, &reading(now + 86_400_000, 90.0));
+        merge_shared(&mut shared, &reading(now, 3.0));
+        assert_eq!(shared["shared_accounts"][0]["windows"][0]["remaining"], 3.0);
     }
 }

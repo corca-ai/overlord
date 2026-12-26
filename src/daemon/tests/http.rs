@@ -4,6 +4,7 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, TestRequest};
@@ -391,6 +392,16 @@ fn input_that_is_not_allowed_never_reaches_tmux() {
 }
 
 #[test]
+fn what_is_meant_for_an_agent_waits_until_tmux_tells_that_it_is_there() {
+    let daemon = Daemon::new();
+    daemon.get("/api/sessions");
+    fake::with(|t| t.silent = Some("list-panes"));
+    let refused = daemon.keys(json!({"pane": "%0", "text": "hi", "expect_idle": true}));
+    assert_eq!(refused, (409, "tmux did not answer".into()));
+    assert_eq!(typed(), Vec::<String>::new());
+}
+
+#[test]
 fn the_prefix_key_takes_a_tmux_command() {
     let daemon = Daemon::new();
     daemon.keys(json!({"pane": "%0", "key": "C-b"}));
@@ -406,6 +417,58 @@ fn the_prefix_key_takes_a_tmux_command() {
         typed(),
         ["send-keys -t %0 C-b", "send-keys -t %0 C-b", "send-keys -H -t %0 71"]
     );
+}
+
+#[test]
+fn text_typed_right_behind_a_tmux_command_goes_to_the_terminal() {
+    let daemon = Daemon::new();
+    daemon.keys(json!({"pane": "%0", "key": "C-b"}));
+    daemon.keys(json!({"pane": "%0", "text": "%l", "raw": true}));
+    assert_eq!(fake::with(|t| t.ran("split-window -h -t %0")), 1);
+    // The prefix too may arrive in the midst of what was typed.
+    daemon.keys(json!({"pane": "%0", "text": "a\u{2}%b\u{2}", "raw": true}));
+    daemon.keys(json!({"pane": "%0", "text": "%", "raw": true}));
+    assert_eq!(fake::with(|t| t.ran("split-window -h -t %0")), 3);
+    assert_eq!(
+        typed(),
+        [
+            "send-keys -H -t %0 6c",
+            "send-keys -H -t %0 61",
+            "send-keys -H -t %0 62"
+        ]
+    );
+}
+
+#[test]
+fn a_key_tmux_left_unanswered_is_not_pressed_twice() {
+    let daemon = Daemon::new();
+    let enter = json!({"pane": "%0", "key": "Enter", "id": "a-1"});
+    fake::with(|t| t.silent = Some("send-keys"));
+    assert_eq!(daemon.keys(enter.clone()), (400, "tmux did not answer".into()));
+    fake::with(|t| t.silent = None);
+    daemon.keys(enter);
+    assert_eq!(typed(), ["send-keys -t %0 Enter"]);
+}
+
+#[test]
+fn a_key_for_a_pane_tmux_does_not_tell_of_may_be_sent_again() {
+    let daemon = Daemon::new();
+    let key = json!({"pane": "%0", "key": "Enter", "id": "a-1"});
+    fake::with(|t| t.silent = Some("list-panes"));
+    assert_eq!(daemon.keys(key.clone()), (503, "tmux did not answer".into()));
+    fake::with(|t| t.silent = None);
+    daemon.keys(key);
+    assert_eq!(typed(), ["send-keys -t %0 Enter"]);
+}
+
+#[test]
+fn terminals_stay_in_the_list_while_tmux_does_not_answer() {
+    let daemon = Daemon::new();
+    let listed = || daemon.get("/api/sessions").json()["sessions"].as_array().unwrap().len();
+    assert_eq!(listed(), 1);
+    fake::with(|t| t.silent = Some("list-panes"));
+    std::thread::sleep(Duration::from_millis(850));
+    assert_eq!(listed(), 1);
 }
 
 #[test]

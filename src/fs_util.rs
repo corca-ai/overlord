@@ -1,9 +1,9 @@
 //! Shared filesystem, mutex, metadata, and incremental line-framing utilities.
 
-use std::fs::{Metadata, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::fs::Metadata;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Locks a mutex, recovering the inner value if a previous holder panicked.
@@ -11,32 +11,14 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn write_atomic_inner(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let mut opts = OpenOptions::new();
-    opts.create(true).write(true).truncate(true);
-    if private {
-        opts.mode(0o600);
-    }
-    let mut file = opts.open(&tmp)?;
-    file.write_all(bytes)?;
-    file.flush()?;
-    std::fs::rename(&tmp, path)
-}
-
-/// Atomically writes `bytes` to `path` via a sibling `.tmp` file.
+/// Atomically writes `bytes` to `path`.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_inner(path, bytes, false)
+    overlord_core::write_atomic(path, bytes, false)
 }
 
-/// Atomically writes `bytes` to `path` via a sibling `0o600` `.tmp` file.
+/// The same for a file that only this account may read.
 pub(crate) fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_inner(path, bytes, true)
+    overlord_core::write_atomic(path, bytes, true)
 }
 
 /// File modification timestamp in nanoseconds since the Unix epoch.

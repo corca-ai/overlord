@@ -18,6 +18,12 @@ pub(super) struct Lease {
     pub(super) sticky: bool,
     #[serde(default)]
     pub(super) last_touched: u64,
+    /// Its window is being sized, or is still to be restored since tmux did not answer.
+    #[serde(default)]
+    pub(super) due: bool,
+    /// The size it is being given: it has this one or still that of `applied` if tmux stopped to answer.
+    #[serde(default)]
+    pub(super) wanted: (u32, u32),
     pub(super) original: Geometry,
     pub(super) applied: Geometry,
 }
@@ -117,14 +123,21 @@ impl Drop for Viewer {
     }
 }
 
-fn reclaim_leases(r: &mut Registry, keys: Vec<String>, context: &str, retire_active: bool) {
+/// Restores these windows. One that tmux gives no answer about is tried again later, or it
+/// would stay at the size of a phone.
+pub(super) fn reclaim_leases(r: &mut Registry, keys: Vec<String>, context: &str, retire_active: bool) {
     for key in keys {
-        if let Some(lease) = r.windows.remove(&key) {
+        if let Some(mut lease) = r.windows.remove(&key) {
             if retire_active && r.viewers.contains_key(&lease.owner) {
                 r.retired.insert(lease.owner.clone());
             }
             if let Err(e) = restore(&lease) {
                 eprintln!("overlord: {context}: {e}");
+                if tmux::unanswered(&e) {
+                    lease.due = true;
+                    r.windows.insert(key, lease);
+                    ensure_activity_watcher(r);
+                }
             }
         }
     }
@@ -194,38 +207,37 @@ pub(super) fn release_window_leases(r: &mut Registry, windows: &[&str]) -> Resul
 }
 
 pub(super) fn suspend_window_lease(r: &mut Registry, window: &str) -> Option<Lease> {
-    let lease = r.windows.remove(window)?;
-    if let Err(e) = restore(&lease) {
-        eprintln!("overlord: viewport restore: {e}");
-    }
-    let _ = save(r);
+    let lease = r.windows.get(window)?.clone();
+    reclaim_leases(r, vec![window.to_string()], "viewport restore", false);
     Some(lease)
 }
 
-fn client_activities() -> HashMap<String, (u64, String)> {
-    let fmt = "#{client_name}\t#{client_flags}\t#{client_activity}\t#{session_id}";
+/// When each client was last typed into, with its session and the window it shows.
+fn client_activities() -> HashMap<String, (u64, [String; 2])> {
+    let fmt = "#{client_name}\t#{client_flags}\t#{client_activity}\t#{session_id}\t#{window_id}";
     let Ok(out) = tmux::run(&["list-clients", "-F", fmt]) else {
         return HashMap::new();
     };
     let mut map = HashMap::new();
     for line in out.lines() {
         let f: Vec<_> = line.split('\t').collect();
-        if f.len() != 4 || f[1].contains("control-mode") {
+        if f.len() != 5 || f[1].contains("control-mode") {
             continue;
         }
         if let Ok(ts) = f[2].parse::<u64>() {
-            map.insert(f[0].to_string(), (ts, f[3].to_string()));
+            map.insert(f[0].to_string(), (ts, [f[3].to_string(), f[4].to_string()]));
         }
     }
     map
 }
 
-pub(super) fn detect_active_sessions(seen: &mut HashMap<String, (u64, String)>) -> HashSet<String> {
+/// The sessions somebody types into, and the windows: sessions of one group share those.
+pub(super) fn detect_active_sessions(seen: &mut HashMap<String, (u64, [String; 2])>) -> HashSet<String> {
     let now = client_activities();
     let mut active = HashSet::new();
-    for (name, (ts, session)) in &now {
+    for (name, (ts, places)) in &now {
         if seen.get(name).is_some_and(|(prev, _)| ts > prev) {
-            active.insert(session.clone());
+            active.extend(places.iter().cloned());
         }
     }
     *seen = now;
@@ -237,7 +249,9 @@ pub(super) fn handle_desktop_takeover(active_sessions: &HashSet<String>) -> bool
     let keys: Vec<_> = r
         .windows
         .iter()
-        .filter(|(_, l)| l.session.is_empty() || active_sessions.contains(&l.session))
+        .filter(|(window, l)| {
+            l.session.is_empty() || active_sessions.contains(&l.session) || active_sessions.contains(*window)
+        })
         .map(|(k, _)| k.clone())
         .collect();
     reclaim_leases(&mut r, keys, "viewport desktop takeover", true);
@@ -268,6 +282,15 @@ pub(super) fn watcher_tick(no_clients: bool) -> Option<u64> {
     let mut r = lock(registry());
     if r.viewers.is_empty() {
         expire_idle_sticky_leases(&mut r);
+    }
+    let due: Vec<_> = r
+        .windows
+        .iter()
+        .filter(|(_, l)| l.due)
+        .map(|(k, _)| k.clone())
+        .collect();
+    if !due.is_empty() {
+        reclaim_leases(&mut r, due, "viewport restore", false);
     }
     if r.windows.is_empty() {
         r.watcher_running = false;
@@ -301,7 +324,7 @@ fn run_activity_watcher() {
 
 /// Watches real (non-control-mode) tmux clients while any viewport lease is active.
 /// As soon as the user presses a key on a desktop monitor or mosh session, restores
-/// leased windows in that session back to their desktop layout / `window-size latest`.
+/// the leased windows of that session, and the one it shows, to their desktop layout / `window-size latest`.
 pub(super) fn ensure_activity_watcher(r: &mut Registry) {
     if r.watcher_running {
         return;

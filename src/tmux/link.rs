@@ -54,9 +54,21 @@ fn command_line(args: &[&str]) -> String {
     quoted.join(" ") + "\n"
 }
 
+/// Whether a block, named by what follows its `%begin`, answers a command this client sent.
+/// The commands of the user's hooks answer here as well, without the flag at the end.
+pub(crate) fn answers_us(id: &str) -> bool {
+    id.ends_with(" 1")
+}
+
 /// Passes on what each command answers. Everything between the answers is notifications.
 fn read_answers(output: ChildStdout, answers: &Sender<Answer>) {
     let mut output = BufReader::new(output);
+    let mut attached = false;
+    let mut pass = |id: &str, answer: Answer| {
+        let expected = !attached || answers_us(id);
+        attached = true;
+        !expected || answers.send(answer).is_ok()
+    };
     let mut block: Option<(String, String)> = None;
     let mut line = Vec::new();
     while output.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
@@ -65,13 +77,13 @@ fn read_answers(output: ChildStdout, answers: &Sender<Answer>) {
         block = match block.take() {
             None => text.strip_prefix("%begin ").map(|id| (id.to_string(), String::new())),
             Some((id, body)) if text.strip_prefix("%end ") == Some(id.as_str()) => {
-                if answers.send(Ok(body)).is_err() {
+                if !pass(&id, Ok(body)) {
                     return;
                 }
                 None
             }
             Some((id, body)) if text.strip_prefix("%error ") == Some(id.as_str()) => {
-                if answers.send(Err(body.trim().to_string())).is_err() {
+                if !pass(&id, Err(body.trim().to_string())) {
                     return;
                 }
                 None
@@ -178,18 +190,19 @@ pub(super) fn run(args: &[&str]) -> Option<Answer> {
     }
     slot.broken();
     // It may have arrived, and a key must not be pressed twice.
-    (writes && sent).then(|| Err("tmux did not answer".into()))
+    (writes && sent).then(|| Err(super::NO_ANSWER.into()))
 }
 
 /// Lists the panes, through the link if there is one.
 pub(super) fn list_panes(format: &str) -> Result<String, String> {
-    let mut slot = lock(&SLOT);
-    if let Some(panes) = slot.list_panes(format) {
+    if let Some(panes) = list_panes_if_open(format) {
         return Ok(panes);
     }
+    // Nobody waits for the link while a new process asks.
     let panes = super::run_new(&["list-panes", "-a", "-F", format])?;
+    let mut slot = lock(&SLOT);
     // Only now is there certainly a server: attaching would start one.
-    if crate::lookers::anyone() && slot.retry.is_none_or(|at| at <= Instant::now()) {
+    if slot.link.is_none() && crate::lookers::anyone() && slot.retry.is_none_or(|at| at <= Instant::now()) {
         slot.link = Link::open().ok();
         slot.retry = slot.link.is_none().then(|| Instant::now() + RETRY);
     }
@@ -287,6 +300,23 @@ mod tests {
     }
 
     #[test]
+    fn the_hooks_of_the_user_do_not_shift_the_answers() {
+        let Some((server, mut link)) = beside("link-hooks", "sleep 600") else {
+            return;
+        };
+        let hook = ["set-hook", "-g", "after-capture-pane", "display-message -p hooked"];
+        crate::tmux::run_new(&hook).unwrap();
+        for _ in 0..3 {
+            link.send(&command_line(&["capture-pane", "-p", "-t", "%1"])).unwrap();
+            assert!(!link.answer(PATIENCE).unwrap().unwrap().contains("hooked"));
+            link.send(&command_line(&["display-message", "-p", "-t", "%1", "#{pane_id}"]))
+                .unwrap();
+            assert_eq!(link.answer(PATIENCE).unwrap(), Ok("%1\n".into()));
+        }
+        drop(server);
+    }
+
+    #[test]
     fn a_link_types_and_scrolls_as_a_new_client_does() {
         let Some((server, mut link)) = beside("link-keys", "seq 50; exec cat") else {
             return;
@@ -333,5 +363,23 @@ mod tests {
         fake::install(fake::Backend::Model(Box::new(fake::Fake::new())));
         assert!(list_panes("#{pane_id}").unwrap().starts_with("%0"));
         assert!(fake::with(|f| f.ran("list-panes")) > 0);
+    }
+
+    #[test]
+    fn a_pane_is_listed_whatever_its_directory_is_called() {
+        let Some(_server) = Server::start("paths") else { return };
+        let odd = std::env::temp_dir().join(format!("overlord tab\tand\nline {}", std::process::id()));
+        std::fs::create_dir_all(&odd).unwrap();
+        let odd = odd.canonicalize().unwrap();
+        crate::tmux::run(&["new-window", "-c", odd.to_str().unwrap(), "sleep 600"]).unwrap();
+        let mut link = Link::open().unwrap();
+        let found = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            let listed = link.list_panes(super::super::PANE_FORMAT).unwrap();
+            let (panes, _) = super::super::parse_panes(&listed);
+            panes.len() == 2 && panes.iter().any(|p| std::path::Path::new(&p.path) == odd)
+        });
+        std::fs::remove_dir_all(&odd).unwrap();
+        assert!(found, "both panes, with their directories");
     }
 }

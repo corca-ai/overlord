@@ -3,6 +3,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
+use super::super::doorbell::Doorbell;
 use super::http::Daemon;
 
 /// Sends the text as it is to a daemon that answers one request, and reads the answer.
@@ -23,4 +24,33 @@ fn a_false_length_costs_no_memory() {
     // Left to tiny_http, this length would end the whole process.
     let answer = exchange("POST /api/keys HTTP/1.1\r\nHost: evil\r\nContent-Length: 9000000000000000000\r\n\r\n");
     assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+}
+
+#[test]
+fn a_connection_does_not_wait_for_another_one_to_end() {
+    let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+    let address = server.server_addr().to_ip().unwrap();
+    let bell = Doorbell::hang(address);
+    std::thread::spawn(move || {
+        while let Ok(request) = server.recv() {
+            bell.ring();
+            let _ = request.respond(tiny_http::Response::from_string("here"));
+        }
+    });
+    // After their answer they stay open, as a browser's do. One ends, which frees one thread,
+    // and several come.
+    let mut open: Vec<TcpStream> = Vec::new();
+    for _ in 0..60 {
+        open.pop();
+        std::thread::sleep(Duration::from_millis(5));
+        let mut burst: Vec<_> = (0..4).map(|_| TcpStream::connect(address).unwrap()).collect();
+        for client in &mut burst {
+            client.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        }
+        for client in &mut burst {
+            client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            assert!(client.read(&mut [0; 512]).unwrap() > 0);
+        }
+        open.append(&mut burst);
+    }
 }

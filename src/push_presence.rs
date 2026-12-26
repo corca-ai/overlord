@@ -27,7 +27,17 @@ pub fn note_client_assumed() {
 
 /// Somebody was at a dashboard `idle` milliseconds ago, and may have left since.
 pub fn note_client_there(idle: u64) {
-    THERE_MS.fetch_max(crate::now_ms().saturating_sub(idle), Ordering::Relaxed);
+    let now = crate::now_ms();
+    let at = now.saturating_sub(idle);
+    if THERE_MS.load(Ordering::Relaxed) > now {
+        THERE_MS.store(at, Ordering::Relaxed); // the clock was set back
+    }
+    THERE_MS.fetch_max(at, Ordering::Relaxed);
+}
+
+/// `at`, or never if that is yet to come: the clock was set back since.
+fn past(at: u64, now: u64) -> u64 {
+    if at <= now { at } else { 0 }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -39,10 +49,16 @@ pub(crate) struct Presence {
 
 impl Presence {
     pub fn current() -> Self {
+        // Before the clock, or what is noted meanwhile would seem to be yet to come.
+        let (active, there) = (ACTIVE_MS.load(Ordering::Relaxed), THERE_MS.load(Ordering::Relaxed));
+        Self::at(crate::now_ms(), active, there)
+    }
+
+    fn at(now: u64, active: u64, there: u64) -> Self {
         Self {
-            now: crate::now_ms(),
-            active: ACTIVE_MS.load(Ordering::Relaxed),
-            there: THERE_MS.load(Ordering::Relaxed),
+            now,
+            active: past(active, now),
+            there: past(there, now),
         }
     }
 
@@ -122,5 +138,19 @@ impl Held {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clock_that_was_set_back_does_not_keep_somebody_there() {
+        let before = Presence::at(5_000_000, 4_999_000, 4_999_000);
+        assert!(before.recent());
+        let set_back = Presence::at(1_400_000, 4_999_000, 4_999_000);
+        assert!(!set_back.recent());
+        assert_eq!(set_back.there, 0);
     }
 }

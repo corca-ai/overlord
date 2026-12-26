@@ -17,7 +17,7 @@ struct Found {
 /// How well a path answers: its file's name as a whole, the start of it, a part of it, or
 /// only the folders on the way. The shorter of two is likelier to be meant.
 fn rank(rel: &str, needle: &str) -> Option<(u8, usize)> {
-    let path = rel.to_lowercase();
+    let path = whole_syllables(rel.to_lowercase());
     let name = path.rsplit('/').next().unwrap_or(&path);
     let class = if name == needle {
         0
@@ -31,6 +31,32 @@ fn rank(rel: &str, needle: &str) -> Option<(u8, usize)> {
         return None;
     };
     Some((class, rel.len()))
+}
+
+/// Hangul as it is typed. Some programs on a Mac name a file with each syllable taken apart.
+fn whole_syllables(text: String) -> String {
+    const VOWELS: u32 = 21;
+    const FINALS: u32 = 28;
+    let index = |c: char, first: u32, count: u32| (c as u32).checked_sub(first).filter(|i| *i < count);
+    if !text.chars().any(|c| index(c, 0x1100, 19).is_some()) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let last = out.chars().next_back();
+        let open = last.and_then(|l| index(l, 0xac00, 19 * VOWELS * FINALS).filter(|i| i % FINALS == 0));
+        let joined = match (last.and_then(|l| index(l, 0x1100, 19)), index(c, 0x1161, VOWELS)) {
+            (Some(initial), Some(vowel)) => Some(0xac00 + (initial * VOWELS + vowel) * FINALS),
+            _ => open
+                .zip(index(c, 0x11a8, FINALS - 1))
+                .map(|(open, end)| 0xac00 + open + end + 1),
+        };
+        if joined.is_some() {
+            out.pop();
+        }
+        out.push(joined.and_then(char::from_u32).unwrap_or(c));
+    }
+    out
 }
 
 /// Repositories within one that are searched too.
@@ -109,7 +135,7 @@ fn in_folders(root: &Path, needle: &str) -> Found {
 }
 
 pub(super) fn search_files(root: &Path, query: &str) -> Value {
-    let needle = query.to_lowercase();
+    let needle = whole_syllables(query.to_lowercase());
     let mut found = in_repository(root, &needle).unwrap_or_else(|| in_folders(root, &needle));
     found.paths.sort_by_cached_key(|rel| rank(rel, &needle));
     // A file in conflict is listed once for each side, and a deleted one until it is committed.
