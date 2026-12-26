@@ -245,9 +245,23 @@ fn long_text_full_of_links_is_read_once() {
     let began = std::time::Instant::now();
     assert!(!extract_from_text(&many).is_empty());
     assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+    let unclosed = "](".repeat(500_000) + " [x](https://a.example/)";
+    let began = std::time::Instant::now();
+    extract_from_text(&unclosed);
+    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
     let mixed = extract_from_text("the http word, then http://a.example/x and https://b.example/y");
     assert_eq!(
         mixed,
         vec![link("url", "http://a.example/x"), link("url", "https://b.example/y")]
     );
+}
+
+#[test]
+fn what_stands_around_an_address_is_not_of_it() {
+    let urls = |text: &str| -> Vec<String> { extract_from_text(text).into_iter().map(|l| l.target).collect() };
+    let (a, b) = ("https://x.example/a", "https://x.example/b");
+    assert_eq!(urls(&format!("['{a}','{b}']")), [a, b]);
+    assert_eq!(urls(&format!("url='{a}';b=1")), [a]);
+    assert_eq!(urls(&format!("'{a}'에서 *{b}*를")), [a, b]);
+    assert_eq!(urls("see https://x.example/it's*b"), ["https://x.example/it's*b"]);
 }

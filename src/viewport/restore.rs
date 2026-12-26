@@ -1,7 +1,8 @@
 use crate::tmux;
 
-use super::geometry::{Geometry, geometry, layout_slots, mobile_policy_only, unchanged};
-use super::registry::{Lease, journal};
+use super::geometry::{Geometry, geometry, layout_slots, left_half_done, mobile_policy_only, unchanged};
+use super::registry::{Lease, journal, reclaim_leases, registry};
+use crate::fs_util::lock;
 
 fn restore_policy(old: &Geometry) -> Result<(), String> {
     if old.policy.is_empty() {
@@ -29,8 +30,10 @@ fn release_window(lease: &Lease) -> Result<(), String> {
     let (old, applied) = (&lease.original, &lease.applied);
     let fmt = "#{pid}\t#{window_id}\t#{window_width}\t#{window_height}";
     // The window may be gone with its last pane, or belong to another tmux server now.
-    let Ok(found) = tmux::run(&["display-message", "-p", "-t", &old.window, fmt]) else {
-        return Ok(());
+    let found = match tmux::run(&["display-message", "-p", "-t", &old.window, fmt]) {
+        Ok(found) => found,
+        Err(e) if tmux::unanswered(&e) => return Err(e),
+        Err(_) => return Ok(()),
     };
     let f: Vec<_> = found.trim_end().split('\t').collect();
     if f.len() != 4 || f[0] != applied.server.to_string() || f[1] != old.window {
@@ -91,10 +94,12 @@ fn restore_layout(lease: &Lease) -> Result<(), String> {
 pub(super) fn restore(lease: &Lease) -> Result<(), String> {
     let now = match geometry(&lease.pane) {
         Ok(now) if now.window == lease.applied.window => now,
+        // It tells nothing about the window, which has to be looked at again.
+        Err(e) if tmux::unanswered(&e) => return Err(e),
         _ => return release_window(lease),
     };
     // Do not undo a later desktop resize/split/zoom or a different pane/window.
-    if !unchanged(&now, &lease.applied) {
+    if !unchanged(&now, &lease.applied) && !left_half_done(&now, lease) {
         // A split/pane resize/zoom is a desktop layout edit, not a request to keep
         // our manual window-size policy. Explicit desktop window resizes still win.
         if mobile_policy_only(&now, lease) {
@@ -105,6 +110,9 @@ pub(super) fn restore(lease: &Lease) -> Result<(), String> {
     // Always restore window-size policy even if layout/slot/zoom restoration partially fails,
     // so the desktop window is never left permanently pinned to `window-size manual`.
     let layout_res = restore_layout(lease);
+    if layout_res.as_ref().is_err_and(|e| tmux::unanswered(e)) {
+        return layout_res; // All of it is tried again, for which the policy has to tell that it is ours.
+    }
     let policy_res = restore_policy(&lease.original);
     layout_res.and(policy_res)
 }
@@ -116,10 +124,11 @@ pub fn recover() {
     let Ok(leases) = serde_json::from_slice::<Vec<Lease>>(&bytes) else {
         return;
     };
-    for lease in leases {
-        if let Err(e) = restore(&lease) {
-            eprintln!("overlord: viewport recovery: {e}");
-        }
+    let mut r = lock(registry());
+    let keys: Vec<_> = leases.iter().map(|l| l.applied.window.clone()).collect();
+    r.windows.extend(keys.iter().cloned().zip(leases));
+    reclaim_leases(&mut r, keys, "viewport recovery", false);
+    if r.windows.is_empty() {
+        let _ = std::fs::remove_file(journal());
     }
-    let _ = std::fs::remove_file(journal());
 }

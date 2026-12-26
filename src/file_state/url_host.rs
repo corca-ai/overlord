@@ -102,6 +102,11 @@ fn is_host_char(c: char) -> bool {
     }
 }
 
+/// What a URL goes on with behind its host: what the grammar allows there, and letters of any script.
+pub(super) fn is_path_char(c: char) -> bool {
+    is_host_char(c) || "~:/?#[]@!$&'()*+,;=%".contains(c)
+}
+
 fn is_unspaced(c: char) -> bool {
     in_ranges(c, UNSPACED)
 }

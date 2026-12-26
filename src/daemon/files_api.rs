@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use tiny_http::{Request, Response};
 
 use super::Http;
-use super::http_util::{Resp, err, json_resp, percent_decode, query, with_headers, with_mutation};
-use super::scan::requested_panes;
+use super::http_util::{Resp, err, json_resp, percent_decode_path, query, with_headers, with_mutation};
+use super::scan::requested_pane;
 use crate::procs;
 
 #[derive(Deserialize)]
@@ -24,9 +24,7 @@ struct WriteReq {
 }
 
 fn pane_cwd(pane_id: &str) -> Result<String, Resp> {
-    let Some(pane) = requested_panes(&[pane_id]).pop() else {
-        return Err(err(404, "unknown pane"));
-    };
+    let pane = requested_pane(pane_id)?;
     let pid = procs::find_agent(pane.pid, 3).map_or(pane.pid, |(pid, _)| pid);
     Ok(procs::cwd(pid).unwrap_or(pane.path))
 }
@@ -49,6 +47,9 @@ fn file_meta_resp(found: &Option<crate::files::Found>, view_token: &str) -> Resp
     )
 }
 
+/// For a file that is shown by itself and must run nothing.
+pub(super) const SEALED: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+
 fn file_bytes_resp(found: &crate::files::Found) -> Resp {
     match crate::files::read(found) {
         Ok(Some(bytes)) => {
@@ -61,10 +62,7 @@ fn file_bytes_resp(found: &crate::files::Found) -> Resp {
                     ("ETag", &tag),
                     ("Access-Control-Expose-Headers", "ETag"),
                     ("X-Content-Type-Options", "nosniff"),
-                    (
-                        "Content-Security-Policy",
-                        "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-                    ),
+                    ("Content-Security-Policy", SEALED),
                 ],
             )
         }
@@ -126,14 +124,12 @@ fn parse_view_route(path: &str, expected_token: &str) -> ViewRoute {
     if raw_pane.is_empty() || raw_file.is_empty() {
         return ViewRoute::Invalid;
     }
-    let decode_seg = |s: &str| percent_decode(&s.replace('+', "%2B"));
     let pane = if raw_pane.starts_with('%') {
-        decode_seg(raw_pane)
+        percent_decode_path(raw_pane)
     } else {
-        format!("%{}", decode_seg(raw_pane))
+        format!("%{}", percent_decode_path(raw_pane))
     };
-    let abs = format!("/{}", raw_file.split('/').map(decode_seg).collect::<Vec<_>>().join("/"));
-    ViewRoute::Ok(pane, abs)
+    ViewRoute::Ok(pane, format!("/{}", percent_decode_path(raw_file)))
 }
 
 const SANDBOX_STORAGE_SHIM: &str = concat!(
@@ -241,7 +237,7 @@ fn view_csp(mime: &str, frame_ancestors: &str) -> Option<String> {
             "sandbox allow-scripts allow-forms allow-popups allow-downloads; connect-src 'none'; frame-ancestors 'self' {frame_ancestors}"
         ))
     } else if mime == "image/svg+xml" || mime.starts_with("application/xml") || mime.starts_with("text/xml") {
-        Some("sandbox; default-src 'none'; style-src 'unsafe-inline'".into())
+        Some(SEALED.into())
     } else {
         None
     }
@@ -286,6 +282,15 @@ fn view_bytes_resp(found: &crate::files::Found, frame_ancestors: &str) -> Resp {
     with_headers(Response::from_data(bytes), &headers)
 }
 
+/// The headers of a file that is shown by itself and must run nothing.
+fn sealed(mime: &str) -> [(&str, &str); 3] {
+    [
+        ("Content-Type", mime),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Content-Security-Policy", SEALED),
+    ]
+}
+
 impl Http {
     pub(super) fn serve_view(&self, path: &str) -> Resp {
         let (pane, abs) = match parse_view_route(path, &self.view_token) {
@@ -308,6 +313,10 @@ impl Http {
             return None;
         }
         let name = q.get("path")?;
+        // Finding a file asks tmux, and `api_file` finds every other one itself.
+        if !crate::files::kind(std::path::Path::new(name)).is_some_and(|k| matches!(k.name, "image" | "pdf")) {
+            return None;
+        }
         let found = match q.get("pane") {
             Some(pane) => locate_pane_file(pane, name).ok().flatten()?,
             None => crate::files::locate_absolute(name)?,
@@ -320,17 +329,7 @@ impl Http {
         if size > found.kind.limit {
             return None;
         }
-        Some(with_headers(
-            Response::from_file(file),
-            &[
-                ("Content-Type", found.kind.mime),
-                ("X-Content-Type-Options", "nosniff"),
-                (
-                    "Content-Security-Policy",
-                    "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-                ),
-            ],
-        ))
+        Some(with_headers(Response::from_file(file), &sealed(found.kind.mime)))
     }
 
     pub(super) fn api_file(&self, url: &str) -> Resp {

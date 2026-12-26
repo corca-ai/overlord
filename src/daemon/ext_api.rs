@@ -8,7 +8,8 @@ use serde_json::Value;
 use tiny_http::{Request, Response};
 
 use super::Http;
-use super::http_util::{Resp, err, json_resp, with_headers, with_mutation};
+use super::files_api::SEALED;
+use super::http_util::{Resp, err, json_resp, percent_decode_path, with_headers, with_mutation};
 
 const EXT_THEME_CSS: &str = ":root {
   --termbg: oklch(0.155 0.008 250);
@@ -27,8 +28,6 @@ const EXT_THEME_CSS: &str = ":root {
 }
 html, body { margin: 0; padding: 8px; background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: 13px; }
 ";
-
-const EXT_SVG_CSP: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,7 +118,7 @@ impl Http {
         let Some((id, rel)) = path.strip_prefix("/ext/").and_then(|r| r.split_once('/')) else {
             return err(404, "not found");
         };
-        let Some(file) = crate::ext::resolve_previewer_asset(id, rel) else {
+        let Some(file) = crate::ext::resolve_previewer_asset(id, &percent_decode_path(rel)) else {
             return err(404, "extension asset not found");
         };
         let Ok(bytes) = std::fs::read(&file) else {
@@ -127,7 +126,7 @@ impl Http {
         };
         let mime = mime_for(&file);
         let csp = if mime == "image/svg+xml" {
-            EXT_SVG_CSP.to_string()
+            SEALED.to_string()
         } else {
             ext_html_csp(&self.allowed_origins, id)
         };

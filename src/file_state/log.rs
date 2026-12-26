@@ -49,24 +49,32 @@ impl Log {
         }
     }
 
+    fn forget_last_turn(&mut self) {
+        self.latest_response = None;
+        for link in &mut self.recent_links {
+            link.current_turn = false;
+        }
+    }
+
+    fn begin_turn(&mut self, at: Option<u64>) {
+        self.activity = Some("Thinking…".into());
+        self.last_stop_error = false;
+        if let Some(at) = at {
+            self.task = Some(Task {
+                started_at: at,
+                finished_at: None,
+            });
+        }
+    }
+
     fn handle_user_request(&mut self, v: &Value, at: Option<u64>) {
         let Some(request) = user_request(v) else {
             return;
         };
         self.latest_request = Some(request);
-        self.latest_response = None;
-        for link in &mut self.recent_links {
-            link.current_turn = false;
-        }
+        self.forget_last_turn();
         if matches!(v["type"].as_str(), Some("user" | "message")) && !is_local_input(v) {
-            self.activity = Some("Thinking…".into());
-            self.last_stop_error = false;
-            if let Some(at) = at {
-                self.task = Some(Task {
-                    started_at: at,
-                    finished_at: None,
-                });
-            }
+            self.begin_turn(at);
         }
     }
 
@@ -105,7 +113,8 @@ impl Log {
             self.last_stop_error =
                 v["type"] == "message" && v["message"]["role"] == "assistant" && v["message"]["stopReason"] == "error";
             if let (Some(task), Some(at)) = (&mut self.task, at) {
-                task.finish(at);
+                // Records are in order, also where the clock was set back between them.
+                task.finish(at.max(task.started_at));
             }
         }
     }
@@ -113,7 +122,8 @@ impl Log {
     fn handle_claude_turn(&mut self, v: &Value, at: Option<u64>) {
         let on_main_chain = matches!(v["type"].as_str(), Some("user" | "assistant")) && v["isSidechain"] != true;
         // A command typed at the prompt and its output are no turn of the agent's.
-        if !on_main_chain || (is_local_input(v) && !is_interrupt(v)) {
+        // Nor is the summary of a conversation that was compacted while the agent rested.
+        if !on_main_chain || v["isCompactSummary"] == true || (is_local_input(v) && !is_interrupt(v)) {
             return;
         }
         self.turn_ended = at.filter(|_| is_interrupt(v) || is_final_answer(v));
@@ -168,7 +178,7 @@ impl Log {
             }
             self.activity = None;
             if let Some(task) = &mut self.task {
-                task.finish(at);
+                task.finish(at.max(task.started_at));
             }
         }
         if self.state.as_ref().is_none_or(|s| s.kind != kind) {
@@ -188,18 +198,8 @@ impl Log {
         }
         match v["subtype"].as_str() {
             Some("scheduled_task_fire") => {
-                self.latest_response = None;
-                for link in &mut self.recent_links {
-                    link.current_turn = false;
-                }
-                self.activity = Some("Thinking…".into());
-                self.last_stop_error = false;
-                if let Some(at) = at {
-                    self.task = Some(Task {
-                        started_at: at,
-                        finished_at: None,
-                    });
-                }
+                self.forget_last_turn();
+                self.begin_turn(at);
             }
             Some("away_summary") if self.latest_response.is_none() => {
                 self.latest_response = v["content"].as_str().and_then(super::parse::request_prefix);

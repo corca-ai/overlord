@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -77,14 +78,15 @@ pub(super) fn rpc(env: &Env, program: &Path, args: &[&str], requests: &[RpcStep]
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .process_group(0)
         .spawn()
         .map_err(|e| e.to_string())?;
     let mut stdin = proc.stdin.take().ok_or("missing stdin")?;
     let rx = spawn_rpc_reader(proc.stdout.take().ok_or("missing stdout")?);
     let outcome = run_rpc_steps(&mut stdin, &rx, requests);
     drop(stdin);
-    let _ = proc.kill();
-    let _ = proc.wait();
+    // The program may be a script, and what it started has to end as well.
+    overlord_core::kill_process_group(&mut proc);
     outcome
 }
 
@@ -129,4 +131,40 @@ pub(super) fn curl_json(url: &str, token: &str, extra: &[&str]) -> Result<Value,
         return Err("usage unavailable".into());
     }
     serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn what_a_wrapper_script_started_ends_with_it() {
+        let dir = crate::state_file("rpc");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (bin, started) = (dir.join("codex"), dir.join("pid"));
+        let script = format!(
+            "#!/bin/sh\nsleep 40 &\necho $! > '{}'\nread l; echo '{{\"id\":1}}'\nwait\n",
+            started.display()
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env = Env {
+            home: dir.clone(),
+            pi_home: dir.clone(),
+            codex_home: dir.clone(),
+            claude_config_dir: None,
+            path_env: "/usr/bin:/bin".into(),
+            now_ms: 1,
+        };
+        let steps: [RpcStep; 1] = [(serde_json::json!({"id": 1}), Some(|v| v["id"] == 1))];
+        rpc(&env, &bin, &[], &steps).unwrap();
+        let pid: i32 = std::fs::read_to_string(&started).unwrap().trim().parse().unwrap();
+        // A process that has ended is gone, or waits to be collected.
+        let ended = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            crate::procs::bsd_info(pid).is_none()
+        });
+        assert!(ended, "{pid}");
+    }
 }

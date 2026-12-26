@@ -354,7 +354,7 @@ fn only_a_browser_that_left_is_forgotten() {
         subscribe(subscription(&format!("https://push.example/{name}"))).unwrap();
     }
     let (_, subs) = load_push_targets().unwrap();
-    let sent = deliver(&subs, |sub| match sub.endpoint.rsplit('/').next().unwrap() {
+    let sent = deliver(&subs, true, |sub| match sub.endpoint.rsplit('/').next().unwrap() {
         "here" => Ok((201, String::new())),
         "left" => Ok((410, "gone".into())),
         "broken" => Ok((500, "later".into())),
@@ -370,9 +370,9 @@ fn a_busy_push_service_is_asked_once_more() {
     subscribe(subscription("https://push.example/busy")).unwrap();
     let (_, subs) = load_push_targets().unwrap();
     let mut answers = vec![Ok((201, String::new())), Err("connection reset".into())];
-    assert_eq!(deliver(&subs, |_| answers.pop().unwrap()), 1);
+    assert_eq!(deliver(&subs, true, |_| answers.pop().unwrap()), 1);
     let mut asked = 0;
-    let refused = deliver(&subs, |_| {
+    let refused = deliver(&subs, true, |_| {
         asked += 1;
         Ok((400, "bad".into()))
     });
@@ -390,6 +390,51 @@ fn told(looks: &[Value]) -> Vec<String> {
     looks
         .flat_map(|(n, seen)| look(&mut watcher, at(n), Look::Regular, seen.clone()))
         .collect()
+}
+
+/// A pane in the turn that began before the reader left.
+fn in_turn(state: &str, at: u64, questions: u64) -> Value {
+    let mut seen = item(state, LEFT + at, true);
+    seen["task"] = json!({"started_at": LEFT + 50, "finished_at": null});
+    seen["session_id"] = json!("a");
+    seen["pending_questions"] = json!(questions);
+    seen
+}
+
+#[test]
+fn an_answered_agent_that_ends_before_the_next_look_is_told_to_have_finished() {
+    let looks = [
+        in_turn("working", 60, 0),
+        in_turn("needs_you", 105_000, 0),
+        in_turn("idle", 120_000, 0),
+    ];
+    assert_eq!(told(&looks), [NEEDS_YOU, FINISHED]);
+}
+
+#[test]
+fn a_question_is_told_once_though_the_status_follows_later() {
+    let (asked, waits) = (in_turn("working", 60, 1), in_turn("needs_you", 113_000, 1));
+    let begun = in_turn("working", 60, 0);
+    assert_eq!(told(&[begun.clone(), asked.clone(), waits.clone()]), [NEEDS_YOU]);
+    let snapshot = |seen: &Value| snapshot_from_session(seen).unwrap().1;
+    let mut dedup = PushDedup::default();
+    let start = Instant::now();
+    let (begun, asked, waits) = (snapshot(&begun), snapshot(&asked), snapshot(&waits));
+    assert!(dedup.check("mac|%1", &begun, &asked, start).is_some());
+    let later = start + Duration::from_secs(60);
+    assert!(
+        dedup.check("mac|%1", &asked, &waits, later).is_some(),
+        "an approval, long after a question that the agent does not wait for"
+    );
+}
+
+#[test]
+fn an_approval_asked_for_just_after_a_bell_is_told() {
+    let mut rang = in_turn("working", 60, 0);
+    rang["bell"] = json!(1);
+    let mut asks = in_turn("needs_you", 113_000, 0);
+    asks["bell"] = json!(1);
+    assert_eq!(told(&[in_turn("working", 60, 0), rang, asks]), [FINISHED, NEEDS_YOU]);
 }
 
 #[test]
@@ -433,4 +478,54 @@ fn an_idle_conversation_that_was_resumed_has_not_just_finished() {
     };
     assert_eq!(told(&[idle("a", 50), idle("a", 60)]), [FINISHED], "another turn");
     assert!(told(&[idle("a", 50), idle("b", 60)]).is_empty(), "another conversation");
+}
+
+#[test]
+fn the_first_turn_of_a_conversation_is_told_though_no_look_saw_it_work() {
+    let seen = |began: Option<u64>, at: u64, session: &str| {
+        let mut seen = item("idle", LEFT + at, true);
+        seen["task"] = began.map_or(Value::Null, |ms| json!({"started_at": LEFT + ms, "finished_at": null}));
+        seen["session_id"] = json!(session);
+        seen
+    };
+    let new = seen(None, 50, "a");
+    assert_eq!(told(&[new.clone(), seen(Some(104_000), 108_000, "a")]), [FINISHED]);
+    assert!(told(&[new.clone(), new.clone()]).is_empty(), "nothing happened");
+    assert!(
+        told(&[new.clone(), seen(Some(20), 50, "a")]).is_empty(),
+        "only read later"
+    );
+    assert!(
+        told(&[new, seen(Some(104_000), 108_000, "b")]).is_empty(),
+        "another conversation"
+    );
+}
+
+#[test]
+fn a_host_that_sleeps_is_not_waited_for() {
+    let mut watcher = WatcherState::default();
+    let mut next = HashMap::new();
+    watcher.observe_host("laptop", &[item("working", LEFT, true)], Look::Regular, &mut next);
+    (watcher.seen, watcher.seeded) = (next, true);
+    assert!(watcher.expecting());
+    let mut next = HashMap::new();
+    watcher.observe_peer("laptop", "http://127.0.0.1:1", false, &mut next);
+    assert!(!watcher.expecting());
+    assert_eq!(next.len(), 1, "it is still known how it was");
+}
+
+#[test]
+fn the_others_do_not_wait_for_the_second_try() {
+    let subs = ["down", "here"].map(|name| subscription(&format!("https://push.example/{name}")));
+    let mut asked = Vec::new();
+    let sent = deliver(&subs, true, |sub| {
+        let here = sub.endpoint.ends_with("here");
+        asked.push(if here { "here" } else { "down" });
+        if here {
+            Ok((201, String::new()))
+        } else {
+            Err("no route".into())
+        }
+    });
+    assert_eq!((sent, asked), (1, vec!["down", "here", "down"]));
 }

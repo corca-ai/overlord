@@ -88,6 +88,16 @@ impl Slot {
         }
         None
     }
+
+    /// Takes the place of a viewer whose connection is dead. That is seen only in writing to
+    /// it, and not by the first time.
+    pub fn reclaim() -> Option<Self> {
+        (0..6).find_map(|_| {
+            control::probe();
+            std::thread::sleep(Duration::from_millis(40));
+            Self::acquire()
+        })
+    }
 }
 
 impl Drop for Slot {
@@ -326,6 +336,9 @@ fn watch(mut c: Control, target: &Target, manner: Manner, out: &mut Sse) -> io::
     loop {
         let until = sched.step(&mut c, &mut state, target, out)?;
         let (lines, invalidated) = c.read_lines(until.saturating_duration_since(Instant::now()))?;
+        if std::mem::take(&mut c.probed) {
+            sched.ping = Instant::now();
+        }
         let changed = state.process_lines(&mut c, target, out, lines)?;
         if std::mem::take(&mut state.unchanged) {
             sched.looked_early();
@@ -419,6 +432,27 @@ mod tests {
         let (_, body) = p.line("%end 123 1 0").unwrap().unwrap();
         assert_eq!(body, "%output %0 not a notification\n%end 123 99 0");
         assert!(p.pending.is_empty());
+    }
+
+    #[test]
+    fn what_a_hook_of_the_user_answers_is_no_answer_to_us() {
+        let mut p = Parser::new();
+        p.pending.push_back(Kind::Size);
+        p.line("%begin 1 1 0").unwrap();
+        assert!(
+            p.line("%end 1 1 0")
+                .unwrap()
+                .is_some_and(|(kind, _)| matches!(kind, Kind::Attach))
+        );
+        for end in ["%end 1 2 0", "%error 1 2 0"] {
+            p.line("%begin 1 2 0").unwrap();
+            p.line("from a hook").unwrap();
+            assert!(p.line(end).unwrap().is_none());
+        }
+        p.line("%begin 1 3 1").unwrap();
+        p.line("80 24").unwrap();
+        let (kind, body) = p.line("%end 1 3 1").unwrap().unwrap();
+        assert!(matches!(kind, Kind::Size) && body == "80 24");
     }
 
     #[test]

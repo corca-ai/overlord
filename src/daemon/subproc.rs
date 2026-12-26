@@ -1,6 +1,7 @@
 //! Subprocess execution with bounded wall-clock wait and pipe draining.
 
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -60,16 +61,31 @@ impl Drain {
     }
 }
 
-/// Kill through the handle (never a raw PID) and reap before reporting.
+/// What the child started goes with it, such as a helper of git that hangs.
 fn abandon_child(mut child: Child, error: std::io::Error) -> std::io::Result<Output> {
-    let _ = child.kill();
-    let _ = child.wait();
+    overlord_core::kill_process_group(&mut child);
     Err(error)
 }
 
-fn wait_until(child: &mut Child, signal: &PipeSignal, deadline: Instant) -> std::io::Result<std::process::ExitStatus> {
+/// Waits for a pipe to close, or for as long as said. Tells whether all are closed.
+fn wait_for_pipes(signal: &PipeSignal, limit: Duration) -> bool {
     let (lock, cvar) = &**signal;
+    let open = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *open == 0 {
+        drop(open);
+        std::thread::sleep(limit);
+        return true;
+    }
+    let (open, _) = cvar
+        .wait_timeout(open, limit)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *open == 0
+}
+
+fn wait_until(child: &mut Child, signal: &PipeSignal, deadline: Instant) -> std::io::Result<std::process::ExitStatus> {
+    const LONGEST: Duration = Duration::from_millis(150);
     let mut step = Duration::from_millis(10);
+    let mut closed = false;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
@@ -78,28 +94,24 @@ fn wait_until(child: &mut Child, signal: &PipeSignal, deadline: Instant) -> std:
         if now >= deadline {
             return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out"));
         }
-        let wait_for = step.min(deadline - now);
-        let guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let before = *guard;
-        if before > 0 {
-            let (after, _) = cvar
-                .wait_timeout(guard, wait_for)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if *after == before {
-                step = (step * 2).min(Duration::from_millis(150));
-            }
+        let was_closed = std::mem::replace(&mut closed, wait_for_pipes(signal, step.min(deadline - now)));
+        // Once its pipes are closed it is about to end.
+        step = if closed && !was_closed {
+            Duration::from_micros(200)
         } else {
-            drop(guard);
-            std::thread::sleep(wait_for);
-            step = (step * 2).min(Duration::from_millis(150));
-        }
+            (step * 2).min(LONGEST)
+        };
     }
 }
 
 /// `Command::output` with a deadline: a CLI that never returns must not hold a
 /// request worker or the quota collector forever.
 pub(crate) fn output_within(command: &mut Command, limit: Duration) -> std::io::Result<Output> {
-    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()?;
     let signal: PipeSignal = Arc::new((Mutex::new(2), Condvar::new()));
     let stdout = match Drain::start(child.stdout.take(), signal.clone()) {
         Ok(drain) => drain,

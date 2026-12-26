@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 const DEFAULT_POLL_MS: u64 = 10_000;
@@ -134,6 +135,13 @@ fn parse_cli_obs(key: &CacheKey, program: i32, res: Result<Value, String>) -> Op
     })
 }
 
+/// An extension told something new, which nobody has looked at yet.
+static NEWS: AtomicBool = AtomicBool::new(false);
+
+pub fn take_news() -> bool {
+    NEWS.swap(false, Ordering::Relaxed)
+}
+
 /// Keeps what was told, or after a failure what was told before it.
 fn remember(key: CacheKey, program: i32, told: Option<Observation>) {
     let mut known = lock(&CLI_CACHE);
@@ -142,7 +150,11 @@ fn remember(key: CacheKey, program: i32, told: Option<Observation>) {
         (Some(_), _) => 0,
         (None, last) => last.as_ref().map_or(0, |last| last.failed).saturating_add(1),
     };
-    let told = told.or_else(|| last.filter(|_| failed < MAX_FAILURES)?.told);
+    let before = last.and_then(|last| last.told);
+    let told = told.or_else(|| before.clone().filter(|_| failed < MAX_FAILURES));
+    if told != before {
+        NEWS.store(true, Ordering::Relaxed);
+    }
     if known.len() > 256 {
         known.clear();
     }

@@ -33,7 +33,7 @@ fn parse_codex_credits(out: &mut Value, credits: &Value) {
     if !credits.is_object() {
         return;
     }
-    if let Some(count) = credits["availableCount"].as_u64() {
+    if let Some(count) = credits["availableCount"].as_u64().filter(|n| *n <= 1000) {
         out["banked"] = json!(count);
     }
     let mut expiries: Vec<Option<u64>> = credits["credits"]

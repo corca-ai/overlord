@@ -4,6 +4,7 @@ use crate::manifest::{ConfigFieldSpec, ExtensionKind, ExtensionManifest, check_r
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -70,9 +71,27 @@ pub fn load_extensions_config(path: &Path) -> ExtensionsConfig {
         .unwrap_or_default()
 }
 
+/// A file that could not be read counted as empty. Written over, all it holds would be gone.
+fn check_readable<T: serde::de::DeserializeOwned>(path: &Path) -> Result<(), String> {
+    let problem = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => e.to_string(),
+        Ok(bytes) if bytes.trim_ascii().is_empty() => return Ok(()),
+        Ok(bytes) => match serde_json::from_slice::<T>(&bytes) {
+            Ok(_) => return Ok(()),
+            Err(e) => e.to_string(),
+        },
+    };
+    Err(format!(
+        "{} is damaged, repair or remove it first: {problem}",
+        path.display()
+    ))
+}
+
 pub fn save_extensions_config(path: &Path, cfg: &ExtensionsConfig) -> Result<(), String> {
+    check_readable::<ExtensionsConfig>(path)?;
     let bytes = serde_json::to_vec_pretty(cfg).map_err(|e| e.to_string())?;
-    write_atomic(path, &bytes, false)
+    write_atomic(path, &bytes, false).map_err(|e| e.to_string())
 }
 
 pub fn load_secrets(path: &Path) -> ExtSecrets {
@@ -83,8 +102,9 @@ pub fn load_secrets(path: &Path) -> ExtSecrets {
 }
 
 pub fn save_secrets(path: &Path, secrets: &ExtSecrets) -> Result<(), String> {
+    check_readable::<ExtSecrets>(path)?;
     let bytes = serde_json::to_vec_pretty(secrets).map_err(|e| e.to_string())?;
-    write_atomic(path, &bytes, true)
+    write_atomic(path, &bytes, true).map_err(|e| e.to_string())
 }
 
 fn load_one_extension(dir: PathBuf, cfg: &ExtensionsConfig, seen: &mut HashSet<String>) -> Option<LoadedExtension> {
@@ -191,21 +211,22 @@ pub fn to_public_extension(
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
+/// Puts a finished copy in the place of `path`; a private one is for this account alone.
+pub fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(parent)?;
     }
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
-    write_file_mode(&tmp, bytes, private)?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
-    })
+    write_file_mode(&tmp, bytes, private)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 #[cfg(unix)]
-fn write_file_mode(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
+fn write_file_mode(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mode = if private { 0o600 } else { 0o644 };
@@ -213,14 +234,12 @@ fn write_file_mode(path: &Path, bytes: &[u8], private: bool) -> Result<(), Strin
         .create_new(true)
         .write(true)
         .mode(mode)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    f.set_permissions(std::fs::Permissions::from_mode(mode))
-        .map_err(|e| e.to_string())?;
-    f.write_all(bytes).map_err(|e| e.to_string())
+        .open(path)?;
+    f.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    f.write_all(bytes)
 }
 
 #[cfg(not(unix))]
-fn write_file_mode(path: &Path, bytes: &[u8], _private: bool) -> Result<(), String> {
-    std::fs::write(path, bytes).map_err(|e| e.to_string())
+fn write_file_mode(path: &Path, bytes: &[u8], _private: bool) -> io::Result<()> {
+    std::fs::write(path, bytes)
 }

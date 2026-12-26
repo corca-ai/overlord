@@ -76,10 +76,31 @@ pub(super) fn claude_task(log: Option<&Log>, state: Option<&State>) -> Option<Ta
 /// A turn cut short by the end of its process stays open in the transcript. Whoever resumed
 /// it since has not gone on with it.
 pub(super) fn end_orphaned_turn(state: &mut State, log: &Log, pid: i32) {
-    let written = u64::try_from(log.modified / 1_000_000).unwrap_or(0);
-    if state.kind == "working" && procs::bsd_info(pid).is_some_and(|p| written < p.start_secs * 1000) {
+    if state.kind == "working" && written_before(log, pid) {
         state.kind = "idle";
-        state.since = written.max(state.since);
+        state.since = written_at(log).max(state.since);
+    }
+}
+
+fn written_at(log: &Log) -> u64 {
+    u64::try_from(log.modified / 1_000_000).unwrap_or(0)
+}
+
+fn written_before(log: &Log, pid: i32) -> bool {
+    procs::bsd_info(pid).is_some_and(|p| written_at(log) < p.start_secs * 1000)
+}
+
+/// The questions that wait for an answer. With the process that asked, the turn is gone and
+/// nobody listens for one, except to those that outlive a turn.
+pub(super) fn open_questions(log: Option<&Log>, state: Option<&State>, pid: i32) -> usize {
+    let Some(log) = log.filter(|l| l.questions.count() > 0) else {
+        return 0;
+    };
+    let idle = state.is_some_and(|s| s.kind == "idle" && s.source == "claude_session");
+    if idle || written_before(log, pid) {
+        log.questions.count_lasting()
+    } else {
+        log.questions.count()
     }
 }
 

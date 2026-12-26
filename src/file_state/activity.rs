@@ -54,11 +54,22 @@ fn path_basename(s: &str) -> Option<String> {
     clip_activity(short, 60)
 }
 
-fn extract_quoted_field(src: &str, key: &str) -> Option<String> {
-    let (rest, quote) = src
-        .split_once(&format!("{key}:\""))
-        .map(|(_, r)| (r, '"'))
-        .or_else(|| src.split_once(&format!("{key}:'")).map(|(_, r)| (r, '\'')))?;
+/// What follows the opening quote of a field's string, and that quote, in JavaScript or JSON.
+fn quoted_field<'a>(src: &'a str, key: &str) -> Option<(&'a str, char)> {
+    src.match_indices(key).find_map(|(at, _)| {
+        if src[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        let rest = &src[at + key.len()..];
+        let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest).trim_start();
+        let value = rest.strip_prefix(':')?.trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
+        Some((&value[1..], quote))
+    })
+}
+
+pub(super) fn extract_quoted_field(src: &str, key: &str) -> Option<String> {
+    let (rest, quote) = quoted_field(src, key)?;
     let mut out = String::new();
     let mut chars = rest.chars();
     while let Some(c) = chars.next() {

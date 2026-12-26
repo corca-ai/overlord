@@ -15,6 +15,7 @@ use crate::tmux;
 const MAX_BUFFER: usize = 2 * 1024 * 1024;
 const REDRAW: u8 = 1;
 const CLOSE: u8 = 2;
+const PROBE: u8 = 3;
 /// How long after input for a pane its program may still copy to its viewers' clipboards.
 const ASKED: Duration = Duration::from_secs(4);
 
@@ -59,7 +60,16 @@ pub fn close(viewer: &str) {
     }
 }
 
+/// Has every viewer write to its page, which shows the connections that are dead.
+pub(super) fn probe() {
+    for wake in lock(signals()).values_mut() {
+        let _ = wake.stream.write(&[PROBE]);
+    }
+}
+
 pub(super) struct Control {
+    /// Its page is to be written to.
+    pub(super) probed: bool,
     wake: UnixStream,
     child: Child,
     input: ChildStdin,
@@ -104,6 +114,7 @@ impl Control {
             },
         );
         let mut c = Self {
+            probed: false,
             wake,
             child,
             input,
@@ -178,14 +189,21 @@ impl Control {
         lines
     }
 
-    pub(super) fn read_lines(&mut self, timeout: Duration) -> io::Result<(Vec<String>, bool)> {
-        let (out_ready, invalidated) = self.poll_ready(timeout)?;
-        if invalidated {
-            let signalled = self.wake.read(&mut self.read_buf).unwrap_or(0);
-            if self.read_buf[..signalled].contains(&CLOSE) {
-                return Err(io::Error::other("viewer closed"));
-            }
+    /// Whether the pane is to be looked at.
+    fn take_signals(&mut self) -> io::Result<bool> {
+        let mut signals = [0; 64];
+        let n = self.wake.read(&mut signals).unwrap_or(0);
+        let signals = &signals[..n];
+        if signals.contains(&CLOSE) {
+            return Err(io::Error::other("viewer closed"));
         }
+        self.probed |= signals.contains(&PROBE);
+        Ok(signals.contains(&REDRAW))
+    }
+
+    pub(super) fn read_lines(&mut self, timeout: Duration) -> io::Result<(Vec<String>, bool)> {
+        let (out_ready, signalled) = self.poll_ready(timeout)?;
+        let invalidated = signalled && self.take_signals()?;
         if !out_ready {
             return Ok((Vec::new(), invalidated));
         }
@@ -194,10 +212,8 @@ impl Control {
                 Ok(0) => return Err(io::Error::other("tmux observer closed")),
                 Ok(n) => {
                     self.bytes.extend_from_slice(&self.read_buf[..n]);
-                    if self.bytes.len() > MAX_BUFFER {
-                        return Err(io::Error::other("tmux notification too large"));
-                    }
-                    if n < self.read_buf.len() {
+                    // The rest of a flood stays in the pipe until these lines are dealt with.
+                    if n < self.read_buf.len() || self.bytes.len() >= MAX_BUFFER {
                         break;
                     }
                 }
@@ -205,7 +221,11 @@ impl Control {
                 Err(e) => return Err(e),
             }
         }
-        Ok((self.drain_lines(), invalidated))
+        let lines = self.drain_lines();
+        if self.bytes.len() >= MAX_BUFFER {
+            return Err(io::Error::other("tmux notification too large"));
+        }
+        Ok((lines, invalidated))
     }
 }
 
@@ -242,7 +262,14 @@ impl Parser {
     // %begin are screen data, not notifications. Match the full end marker.
     pub(super) fn line(&mut self, line: &str) -> io::Result<Option<(Kind, String)>> {
         if let Some((id, body)) = self.block.as_mut() {
-            if line.strip_prefix("%end ") == Some(id.as_str()) {
+            let (ended, failed) = (line.strip_prefix("%end "), line.strip_prefix("%error "));
+            // Attaching comes first. After it, what a hook of the user answers is no answer to us.
+            let ours = matches!(self.pending.front(), Some(Kind::Attach)) || crate::tmux::link::answers_us(id);
+            if !ours && (ended == Some(id.as_str()) || failed == Some(id.as_str())) {
+                self.block = None;
+                return Ok(None);
+            }
+            if ended == Some(id.as_str()) {
                 let mut body = self.block.take().map_or_else(String::new, |(_, b)| b);
                 body.pop(); // capture's final newline, not terminal whitespace
                 let kind = self
@@ -251,7 +278,7 @@ impl Parser {
                     .ok_or_else(|| io::Error::other("unsolicited tmux response"))?;
                 return Ok(Some((kind, body)));
             }
-            if line.strip_prefix("%error ") == Some(id.as_str()) {
+            if failed == Some(id.as_str()) {
                 return Err(io::Error::other("tmux command failed"));
             }
             body.push_str(line);
@@ -279,4 +306,50 @@ pub(super) fn dirty_event(line: &str, pane: &str) -> bool {
         || line.starts_with("%window-close ")
         // All that tells of a window that went to another session.
         || line.starts_with("%unlinked-window-close ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FLOOD: usize = 6 * 1024 * 1024;
+
+    fn flood() -> Child {
+        std::process::Command::new("sh")
+            .args(["-c", &format!("yes '%output %9 flood' | head -c {FLOOD}")])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_flood_of_output_is_read_in_parts() {
+        let mut child = flood();
+        let (input, output) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+        assert!(unsafe { libc::fcntl(output.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } >= 0);
+        let (wake, _signal) = UnixStream::pair().unwrap();
+        let mut control = Control {
+            probed: false,
+            wake,
+            child,
+            input,
+            output,
+            bytes: Vec::new(),
+            read_buf: vec![0u8; 4096],
+        };
+        let mut read = 0;
+        let end = loop {
+            match control.read_lines(Duration::from_secs(5)) {
+                Ok((lines, _)) => {
+                    let part: usize = lines.iter().map(|l| l.len() + 1).sum();
+                    assert!(part <= MAX_BUFFER + 4096, "{part}");
+                    read += part;
+                }
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(end.to_string(), "tmux observer closed");
+        assert!(read > 2 * MAX_BUFFER, "{read}");
+    }
 }

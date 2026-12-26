@@ -28,6 +28,9 @@ const MAX_PASTE_BYTES: usize = 1024 * 1024;
 /// Room for a paste of that size once JSON has escaped its line breaks and quotes.
 const MAX_BODY_BYTES: usize = 4 * MAX_PASTE_BYTES;
 
+/// Ctrl+B, as the terminal's own keyboard types it.
+const PREFIX: &str = "\x02";
+
 #[derive(Deserialize)]
 struct KeysReq {
     pane: String,
@@ -77,18 +80,54 @@ pub(super) fn idle_refusal(sessions: &[Session], pane: &str) -> Option<&'static 
     }
 }
 
-fn is_prefix_key(k: &KeysReq) -> bool {
-    let bare_text = k.text.as_deref().is_none_or(str::is_empty);
-    (k.key.as_deref() == Some("C-b") && bare_text)
-        || (k.key.is_none() && k.raw && !k.submit && k.text.as_deref() == Some("\x02"))
+/// What one request types, or a part of it.
+#[derive(Clone, Copy)]
+struct Press<'a> {
+    pane: &'a str,
+    text: Option<&'a str>,
+    key: Option<&'a str>,
+    raw: bool,
+    submit: bool,
 }
 
-fn prefix_cmd(k: &KeysReq) -> Option<&str> {
-    let text = k.text.as_deref().filter(|t| !t.is_empty());
-    match (text, k.key.as_deref()) {
-        (Some(t), None) if !k.submit => Some(t),
-        (None, Some(key)) => Some(key),
-        _ => None,
+impl<'a> Press<'a> {
+    fn is_prefix(&self) -> bool {
+        match (self.text, self.key) {
+            (None, key) => key == Some("C-b"),
+            (text, None) => self.raw && !self.submit && text == Some(PREFIX),
+            _ => false,
+        }
+    }
+
+    /// The key behind the prefix, and the text typed so soon after it that it came along.
+    fn command(&self) -> Option<(&'a str, &'a str)> {
+        match (self.text, self.key) {
+            (Some(text), None) if self.raw && !self.submit => {
+                Some(text.split_at(text.chars().next().map_or(0, char::len_utf8)))
+            }
+            (Some(text), None) if !self.submit => Some((text, "")),
+            (None, Some(key)) => Some((key, "")),
+            _ => None,
+        }
+    }
+
+    /// Keys typed while an earlier one was on its way arrive as one text, the prefix among them.
+    fn parts(self) -> Vec<Self> {
+        match self.text {
+            Some(text) if self.raw && !self.submit && self.key.is_none() && text.contains(PREFIX) => text
+                .split_inclusive(PREFIX)
+                .flat_map(|part| match part.strip_suffix(PREFIX) {
+                    Some(before) => [before, PREFIX],
+                    None => [part, ""],
+                })
+                .filter(|part| !part.is_empty())
+                .map(|part| Self {
+                    text: Some(part),
+                    ..self
+                })
+                .collect(),
+            _ => vec![self],
+        }
     }
 }
 
@@ -99,7 +138,7 @@ fn send_raw(pane: &str, text: &str) -> Result<(), (bool, String)> {
     let mut rest = text;
     while !rest.is_empty() {
         let (part, after) = rest.split_at(rest.floor_char_boundary(PART));
-        tmux::send_bytes(pane, part.as_bytes()).map_err(|e| (rest.len() < text.len(), e))?;
+        tmux::send_bytes(pane, part.as_bytes()).map_err(|e| (rest.len() < text.len() || tmux::may_have_run(&e), e))?;
         rest = after;
     }
     Ok(())
@@ -109,7 +148,7 @@ fn send_text(pane: &str, text: &str, raw: bool, submit: bool) -> (bool, Result<(
     let res = if raw {
         send_raw(pane, text)
     } else {
-        tmux::paste(pane, text).map_err(|e| (false, e))
+        tmux::paste(pane, text).map_err(|e| (tmux::may_have_run(&e), e))
     };
     if let Err((mutated, e)) = res {
         return (mutated, Err(e));
@@ -126,8 +165,8 @@ fn send_text(pane: &str, text: &str, raw: bool, submit: bool) -> (bool, Result<(
 impl Http {
     pub(super) fn api_keys(&self, req: &mut Request) -> Resp {
         with_mutation(req, MAX_BODY_BYTES, |k: KeysReq| {
-            if !self.is_known_pane(&k.pane) {
-                return err(404, "unknown pane");
+            if let Err(refusal) = self.known_pane(&k.pane) {
+                return refusal;
             }
             match self.dispatch_keys(&k) {
                 Ok(()) => json_resp(200, &json!({ "ok": true })),
@@ -151,6 +190,9 @@ impl Http {
         }
         self.invalidate_scan();
         let sessions = self.cached_scan();
+        if self.scan_is_outdated() {
+            return Err((409, tmux::NO_ANSWER.into()));
+        }
         if let Some(expected) = k.expect_session_id.as_deref()
             && !runs_session(&sessions, &k.pane, expected)
         {
@@ -197,30 +239,51 @@ impl Http {
         res.map_err(|e| (400, e))
     }
 
-    fn handle_prefix(&self, k: &KeysReq) -> Option<(bool, Result<(), String>)> {
+    /// Takes the prefix, and the command behind it. Nothing where the press is an ordinary one.
+    fn handle_prefix(&self, press: &Press) -> Option<(bool, Result<(), String>)> {
         const PREFIX_TTL: Duration = Duration::from_secs(3);
         let had_prefix = {
             let mut map = lock(&self.prefix);
-            map.remove(&k.pane).is_some_and(|at| at.elapsed() < PREFIX_TTL)
+            map.remove(press.pane).is_some_and(|at| at.elapsed() < PREFIX_TTL)
         };
-        if is_prefix_key(k) {
-            if had_prefix {
-                return None;
-            }
-            lock(&self.prefix).insert(k.pane.clone(), Instant::now());
+        if press.is_prefix() && !had_prefix {
+            lock(&self.prefix).insert(press.pane.to_string(), Instant::now());
             return Some((false, Ok(())));
         }
-        if !had_prefix {
+        if press.is_prefix() || !had_prefix {
             return None;
         }
-        if let Some(res) = prefix_cmd(k).and_then(|cmd| crate::viewport::run_prefix_command(&k.pane, cmd)) {
+        if let Some((command, rest)) = press.command()
+            && let Some(res) = crate::viewport::run_prefix_command(press.pane, command)
+        {
             if res.is_ok() {
                 self.invalidate_scan();
             }
-            return Some((true, res));
+            return Some((true, res.and_then(|()| send_raw(press.pane, rest).map_err(|(_, e)| e))));
         }
-        let _ = tmux::send_key(&k.pane, "C-b");
+        let _ = tmux::send_key(press.pane, "C-b");
         None
+    }
+
+    fn send_press(&self, press: &Press) -> (bool, Result<(), String>) {
+        if let Some(handled) = self.handle_prefix(press) {
+            return handled;
+        }
+        let mut mutated = false;
+        if let Some(text) = press.text {
+            let (did_mutate, res) = send_text(press.pane, text, press.raw, press.submit);
+            mutated = did_mutate;
+            if res.is_err() {
+                return (mutated, res);
+            }
+        }
+        if let Some(key) = press.key {
+            if let Err(e) = tmux::send_key(press.pane, key) {
+                return (mutated || tmux::may_have_run(&e), Err(e));
+            }
+            mutated = true;
+        }
+        (mutated, Ok(()))
     }
 
     fn send(&self, k: &KeysReq) -> (bool, Result<(), String>) {
@@ -232,22 +295,20 @@ impl Http {
         if k.key.as_deref().is_some_and(|key| !ALLOWED_KEYS.contains(&key)) {
             return (false, Err("key not allowed".into()));
         }
-        if let Some(handled) = self.handle_prefix(k) {
-            return handled;
-        }
+        let press = Press {
+            pane: &k.pane,
+            text,
+            key: k.key.as_deref(),
+            raw: k.raw,
+            submit: k.submit,
+        };
         let mut mutated = false;
-        if let Some(text) = text {
-            let (did_mutate, res) = send_text(&k.pane, text, k.raw, k.submit);
-            mutated = did_mutate;
-            if let Err(e) = res {
-                return (mutated, Err(e));
+        for part in press.parts() {
+            let (did_mutate, res) = self.send_press(&part);
+            mutated |= did_mutate;
+            if res.is_err() {
+                return (mutated, res);
             }
-        }
-        if let Some(key) = k.key.as_deref() {
-            if let Err(e) = tmux::send_key(&k.pane, key) {
-                return (mutated, Err(e));
-            }
-            mutated = true;
         }
         (mutated, Ok(()))
     }

@@ -46,7 +46,7 @@ pub(super) const MAX_RECORD: usize = 1024 * 1024;
 /// request. (The startup reverse search keeps the smaller bound its windows overlap by.)
 pub(super) const LIVE_RECORD: usize = TAIL as usize;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct State {
     pub kind: &'static str,
     pub since: u64,
@@ -55,7 +55,7 @@ pub struct State {
     pub session_id: Option<String>,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Task {
     pub started_at: u64,
     pub finished_at: Option<u64>,
@@ -69,7 +69,7 @@ impl Task {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Observation {
     pub state: Option<State>,
     pub latest_request: Option<String>,

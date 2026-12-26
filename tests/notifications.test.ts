@@ -10,6 +10,7 @@ const SOURCE = readFileSync(new URL('../src/daemon/sw.js', import.meta.url), 'ut
 interface Client {
   url: string;
   visibilityState: string;
+  focused: boolean;
   answers: boolean;
   did: string[];
 }
@@ -53,6 +54,7 @@ function worker(clients: Client[]) {
 const client = (url: string, more: Partial<Client> = {}): Client => ({
   url: `https://mac.example${url}`,
   visibilityState: 'hidden',
+  focused: false,
   answers: true,
   did: [],
   ...more,
@@ -70,12 +72,20 @@ test('a tap leads an open page to the terminal without loading it again, if it a
   assert.deepEqual([file.did, alone.opened], [[], ['/t/mac/2']]);
 });
 
-test('nothing is shown over a page that is in sight, and a push without words is shown', async () => {
-  const seen = worker([client('/', { visibilityState: 'visible' })]);
+test('nothing is shown over a page that is looked at, and a push without words is shown', async () => {
+  const seen = worker([client('/', { visibilityState: 'visible', focused: true })]);
   await seen.fire('push', { data: { json: () => ({ title: 'mac' }) } });
   assert.deepEqual(seen.shown, []);
   await seen.fire('push', { data: { json: () => ({ title: 'mac', tag: 'overlord:test' }) } });
   assert.deepEqual(seen.shown, ['mac']);
+  for (const [url, focused] of [
+    ['/', false],
+    ['/f/mac?file=a', true],
+  ] as const) {
+    const beside = worker([client(url, { visibilityState: 'visible', focused })]);
+    await beside.fire('push', { data: { json: () => ({ title: 'mac' }) } });
+    assert.deepEqual(beside.shown, ['mac'], url);
+  }
   const hidden = worker([client('/')]);
   await hidden.fire('push', { data: null });
   assert.deepEqual(hidden.shown, ['Overlord']);

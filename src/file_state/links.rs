@@ -22,32 +22,27 @@ const PATH_KEYS: &[&str] = &[
 ];
 const URL_KEYS: &[&str] = &["url", "Url"];
 
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
+/// What `%XX` stands for. Anything else that begins with a percent sign is left as it is.
+pub(crate) fn percent_bytes(s: &str) -> Vec<u8> {
+    // Exactly two hex digits: `from_str_radix` would also accept a sign ("%+5").
+    let hex = |c: Option<&u8>| c.and_then(|c| (*c as char).to_digit(16)).map(|d| d as u8);
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if let (b'%', Some(high), Some(low)) = (b[i], hex(b.get(i + 1)), hex(b.get(i + 2))) {
+            out.push(high << 4 | low);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
     }
+    out
 }
 
 fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+    String::from_utf8(percent_bytes(s)).unwrap_or_else(|_| s.to_owned())
 }
 
 fn strip_line_and_fragment(raw: &str) -> &str {
@@ -85,8 +80,7 @@ fn trim_unbalanced_closers(raw: &str) -> &str {
 }
 
 fn trim_url(raw: &str) -> &str {
-    trim_unbalanced_closers(raw)
-        .trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '>', ']', '}', '*', '~', '|'])
+    trim_unbalanced_closers(raw).trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*', '"', '>', '}', '|'])
 }
 
 fn is_valid_url(url: &str) -> bool {
@@ -134,6 +128,9 @@ fn url_link(raw: &str) -> Option<RecentLink> {
 /// Without an end, each opening bracket would read on to the end of the text.
 const MAX_TARGET_LEN: usize = 4096;
 
+/// Of all that may open a target, few do not close: what is left of these is not looked at.
+const MAX_OPEN_TARGETS: usize = 64;
+
 fn markdown_target_end(rest: &str) -> Option<usize> {
     let mut depth = 0usize;
     for (idx, ch) in rest.char_indices().take_while(|(idx, _)| *idx <= MAX_TARGET_LEN) {
@@ -149,11 +146,14 @@ fn markdown_target_end(rest: &str) -> Option<usize> {
 }
 
 fn extract_markdown_links(text: &str, out: &mut Vec<(usize, RecentLink)>) {
-    let mut i = 0;
-    while let Some(rel) = text[i..].find("](") {
+    let (mut i, mut open) = (0, 0);
+    while open < MAX_OPEN_TARGETS
+        && let Some(rel) = text[i..].find("](")
+    {
         let start = i + rel + 2;
         let Some(end) = markdown_target_end(&text[start..]) else {
             i = start;
+            open += 1;
             continue;
         };
         let target = text[start..start + end].trim();
@@ -198,20 +198,32 @@ fn extract_backticks(text: &str, out: &mut Vec<(usize, RecentLink)>) {
     }
 }
 
-fn bare_url_end(slice: &str) -> Option<usize> {
+/// Two stars or tildes are Markdown around the address. What stands `before` it, a quote or a
+/// single star, ends it as well: 'https://a.example/x','https://a.example/y'
+fn bare_url_end(slice: &str, before: Option<char>) -> Option<usize> {
     let scheme_len = if slice.starts_with("https://") { 8 } else { 7 };
     let after_auth = scheme_len + super::url_host::authority_end(&slice[scheme_len..])?;
     if !matches!(slice.as_bytes().get(after_auth), Some(b'/' | b'?' | b'#')) {
         return Some(after_auth);
     }
-    Some(
-        after_auth
-            + slice[after_auth..]
-                .find(|c: char| {
-                    c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | ']' | '}' | '*' | '~' | '|')
-                })
-                .unwrap_or(slice.len() - after_auth),
-    )
+    let path = &slice[after_auth..];
+    let end = path.char_indices().find(|&(at, c)| {
+        let closes = matches!(c, '\'' | '*') && before == Some(c);
+        closes || !super::url_host::is_path_char(c) || ["**", "~~"].iter().any(|mark| path[at..].starts_with(mark))
+    });
+    let path = end.map_or(path, |(at, _)| &path[..at]);
+    Some(after_auth + without_particle(path).len())
+}
+
+const PARTICLES: &str = "을 를 은 는 이 가 의 와 과 도 만 로 으로 에 에는 에도 에서 에서는 에서도 까지 부터 처럼 보다 이고 이며 라는 이라는 입니다";
+
+/// A Korean particle right behind a path ("…/pull/12를") belongs to the sentence. A name in that
+/// script ("/wiki/한국어") is more than one, and "?q=가" asks for it.
+fn without_particle(path: &str) -> &str {
+    let words = path.trim_end_matches(|c| ".,;:!?'*)]".contains(c));
+    let before = PARTICLES.split(' ').filter_map(|particle| words.strip_suffix(particle));
+    let mut whole = before.filter(|rest| rest.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '/'));
+    whole.next().unwrap_or(path)
 }
 
 fn extract_bare_urls(text: &str, out: &mut Vec<(usize, RecentLink)>) {
@@ -224,7 +236,7 @@ fn extract_bare_urls(text: &str, out: &mut Vec<(usize, RecentLink)>) {
             i = start + 4;
             continue;
         }
-        let Some(end) = bare_url_end(slice) else {
+        let Some(end) = bare_url_end(slice, text[..start].chars().next_back()) else {
             let scheme_len = if slice.starts_with("https://") { 8 } else { 7 };
             i = start + scheme_len + super::url_host::rejected_len(&slice[scheme_len..]);
             continue;
@@ -312,16 +324,7 @@ fn extract_codex_view_image(raw: &str, out: &mut Vec<RecentLink>) {
     let Some((_, rest)) = raw.split_once("tools.view_image(") else {
         return;
     };
-    let tail = rest
-        .split_once("path:\"")
-        .map(|(_, r)| (r, '"'))
-        .or_else(|| rest.split_once("path:'").map(|(_, r)| (r, '\'')));
-    if let Some((after, quote)) = tail
-        && let Some(path) = after.split(quote).next()
-        && let Some(link) = file_link(path)
-    {
-        out.push(link);
-    }
+    out.extend(super::activity::extract_quoted_field(rest, "path").and_then(|path| file_link(&path)));
 }
 
 fn extract_codex_tool_call(p: &Value, out: &mut Vec<RecentLink>) {

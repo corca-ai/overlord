@@ -176,55 +176,53 @@ fn load_push_targets() -> Option<(VapidKeys, Vec<Subscription>)> {
     (!s.subs.is_empty()).then(|| (s.vapid.clone(), s.subs.clone()))
 }
 
-fn send_all_with(http: &mut HttpClient, title: &str, body: &str, url: &str, tag: &str) -> usize {
+fn send_all_with(http: &mut HttpClient, (title, body): (&str, &str), url: &str, tag: &str, retry: bool) -> usize {
     let Some((vapid, subs)) = load_push_targets() else {
         return 0;
     };
     let Ok(payload) = serde_json::to_vec(&json!({ "title": title, "body": body, "url": url, "tag": tag })) else {
         return 0;
     };
-    deliver(&subs, |sub| post_push(http, &vapid, sub, (tag, &payload)))
+    deliver(&subs, retry, |sub| post_push(http, &vapid, sub, (tag, &payload)))
 }
 
-/// A push service that could not be reached, or was busy, is asked once more.
-fn deliver_once(
-    sub: &Subscription,
-    post: &mut impl FnMut(&Subscription) -> Result<(u16, String), String>,
-) -> Result<(u16, String), String> {
-    match post(sub) {
-        Err(_) | Ok((429 | 500..=599, _)) => {
-            std::thread::sleep(RETRY_AFTER);
-            post(sub)
-        }
-        answer => answer,
-    }
-}
-
-/// How many browsers took the message. One that has unsubscribed is forgotten.
-fn deliver(subs: &[Subscription], mut post: impl FnMut(&Subscription) -> Result<(u16, String), String>) -> usize {
+/// How many browsers took the message. One that has unsubscribed is forgotten. A push service
+/// that could not be reached, or was busy, is asked once more after all the others.
+fn deliver(
+    subs: &[Subscription],
+    retry: bool,
+    mut post: impl FnMut(&Subscription) -> Result<(u16, String), String>,
+) -> usize {
     let mut expired = Vec::new();
+    let mut later = Vec::new();
     let mut sent = 0usize;
     for sub in subs {
-        match deliver_once(sub, &mut post) {
+        match post(sub) {
             Ok((200..=299, _)) => sent += 1,
             Ok((404 | 410, detail)) => {
                 eprintln!("overlord: push expired ({detail})");
                 expired.push(sub.endpoint.clone());
             }
+            Err(_) | Ok((429 | 500..=599, _)) if retry => later.push(sub.clone()),
             Ok((code, detail)) => eprintln!("overlord: push failed HTTP {code}: {detail}"),
             Err(e) => eprintln!("overlord: push error: {e}"),
         }
     }
     prune_expired(&expired);
+    if !later.is_empty() {
+        std::thread::sleep(RETRY_AFTER);
+        sent += deliver(&later, false, post);
+    }
     sent
 }
 
+/// Sends once, for somebody who waits for the outcome.
 pub fn send_all(title: &str, body: &str, url: &str, tag: &str) -> usize {
     let Some(mut http) = HttpClient::new() else {
         eprintln!("overlord: push error: curl init failed");
         return 0;
     };
-    send_all_with(&mut http, title, body, url, tag)
+    send_all_with(&mut http, (title, body), url, tag, false)
 }
 
 fn fetch_peer_sessions(http: &mut Option<HttpClient>, peer_url: &str) -> Option<Vec<Value>> {
@@ -233,9 +231,10 @@ fn fetch_peer_sessions(http: &mut Option<HttpClient>, peer_url: &str) -> Option<
         *http = HttpClient::new();
     }
     let body = http.as_mut()?.get(&target, 2000)?;
-    serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.get("sessions").and_then(Value::as_array).cloned())
+    match serde_json::from_slice::<Value>(&body).ok()?.get_mut("sessions")?.take() {
+        Value::Array(sessions) => Some(sessions),
+        _ => None,
+    }
 }
 
 fn ext_notify_tx() -> &'static std::sync::mpsc::SyncSender<overlord_core::StateTransition> {
@@ -263,7 +262,7 @@ impl Message {
     fn send(&self, http: &mut HttpClient) -> usize {
         let url = format!("/t/{}/{}", self.host, self.pane.trim_start_matches('%'));
         let tag = format!("overlord:{}:{}", self.host, self.pane);
-        send_all_with(http, &self.title, &self.body, &url, &tag)
+        send_all_with(http, (&self.title, &self.body), &url, &tag, true)
     }
 }
 
@@ -321,6 +320,8 @@ struct WatcherState {
     looked: HashMap<String, u64>,
     outbox: Vec<Message>,
     stale_peers: HashSet<String>,
+    /// The hosts that did not answer when last asked.
+    silent: HashSet<String>,
     http: Option<HttpClient>,
     seeded: bool,
 }
@@ -405,8 +406,10 @@ impl WatcherState {
             } else {
                 Look::Regular
             };
+            self.silent.remove(name);
             self.observe_host(name, &items, look, next);
         } else {
+            self.silent.insert(name.into());
             self.retain_host(name, next);
         }
     }
@@ -434,8 +437,10 @@ impl WatcherState {
     }
 
     /// Whether to look again soon: an agent may stop, or somebody may have left.
+    /// Of a host that sleeps nothing is to be expected, whatever its agents did before.
     fn expecting(&self) -> bool {
-        !self.held.is_empty() || self.seen.values().any(|s| is_active_state(&s.state))
+        let awake = |key: &str| key.split_once('|').is_none_or(|(host, _)| !self.silent.contains(host));
+        !self.held.is_empty() || self.seen.iter().any(|(key, s)| is_active_state(&s.state) && awake(key))
     }
 }
 

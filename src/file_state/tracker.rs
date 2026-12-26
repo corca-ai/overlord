@@ -8,7 +8,7 @@ use super::log::Log;
 use super::sessions::{
     PiBridge, active_activity, claude_between_turns, claude_task, collect_codex_daemon_files,
     collect_direct_open_files, end_orphaned_turn, find_claude_project_log, home, is_valid_claude_session_id,
-    pi_request, pi_transcript,
+    open_questions, pi_request, pi_transcript,
 };
 use super::watch::{STATE, STATE_LOG, TRANSCRIPT, Watched};
 use super::{CHECKPOINT_VERSION, KEEP_UNUSED, Observation, SAVE_EVERY, State, subagents};
@@ -286,7 +286,7 @@ impl Tracker {
             path.is_some_and(|p| subagents::at_work(p, SystemTime::now()))
         });
         let task = claude_task(log, state.as_ref());
-        let pending_questions = log.map_or(0, |l| l.questions.count());
+        let pending_questions = open_questions(log, state.as_ref(), pid);
         let activity = active_activity(log, state.as_ref(), pending_questions)
             .or_else(|| delegated.then(|| "Waiting for subagent…".into()));
         Observation {
@@ -325,7 +325,7 @@ impl Tracker {
         let thread = found.and_then(|(_, log)| log.session_id.as_deref());
         ask_codex(&mut self.codex_served, *pid, title, thread, &mut state);
         let log = found.map(|(_, l)| l);
-        let pending_questions = log.map_or(0, |l| l.questions.count());
+        let pending_questions = open_questions(log, state.as_ref(), *pid);
         let task = claude_task(log, state.as_ref());
         Observation {
             activity: active_activity(log, state.as_ref(), pending_questions),
@@ -384,7 +384,7 @@ impl Tracker {
             .is_none_or(|b| b.request == log.latest_request)
             .then(|| log.latest_response.clone())
             .flatten();
-        let pending_questions = log.questions.count();
+        let pending_questions = open_questions(Some(log), state.as_ref(), pid);
         Observation {
             activity: active_activity(Some(log), state.as_ref(), pending_questions),
             task: claude_task(Some(log), state.as_ref()),

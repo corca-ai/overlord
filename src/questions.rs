@@ -112,8 +112,14 @@ impl Questions {
     pub fn count(&self) -> usize {
         self.pending.values().map(|q| q.indices.len()).sum()
     }
+    /// Those that outlive the turn they were asked in.
+    pub fn count_lasting(&self) -> usize {
+        let lasting = self.pending.values().filter(|q| q.asynchronous);
+        lasting.map(|q| q.indices.len()).sum()
+    }
     pub fn first_prompt(&self) -> Option<&str> {
-        self.pending.values().find_map(|q| {
+        let (lasting, others): (Vec<_>, Vec<_>) = self.pending.values().partition(|q| q.asynchronous);
+        lasting.into_iter().chain(others).find_map(|q| {
             let min_idx = q.indices.iter().min()?;
             q.prompts.get(min_idx).map(String::as_str)
         })

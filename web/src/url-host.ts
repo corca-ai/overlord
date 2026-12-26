@@ -137,7 +137,33 @@ function rejectedLength(rest: string): number {
   }
   return end;
 }
-const URL_PATH = /[/?#][\p{L}\p{N}\p{M}\-._~:/?#[\]@!$&'()*+,;=%]*/uy;
+// Two stars or tildes are Markdown around the address.
+const URL_PATH = /[/?#](?:(?!\*\*|~~)[\p{L}\p{Nd}\p{M}\-._~:/?#[\]@!$&'()*+,;=%])*/uy;
+
+/** A Korean particle right behind a path ("…/pull/12를") belongs to the sentence. A name in that
+ *  script ("/wiki/한국어") is more than one, and "?q=가" asks for it. */
+const PATH_PARTICLE =
+  /(?<=[A-Za-z0-9/])(?:에서는|에서도|이라는|입니다|으로|에는|에도|에서|까지|부터|처럼|보다|이고|이며|라는|을|를|은|는|이|가|의|와|과|도|만|로|에)[.,;:!?'*)\]]*$/u;
+
+/** An address without what follows once the quote or star `before` it comes again:
+ *  'https://a.example/x','https://a.example/y' */
+function unquoted(url: string, before: string | undefined): string {
+  const end = before === "'" || before === '*' ? url.indexOf(before) : -1;
+  return end < 0 ? url : url.slice(0, end);
+}
+
+/** The address that starts at `index` with a scheme of `scheme` characters. */
+export function urlAt(text: string, index: number, scheme: number): { url: string | null; end: number } {
+  const from = index + scheme,
+    auth = authorityEnd(text.slice(from));
+  if (auth === null) return { url: null, end: from + rejectedLength(text.slice(from)) };
+  URL_PATH.lastIndex = from + auth;
+  const end = URL_PATH.test(text) ? URL_PATH.lastIndex : from + auth,
+    whole = unquoted(text.slice(index, end), text[index - 1]),
+    particle = PATH_PARTICLE.exec(whole.slice(scheme + auth)),
+    url = particle ? whole.slice(0, scheme + auth + particle.index) : whole;
+  return { url, end: index + url.length };
+}
 
 /** The http(s) addresses written out in `text`, before the sentence's
  *  punctuation is trimmed. `url` is null where the text starts like an address
@@ -147,16 +173,9 @@ export function bareUrls(text: string): { index: number; url: string | null; end
   let consumed = 0;
   for (const start of text.matchAll(URL_START)) {
     if (start.index < consumed) continue;
-    const from = start.index + start[0].length,
-      auth = authorityEnd(text.slice(from));
-    if (auth === null) {
-      consumed = from + rejectedLength(text.slice(from));
-      found.push({ index: start.index, url: null, end: consumed });
-      continue;
-    }
-    URL_PATH.lastIndex = from + auth;
-    consumed = URL_PATH.test(text) ? URL_PATH.lastIndex : from + auth;
-    found.push({ index: start.index, url: text.slice(start.index, consumed), end: consumed });
+    const { url, end } = urlAt(text, start.index, start[0].length);
+    consumed = end;
+    found.push({ index: start.index, url, end });
   }
   return found;
 }

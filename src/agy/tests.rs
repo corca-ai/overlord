@@ -431,6 +431,28 @@ fn tool_confirmation_idle_override_and_waiting_for_user() {
 }
 
 #[test]
+fn a_locked_database_is_as_it_was_seen_last() {
+    let f = Fixture::new();
+    let db = f.database();
+    db.execute_batch("PRAGMA journal_mode=DELETE;").unwrap();
+    f.row(&db, FIRST, "CASCADE_RUN_STATUS_RUNNING", f.born);
+    let mut cache = DbCache::default();
+    let mut status = || cache.summary(&f.db, FIRST).map(|s| s.unwrap().status);
+    assert_eq!(status().unwrap(), "CASCADE_RUN_STATUS_RUNNING");
+    f.row(&db, FIRST, "CASCADE_RUN_STATUS_IDLE", f.born + 1);
+    std::fs::File::options()
+        .write(true)
+        .open(&f.db)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now())
+        .unwrap();
+    db.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+    assert_eq!(status().unwrap(), "CASCADE_RUN_STATUS_RUNNING");
+    db.execute_batch("ROLLBACK;").unwrap();
+    assert_eq!(status().unwrap(), "CASCADE_RUN_STATUS_IDLE");
+}
+
+#[test]
 fn db_cache_reuses_unchanged_queries_and_invalidates_on_wal_update() {
     let f = Fixture::new();
     let db = f.steps_db();

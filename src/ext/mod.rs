@@ -16,7 +16,7 @@ pub use quota::collect_external_quotas;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 #[cfg(test)]
 pub fn config_root() -> PathBuf {
@@ -109,9 +109,28 @@ impl Registry {
     }
 
     fn reload_in_place(&mut self) {
-        self.cfg = load_extensions_config(&extensions_config_path());
-        self.secrets = load_secrets(&secrets_path());
-        self.external = discover_extensions(&extensions_dir(), &self.cfg);
+        let before = std::mem::replace(self, Self::load());
+        for ext in &mut self.external {
+            let id = &ext.manifest.id;
+            // What went wrong with one that is still the same stands until it runs again.
+            let same = before.external.iter().find(|old| old.manifest == ext.manifest);
+            if before.cfg.extensions.get(id) == self.cfg.extensions.get(id)
+                && before.secrets.secrets.get(id) == self.secrets.secrets.get(id)
+            {
+                ext.last_error = same.and_then(|old| old.last_error.clone());
+            }
+        }
+    }
+
+    /// Which programs tell quotas, and with what settings.
+    fn quota_sources(&self) -> Vec<(ExtensionManifest, bool, Value)> {
+        let quotas = self.external.iter().filter(|e| e.manifest.kind == ExtensionKind::Quota);
+        quotas
+            .map(|e| {
+                let config = resolve_runtime_config(&e.manifest, &self.cfg, &self.secrets);
+                (e.manifest.clone(), e.enabled && e.missing_requires.is_empty(), config)
+            })
+            .collect()
     }
 
     fn builtin_public(&self) -> Vec<PublicExtension> {
@@ -159,14 +178,25 @@ fn registry() -> &'static Mutex<Registry> {
     REGISTRY.get_or_init(|| Mutex::new(Registry::load()))
 }
 
-pub fn reload() -> Value {
-    let mut reg = lock(registry());
+/// Reads the files again, and has all that depends on them follow.
+fn follow_files(mut reg: MutexGuard<Registry>, quotas_before: &[(ExtensionManifest, bool, Value)]) -> Value {
     reg.reload_in_place();
     let out = json!({ "api_version": API_VERSION, "extensions": reg.all_public() });
+    let quotas_changed = reg.quota_sources() != quotas_before;
+    // Those who are woken look at the registry.
     drop(reg);
+    if quotas_changed {
+        crate::quota::refresh_soon();
+    }
     agent::expire_cli_cache();
     crate::push::wake_watcher();
     out
+}
+
+pub fn reload() -> Value {
+    let reg = lock(registry());
+    let quotas = reg.quota_sources();
+    follow_files(reg, &quotas)
 }
 
 pub fn capabilities() -> Value {
@@ -191,13 +221,9 @@ pub fn has_external_notifiers() -> bool {
         .any(|e| e.enabled && e.manifest.kind == ExtensionKind::Notifier && e.missing_requires.is_empty())
 }
 
-fn save_updated_secrets(
-    current: &ExtSecrets,
-    id: &str,
-    secret_values: BTreeMap<String, String>,
-) -> Result<Option<ExtSecrets>, String> {
+fn save_updated_secrets(current: &ExtSecrets, id: &str, secret_values: BTreeMap<String, String>) -> Result<(), String> {
     if secret_values.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
     let mut next = current.clone();
     let sec = next.secrets.entry(id.into()).or_default();
@@ -208,8 +234,7 @@ fn save_updated_secrets(
             sec.insert(k, v);
         }
     }
-    save_secrets(&secrets_path(), &next)?;
-    Ok(Some(next))
+    save_secrets(&secrets_path(), &next)
 }
 
 pub fn is_builtin_id(id: &str) -> bool {
@@ -237,7 +262,7 @@ fn validate_config_update(
     };
     for (key, val) in values {
         match m.config.get(key) {
-            Some(spec) if !spec.secret && value_matches_type(val, spec.field_type) => {}
+            Some(spec) if !spec.secret && (val.is_null() || value_matches_type(val, spec.field_type)) => {}
             Some(spec) if spec.secret => return Err(format!("config field {key:?} is secret; send via secrets")),
             Some(_) => return Err(format!("config field {key:?} has wrong value type")),
             None => return Err(format!("unknown config field {key:?}")),
@@ -257,7 +282,7 @@ fn save_updated_config(
     is_builtin: bool,
     enabled: Option<bool>,
     values: BTreeMap<String, Value>,
-) -> Result<ExtensionsConfig, String> {
+) -> Result<(), String> {
     let mut next = current.clone();
     let entry = next.extensions.entry(id.into()).or_insert_with(|| ExtensionEntry {
         enabled: is_builtin,
@@ -267,8 +292,9 @@ fn save_updated_config(
         entry.enabled = en;
     }
     entry.config.extend(values);
-    save_extensions_config(&extensions_config_path(), &next)?;
-    Ok(next)
+    // Null takes a value back.
+    entry.config.retain(|_, value| !value.is_null());
+    save_extensions_config(&extensions_config_path(), &next)
 }
 
 pub fn update_extension(
@@ -278,6 +304,7 @@ pub fn update_extension(
     secret_values: BTreeMap<String, String>,
 ) -> Result<Value, String> {
     let mut reg = lock(registry());
+    let quotas = reg.quota_sources();
     // `overlord ext` may have changed the files since.
     reg.reload_in_place();
     let is_builtin = is_builtin_id(id);
@@ -292,17 +319,9 @@ pub fn update_extension(
     {
         return Err(format!("missing dependencies: {}", ext.missing_requires.join(", ")));
     }
-    let next_cfg = save_updated_config(&reg.cfg, id, is_builtin, enabled, values)?;
-    if let Some(next_sec) = save_updated_secrets(&reg.secrets, id, secret_values)? {
-        reg.secrets = next_sec;
-    }
-    reg.cfg = next_cfg;
-    reg.reload_in_place();
-    let out = json!({ "api_version": API_VERSION, "extensions": reg.all_public() });
-    drop(reg);
-    agent::expire_cli_cache();
-    crate::push::wake_watcher();
-    Ok(out)
+    save_updated_config(&reg.cfg, id, is_builtin, enabled, values)?;
+    save_updated_secrets(&reg.secrets, id, secret_values)?;
+    Ok(follow_files(reg, &quotas))
 }
 
 /// Dispatches a state transition to enabled external `notifier` extensions.

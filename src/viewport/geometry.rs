@@ -156,6 +156,18 @@ pub(super) fn mobile_policy_only(current: &Geometry, lease: &Lease) -> bool {
         && lease.original.policy != "manual"
 }
 
+/// Whether the window is as our sizing or restoring left it when tmux stopped to answer in the
+/// midst of it: pinned by us, at the phone's size or already at the desktop's.
+pub(super) fn left_half_done(current: &Geometry, lease: &Lease) -> bool {
+    let size = |g: &Geometry| (g.width, g.height);
+    lease.due
+        && current.window == lease.applied.window
+        && current.server == lease.applied.server
+        && current.policy == "manual"
+        && lease.original.policy != "manual"
+        && [size(&lease.applied), lease.wanted, size(&lease.original)].contains(&size(current))
+}
+
 pub(super) fn ordered_panes(mut slots: Vec<PaneSlot>) -> Vec<String> {
     slots.sort_by_key(|s| (s.top, s.left));
     slots.into_iter().map(|s| s.pane).collect()

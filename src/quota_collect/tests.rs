@@ -78,6 +78,28 @@ fn google_normalizes_and_redacts_credentials() {
     assert!(!google_out.to_string().contains("private@example.com"));
 }
 
+#[test]
+fn the_quotas_of_two_groups_of_models_can_be_told_apart() {
+    let bucket = |name: &str, left: f64| json!({"display_name": name, "remaining_fraction": left, "reset_time": null});
+    let group = |name: &str, left: f64| {
+        let buckets = [
+            bucket("Weekly Limit Remaining", left),
+            bucket("Five Hour Limit Remaining", 1.0),
+        ];
+        json!({"name": name, "buckets": buckets})
+    };
+    let groups = [group("Gemini Models", 0.9), group("Claude and GPT models", 0.4)];
+    let mut out = new_account("google", "someone", 1000);
+    parse_google_payload(&mut out, &json!({"command": {"data": {"groups": groups}}}));
+    let labels: Vec<_> = out["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["7d", "5h", "Claude and GPT 7d", "Claude and GPT 5h"]);
+}
+
 fn setup_expired_claude_fixture(dir: &Path, now_ms: u64) -> Env {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir.join(".overlord")).unwrap();

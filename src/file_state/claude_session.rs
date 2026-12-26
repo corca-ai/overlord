@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub(super) struct ClaudeSession {
     pub(super) state: Option<State>,
@@ -18,13 +19,25 @@ pub(super) struct ClaudeSession {
     pub(super) job: Option<PathBuf>,
 }
 
+/// Claude Code writes the file in place, so one that makes no sense may be half written.
 fn read(path: &Path) -> Option<Value> {
-    const MAX: u64 = 64 * 1024;
-    let mut bytes = Vec::new();
-    File::open(path).ok()?.take(MAX + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= MAX)
-        .then(|| serde_json::from_slice(&bytes).ok())
-        .flatten()
+    read_whole(|| {
+        const MAX: u64 = 64 * 1024;
+        let mut bytes = Vec::new();
+        File::open(path).ok()?.take(MAX + 1).read_to_end(&mut bytes).ok()?;
+        (bytes.len() as u64 <= MAX).then_some(bytes)
+    })
+}
+
+fn read_whole(mut look: impl FnMut() -> Option<Vec<u8>>) -> Option<Value> {
+    for _ in 0..3 {
+        let bytes = look()?;
+        if let Ok(v) = serde_json::from_slice(&bytes) {
+            return Some(v);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    None
 }
 
 /// `Wed Dec 23 21:05:27 2026`, in UTC.
@@ -108,4 +121,17 @@ pub(super) fn claude(claude_home: &Path, pid: i32, start: u64) -> Option<ClaudeS
     let since = |s: &ClaudeSession| s.state.as_ref().map(|s| s.since);
     let resumed = since(&moved).is_some_and(|at| since(&own) > Some(at));
     Some(if resumed { own } else { moved })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_half_written_file_is_read_again() {
+        let mut looks = ["", "{\"pid\":", "{\"pid\": 7}"].into_iter();
+        let found = read_whole(|| looks.next().map(Into::into));
+        assert_eq!(found.map(|v| v["pid"].clone()), Some(7.into()));
+        assert_eq!(read_whole(|| Some(b"{\"pid\":".to_vec())), None);
+    }
 }

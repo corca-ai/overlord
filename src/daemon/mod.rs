@@ -1,6 +1,7 @@
 //! `overlord daemon`: on-demand file-backed state and HTTP API.
 
 mod assets;
+mod doorbell;
 mod ext_api;
 mod feed;
 mod files_api;
@@ -13,6 +14,7 @@ mod scan;
 mod seen;
 mod subproc;
 mod tailnet;
+mod uploads;
 mod voice;
 
 #[cfg(test)]
@@ -40,8 +42,8 @@ pub struct Config {
 
 type States = Arc<Mutex<crate::file_state::Tracker>>;
 
-/// Requests are handled by a few workers so that one stalled upload or slow tmux
-/// call cannot stop the dashboard's polling and input with it.
+/// Requests are handled by a few workers so that one slow tmux call cannot stop the
+/// dashboard's polling and input with it. What has yet to arrive waits in `uploads`.
 const WORKERS: usize = 16;
 
 struct Http {
@@ -50,7 +52,7 @@ struct Http {
     /// Short-lived shared scan cache so concurrent multi-device polls reuse one scan.
     scan_cache: Mutex<ScanCache>,
     /// Serializes cache-miss scans so concurrent polls share one scan instead of thundering.
-    scan_flight: Mutex<()>,
+    scan_flight: Mutex<scan::Bells>,
     /// Last acknowledged stop fingerprint per pane so checking on one device clears all devices.
     seen: Mutex<HashMap<String, String>>,
     /// Debounces brief working -> idle flashes before showing the unseen blue dot.
@@ -128,7 +130,7 @@ impl Http {
             cfg,
             states,
             scan_cache: Mutex::new(ScanCache::default()),
-            scan_flight: Mutex::new(()),
+            scan_flight: Mutex::new(scan::Bells::load()),
             seen: Mutex::new(load_seen()),
             idle_settle: Mutex::new(IdleSettle::default()),
             input: Mutex::new(HashMap::new()),
@@ -185,14 +187,18 @@ fn spawn_feed(http: Arc<Http>) {
 }
 
 fn spawn_workers(server: Arc<Server>, http: Arc<Http>) {
+    let bell = server.server_addr().to_ip().map(doorbell::Doorbell::hang);
     let workers: Vec<_> = (0..WORKERS)
         .filter_map(|n| {
-            let (server, http) = (server.clone(), http.clone());
+            let (server, http, bell) = (server.clone(), http.clone(), bell.clone());
             std::thread::Builder::new()
                 .name(format!("http-{n}"))
                 .spawn(move || {
                     while let Ok(req) = server.recv() {
-                        http.handle(req);
+                        if let Some(bell) = &bell {
+                            bell.ring();
+                        }
+                        uploads::handle(&http, req);
                     }
                     // Exit immediately so long-lived SSE workers never block launchd/systemd restart.
                     eprintln!("overlord: listener closed; exiting for service restart");

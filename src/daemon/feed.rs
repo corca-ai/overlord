@@ -8,9 +8,10 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::Http;
@@ -67,7 +68,7 @@ struct Viewer {
     renewed: Instant,
     looked: Instant,
     due: Instant,
-    sent: Option<Vec<Value>>,
+    sent: Option<Arc<[Value]>>,
 }
 
 #[derive(Default)]
@@ -176,7 +177,7 @@ impl Feed {
         if let Some(gap) = lock(&self.watch).changed() {
             hurry(viewers, gap);
         }
-        if lock(&self.panes).changed() {
+        if lock(&self.panes).changed() | crate::ext::agent::take_news() {
             hurry(viewers, TICK);
         }
     }
@@ -196,31 +197,40 @@ impl Feed {
                 viewers = self.wake.wait(viewers).unwrap_or_else(PoisonError::into_inner);
                 continue;
             };
+            let active = viewers.iter().any(|v| v.active);
             if due <= now {
-                return viewers.iter().any(|v| v.active);
+                return active;
             }
-            let sleep = self
-                .wake
-                .wait_timeout(viewers, if closely { (due - now).min(TICK) } else { due - now });
+            // They are there also while there is nothing to tell them.
+            if active {
+                crate::push::note_client_assumed();
+            }
+            let nap = if closely { TICK } else { QUIET };
+            let sleep = self.wake.wait_timeout(viewers, (due - now).min(nap));
             viewers = sleep.unwrap_or_else(PoisonError::into_inner).0;
         }
     }
 
-    fn publish(&self, host: &str, sessions: &[Value], now: Instant) {
+    fn publish(&self, host: &str, sessions: &Arc<[Value]>, now: Instant) {
+        #[derive(Serialize)]
+        struct List<'a> {
+            host: &'a str,
+            sessions: &'a [Value],
+        }
         lock(&self.viewers).retain_mut(|v| {
             if v.due > now {
                 return true;
             }
             v.looked = now;
-            if v.sent.as_deref() == Some(sessions) {
+            if v.sent.as_ref() == Some(sessions) {
                 v.due = now + v.every.max(QUIET);
                 return true;
             }
             // One change often brings another, such as the mark of an answer nobody has seen.
             v.due = now + v.every;
-            v.sent = Some(sessions.to_vec());
+            v.sent = Some(Arc::clone(sessions));
             // A repeated list costs next to nothing: the stream is packed as a whole.
-            let list = json!({ "host": host, "sessions": sessions });
+            let list = List { host, sessions };
             v.out.event("sessions", &list).is_ok()
         });
     }
@@ -236,7 +246,7 @@ impl Http {
         crate::quota::touch();
         // What was found a moment ago may be from before the change.
         self.invalidate_scan();
-        let sessions = self.local_session_values();
+        let sessions = self.local_session_values().into();
         lock(&self.feed.watch).set(self.watched_files());
         self.feed.publish(&self.cfg.name, &sessions, Instant::now());
     }
@@ -295,7 +305,7 @@ mod tests {
         let events = join(&feed, "&every=5000&active=1");
         assert!(feed.wait(), "a person looks");
         let start = Instant::now();
-        let list = |state: &str| [json!({"pane": "%0", "state": state})];
+        let list = |state: &str| -> Arc<[Value]> { [json!({"pane": "%0", "state": state})].into() };
         feed.publish("mac", &list("working"), start);
         assert!(next(&events).unwrap().contains(r#""state":"working""#));
         feed.publish("mac", &list("working"), start + Duration::from_secs(5));
@@ -323,11 +333,11 @@ mod tests {
         let events = join(&feed, "&every=15000");
         assert!(!feed.wait(), "nobody is at it");
         let now = Instant::now();
-        feed.publish("mac", &[], now);
+        feed.publish("mac", &[].into(), now);
         next(&events).unwrap();
         assert!(feed.renew(&asked("&every=5000&active=1"), now));
         assert!(feed.wait());
-        feed.publish("mac", &[json!({"pane": "%1"})], Instant::now());
+        feed.publish("mac", &[json!({"pane": "%1"})].into(), Instant::now());
         assert!(next(&events).is_some());
     }
 
@@ -339,7 +349,7 @@ mod tests {
         let _events = join(&feed, "&every=5000");
         feed.wait();
         let start = Instant::now();
-        feed.publish("mac", &[], start);
+        feed.publish("mac", &[].into(), start);
         std::fs::write(&file, "idle").unwrap();
         feed.wait();
         let took = start.elapsed();

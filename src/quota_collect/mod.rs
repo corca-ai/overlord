@@ -160,7 +160,8 @@ pub(super) fn epoch(v: &Value) -> Option<u64> {
 
 pub(super) fn window(label: &str, used: Option<f64>, reset: &Value) -> Option<Value> {
     let used = used.filter(|u| u.is_finite())?;
-    let remaining = (100.0 - used).clamp(0.0, 100.0);
+    // Computed from a fraction, 58 arrives as 57.99999999999999.
+    let remaining = ((100.0 - used).clamp(0.0, 100.0) * 1e6).round() / 1e6;
     Some(json!({ "label": label, "remaining": remaining, "resets_at": epoch(reset) }))
 }
 

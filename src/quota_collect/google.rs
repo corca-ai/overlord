@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 
 use super::{Env, load_json, new_account, window};
 
-fn google_bucket_window(group: &Value, item: &Value) -> Option<Value> {
+/// `prefix` names the models of a group after the first, whose buckets have the same names.
+fn google_bucket_window(group: &Value, prefix: &str, item: &Value) -> Option<Value> {
     let remaining = item["remaining_fraction"]
         .as_f64()
         .or_else(|| item["remainingFraction"].as_f64())
@@ -25,7 +26,7 @@ fn google_bucket_window(group: &Value, item: &Value) -> Option<Value> {
     } else {
         &item["resetTime"]
     };
-    window(label, Some(100.0 * (1.0 - remaining)), reset)
+    window(&format!("{prefix}{label}"), Some(100.0 * (1.0 - remaining)), reset)
 }
 
 pub(super) fn parse_google_payload(out: &mut Value, value: &Value) {
@@ -38,9 +39,19 @@ pub(super) fn parse_google_payload(out: &mut Value, value: &Value) {
         Vec::new()
     };
     let mut windows = Vec::new();
-    for group in groups {
+    for (i, group) in groups.into_iter().enumerate() {
+        let name = group["name"]
+            .as_str()
+            .or_else(|| group["display_name"].as_str())
+            .unwrap_or("");
+        let name = name.trim_end_matches(" models").trim_end_matches(" Models");
+        let prefix = if i > 0 && !name.is_empty() {
+            format!("{name} ")
+        } else {
+            String::new()
+        };
         for item in group["buckets"].as_array().into_iter().flatten() {
-            if let Some(w) = google_bucket_window(group, item) {
+            if let Some(w) = google_bucket_window(group, &prefix, item) {
                 windows.push(w);
             }
         }

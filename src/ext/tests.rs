@@ -59,6 +59,30 @@ fn an_extension_is_added_disabled_then_enabled_then_gone() {
 }
 
 #[test]
+fn an_extension_is_added_disabled_though_an_earlier_one_of_its_name_was_enabled() {
+    install("meter", json!({"kind": "quota"}), "echo '{}'");
+    std::fs::remove_dir_all(extensions_dir().join("meter")).unwrap();
+    ext(&[
+        "add",
+        source("meter", json!({"kind": "quota"}), "echo '{}'").to_str().unwrap(),
+    ])
+    .unwrap();
+    reload();
+    assert!(!is_enabled("meter"));
+}
+
+#[test]
+fn a_removal_that_failed_can_be_repeated() {
+    install("meter", json!({"kind": "quota"}), "echo '{}'");
+    let config = std::fs::read(extensions_config_path()).unwrap();
+    std::fs::write(extensions_config_path(), "{damaged").unwrap();
+    assert!(ext(&["remove", "meter"]).unwrap_err().contains("damaged"));
+    std::fs::write(extensions_config_path(), config).unwrap();
+    ext(&["remove", "meter"]).unwrap();
+    assert!(!extensions_dir().join("meter").exists());
+}
+
+#[test]
 fn an_extension_that_cannot_work_is_not_added() {
     let taken = source("claude", json!({"kind": "quota"}), "");
     assert!(ext(&["add", taken.to_str().unwrap()]).unwrap_err().contains("built-in"));
@@ -147,6 +171,21 @@ fn a_program_that_fails_does_not_tell_its_secret() {
     collect_external_quotas();
     let error = listed("meter")["last_error"].to_string();
     assert!(error.contains("[REDACTED]") && !error.contains("hunter2"), "{error}");
+}
+
+#[test]
+fn a_setting_is_taken_back_with_null() {
+    install("meter", configured(), "echo '{}'");
+    let set = |value: Value| {
+        let limit = BTreeMap::from([("limit".to_string(), value)]);
+        update_extension("meter", None, limit, BTreeMap::new()).unwrap();
+        let known = super::capabilities();
+        let all = known["extensions"].as_array().unwrap();
+        let meter = all.iter().find(|ext| ext["id"] == "meter").unwrap();
+        meter["config"]["limit"]["value"].clone()
+    };
+    assert_eq!(set(json!(5)), json!(5));
+    assert_eq!(set(Value::Null), Value::Null);
 }
 
 #[test]
@@ -282,4 +321,53 @@ fn a_quota_program_that_fails_once_keeps_what_it_told() {
     assert_eq!(first[0]["error"], Value::Null);
     assert_eq!(second[0]["error"], "usage unavailable");
     assert_eq!(second[0]["windows"], first[0]["windows"]);
+}
+
+#[test]
+fn a_broken_extension_can_be_turned_off() {
+    install("lost", json!({"kind": "quota"}), "echo '{}'");
+    std::fs::remove_file(extensions_dir().join("lost/run")).unwrap();
+    ext(&["enable", "lost"]).unwrap_err();
+    ext(&["disable", "lost"]).unwrap();
+    reload();
+    assert!(!is_enabled("lost"));
+    ext(&["disable", "never-there"]).unwrap_err();
+}
+
+#[test]
+fn an_error_stays_until_its_extension_changes_or_runs_again() {
+    install("meter", configured(), "exit 3");
+    install("other", json!({"kind": "quota"}), "echo '[]'");
+    collect_external_quotas();
+    assert!(listed("meter")["last_error"].is_string());
+    update_extension("other", Some(false), BTreeMap::new(), BTreeMap::new()).unwrap();
+    assert!(
+        listed("meter")["last_error"].is_string(),
+        "the change was to another one"
+    );
+    let limit = BTreeMap::from([("limit".to_string(), json!(5))]);
+    update_extension("meter", None, limit, BTreeMap::new()).unwrap();
+    assert_eq!(listed("meter")["last_error"], Value::Null);
+}
+
+#[test]
+fn only_a_change_of_what_tells_quotas_has_them_collected_again() {
+    install("meter", configured(), "echo '[]'");
+    install("robot", json!({"kind": "agent"}), "echo '{}'");
+    let sources = || lock(registry()).quota_sources();
+    let before = sources();
+    update_extension("robot", Some(false), BTreeMap::new(), BTreeMap::new()).unwrap();
+    assert!(sources() == before);
+    let limit = BTreeMap::from([("limit".to_string(), json!(5))]);
+    update_extension("meter", None, limit, BTreeMap::new()).unwrap();
+    assert!(sources() != before);
+}
+
+#[test]
+fn a_folder_that_is_not_named_like_its_extension_cannot_be_enabled() {
+    install("meter", json!({"kind": "quota"}), "echo '[]'");
+    std::fs::rename(extensions_dir().join("meter"), extensions_dir().join("renamed")).unwrap();
+    let refused = ext(&["enable", "renamed"]).unwrap_err();
+    assert!(refused.contains("extension.json says \"meter\""), "{refused}");
+    ext(&["list"]).unwrap();
 }

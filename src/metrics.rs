@@ -171,7 +171,11 @@ fn append_batch(path: &Path, samples: &[Sample]) -> std::io::Result<()> {
 
 fn cpu_percent(previous: Option<[u32; 4]>, now: Option<[u32; 4]>) -> Option<f32> {
     let (a, b) = (previous?, now?);
-    let d = |i: usize| u64::from(b[i].wrapping_sub(a[i]));
+    // The counters wrap around. A small step back is Linux correcting its time spent waiting.
+    let d = |i: usize| match b[i].wrapping_sub(a[i]) {
+        0x8000_0000.. => 0,
+        ticks => u64::from(ticks),
+    };
     let busy = d(0) + d(1) + d(3);
     let total = busy + d(2);
     (total > 0).then(|| (busy as f32 * 100.0 / total as f32).clamp(0.0, 100.0))
@@ -362,5 +366,13 @@ mod tests {
         touch();
         handle.join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_step_back_of_the_idle_time_does_not_hide_the_load() {
+        let load = cpu_percent(Some([1000, 0, 5000, 0]), Some([1800, 0, 4999, 0]));
+        assert_eq!(load, Some(100.0));
+        let wrapped = cpu_percent(Some([u32::MAX, 0, 0, 0]), Some([99, 0, 100, 0]));
+        assert_eq!(wrapped, Some(50.0));
     }
 }
