@@ -285,6 +285,8 @@
       alreadyNub: prevAxis === 'nub',
       getDir: () => (activeChars.get(pointerId) === entry ? entry.nubDir : null),
     });
+    // Drawn aside, but to no arrow: a miss, and no letter. A finger that rests is never quite still.
+    entry.cancelled = !res.engaged && Math.hypot(dx, dy) >= 8;
     if (!res.engaged) return;
     if (prevAxis !== 'nub') {
       clearTimeout(entry.holdTimer);

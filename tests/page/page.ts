@@ -102,12 +102,14 @@ export class Page {
     for (const label of keys) await this.hold(label, 0);
   }
 
-  /** Taps a key and lets go of it after `ms`. */
-  async hold(label: string, ms: number): Promise<void> {
+  /** Taps a key, holds it for `ms`, moves the finger by each of `moves` from there, and lets go. */
+  async hold(label: string, ms: number, ...moves: [number, number][]): Promise<void> {
     const key = await until(`the key ${label}`, () => this.key(label));
     const touch = { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch' };
     key.dispatchEvent(new PointerEvent('pointerdown', touch));
     if (ms) await pause(ms);
+    for (const [clientX, clientY] of moves)
+      key.dispatchEvent(new PointerEvent('pointermove', { ...touch, clientX, clientY }));
     key.dispatchEvent(new PointerEvent('pointerup', touch));
     flushSync();
   }
