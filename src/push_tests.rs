@@ -1,4 +1,5 @@
 use super::*;
+use crate::push_transition::transition_notification;
 
 fn snap(state: &str, pending: u64, bell: u64, preview: &str) -> PaneSnapshot {
     PaneSnapshot {
@@ -10,6 +11,8 @@ fn snap(state: &str, pending: u64, bell: u64, preview: &str) -> PaneSnapshot {
         is_shell: false,
         proj: "overlord".into(),
         preview: preview.into(),
+        state_at: None,
+        unseen: true,
     }
 }
 
@@ -23,6 +26,8 @@ fn shell_snap(bell: u64) -> PaneSnapshot {
         is_shell: true,
         proj: "overlord".into(),
         preview: String::new(),
+        state_at: None,
+        unseen: true,
     }
 }
 
@@ -205,24 +210,107 @@ fn silent_task_completion_is_seen_after_long_idle() {
     assert_eq!(poll_delay(true), Duration::from_secs(4));
 }
 
-#[test]
-fn stale_peer_reseeds_without_firing_phantom_transition() {
-    let mut watcher = WatcherState {
-        seeded: true,
-        ..WatcherState::default()
-    };
-    watcher.seen.insert("m2|%1".into(), snap("working", 0, 0, ""));
-    watcher.stale_peers.insert("m2".into());
+/// Somebody was at a dashboard until `LEFT`; times are in ms.
+const LEFT: u64 = 1_000_000;
 
-    let idle_item = json!({"pane": "%1", "agent": "claude", "state": "idle", "cwd": "/tmp/overlord"});
+fn item(state: &str, state_at: u64, unseen: bool) -> Value {
+    json!({"pane": "%1", "agent": "claude", "state": state, "state_at": state_at, "cwd": "/tmp/overlord", "unseen": unseen})
+}
+
+/// A look at a host, `after` ms since the dashboard was left, and what it sends.
+fn look(watcher: &mut WatcherState, after: u64, look: Look, item: Value) -> Vec<String> {
+    let now = LEFT + after;
+    let presence = (now, watcher.presence.active, watcher.presence.there);
+    let [active, there] = [presence.1, presence.2].map(|ms| if ms == 0 { LEFT } else { ms });
+    watcher.presence = Presence { now, active, there };
     let mut next = HashMap::new();
-    let notify = !watcher.stale_peers.remove("m2");
-    watcher.observe_host("m2", vec![idle_item], notify, &mut next);
+    watcher.observe_host("mac", &[item], look, &mut next);
     watcher.seen = next;
+    watcher.seeded = true;
+    watcher.outbox.drain(..).map(|m| m.title).collect()
+}
 
-    assert!(!notify);
-    assert!(watcher.dedup.turn_notified.is_empty());
-    assert_eq!(watcher.seen["m2|%1"].state, "idle");
+const FINISHED: &str = "mac · overlord finished";
+const NEEDS_YOU: &str = "mac · overlord needs you";
+
+#[test]
+fn what_happens_just_after_leaving_is_told_once_the_quiet_time_is_over() {
+    for (state, title) in [("needs_you", NEEDS_YOU), ("idle", FINISHED)] {
+        let mut w = WatcherState::default();
+        assert!(look(&mut w, 0, Look::Regular, item("working", 0, false)).is_empty());
+        for after in [4_000, 8_000] {
+            let stopped = item(state, LEFT + 3_000, true);
+            assert!(look(&mut w, after, Look::Regular, stopped).is_empty());
+            assert!(w.expecting(), "looked at again soon");
+        }
+        let stopped = || item(state, LEFT + 3_000, true);
+        assert_eq!(look(&mut w, 12_000, Look::Regular, stopped()), [title]);
+        assert!(look(&mut w, 16_000, Look::Regular, stopped()).is_empty(), "only once");
+    }
+}
+
+#[test]
+fn what_was_seen_answered_or_happened_before_leaving_is_not_told() {
+    let (early, at) = (LEFT - 2_000, LEFT + 3_000);
+    // When it asked, when somebody was last there, and how the pane is once it is quiet.
+    let cases = [
+        ("happened before", early, LEFT, item("needs_you", early, true)),
+        ("seen", at, LEFT, item("needs_you", at, false)),
+        ("answered", at, LEFT, item("working", LEFT + 9_000, false)),
+        ("came back", at, at + 1, item("needs_you", at, true)),
+    ];
+    for (why, asked, there, later) in cases {
+        let mut w = WatcherState::default();
+        look(&mut w, 0, Look::Regular, item("working", 0, false));
+        w.looked.insert("mac".into(), LEFT - 4_000);
+        assert!(look(&mut w, 4_000, Look::Regular, item("needs_you", asked, true)).is_empty());
+        w.presence.there = there;
+        assert!(look(&mut w, 12_000, Look::Regular, later).is_empty(), "{why}");
+        assert!(w.held.is_empty(), "{why}");
+    }
+}
+
+#[test]
+fn a_dashboard_that_only_seems_open_delays_a_push() {
+    let mut w = WatcherState::default();
+    look(&mut w, 0, Look::Regular, item("working", 0, false));
+    let stopped = || item("needs_you", LEFT + 3_000, true);
+    for after in (4_000..45_000).step_by(4_000) {
+        w.presence.active = LEFT + after;
+        assert!(look(&mut w, after, Look::Regular, stopped()).is_empty());
+    }
+    assert_eq!(look(&mut w, 60_000, Look::Regular, stopped()), [NEEDS_YOU]);
+}
+
+#[test]
+fn a_bell_nobody_was_told_of_does_not_silence_the_end_of_the_turn() {
+    let mut w = WatcherState::default();
+    let belled = |state: &str| {
+        let mut v = item(state, LEFT + 6_000, state == "idle");
+        v["bell"] = json!(1);
+        v
+    };
+    look(&mut w, 0, Look::Regular, item("working", 0, false));
+    assert!(look(&mut w, 4_000, Look::Regular, belled("working")).is_empty());
+    assert!(look(&mut w, 8_000, Look::Regular, belled("idle")).is_empty());
+    assert_eq!(look(&mut w, 12_000, Look::Regular, belled("idle")), [FINISHED]);
+}
+
+#[test]
+fn a_host_not_asked_for_a_while_tells_only_what_happened_after_leaving() {
+    // Also when the whole turn went by unseen: idle before, idle now.
+    for before in ["working", "idle"] {
+        let mut w = WatcherState::default();
+        look(&mut w, 0, Look::Regular, item(before, 1, false));
+        let stopped = || item("idle", LEFT + 5_000, true);
+        assert!(look(&mut w, 13_000, Look::AfterPause, stopped()).is_empty());
+        assert_eq!(look(&mut w, 17_000, Look::Regular, stopped()), [FINISHED], "{before}");
+    }
+    let mut w = WatcherState::default();
+    look(&mut w, 0, Look::Regular, item("working", 1, false));
+    let stopped = || item("idle", LEFT - 5_000, true);
+    assert!(look(&mut w, 13_000, Look::AfterPause, stopped()).is_empty());
+    assert!(look(&mut w, 17_000, Look::Regular, stopped()).is_empty());
 }
 
 fn subscription(endpoint: &str) -> Subscription {

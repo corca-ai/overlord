@@ -157,7 +157,7 @@ impl Http {
         let is_sandbox = path.starts_with("/view/") || path.starts_with("/ext/");
         if let Some(o) = allowed_origin {
             add_cors_headers(resp, o);
-        } else if is_sandbox {
+        } else if path.starts_with("/ext/") || (is_sandbox && super::files_api::readable_by_page(resp)) {
             add_header(resp, "Access-Control-Allow-Origin", "*");
         }
         if is_sandbox {

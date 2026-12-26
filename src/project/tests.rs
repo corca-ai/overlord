@@ -141,6 +141,43 @@ fn a_diff_covers_edited_new_and_just_committed_files() {
 }
 
 #[test]
+fn a_diff_is_a_plain_patch_whatever_the_user_has_configured() {
+    let dir = repo();
+    git(&dir, &["config", "color.ui", "always"]);
+    git(&dir, &["config", "diff.external", "echo replaced"]);
+    let diff = |path: &str, since| {
+        let found = git_diff(&dir, path, since, false).unwrap();
+        found["diff"].as_str().unwrap().to_string()
+    };
+    fs::write(dir.join("changed.rs"), "new\n").unwrap();
+    fs::write(dir.join("loose.rs"), "loose\n").unwrap();
+    assert!(diff("changed.rs", None).contains("\n-old\n+new\n"));
+    assert!(diff("loose.rs", None).contains("\n+loose\n"));
+    commit(&dir, "2026-02-01T00:00:00Z");
+    assert!(diff("changed.rs", Some(1_768_000_000_000)).contains("\n-old\n+new\n"));
+}
+
+/// Git locks the index to write it, and an agent's `git add` fails while it is locked.
+#[test]
+fn looking_at_changes_leaves_the_index_alone() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = repo();
+    // The same content with another time is what makes git want to refresh its index.
+    let touch = || {
+        let kept = fs::File::options().write(true).open(dir.join("kept.rs")).unwrap();
+        kept.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+    };
+    let index = || fs::metadata(dir.join(".git/index")).unwrap().ino();
+    let before = index();
+    touch();
+    assert_eq!(git_diff(&dir, "kept.rs", None, false).unwrap()["diff"], "");
+    assert_eq!(index(), before, "diff");
+    assert_eq!(changes(&git_status(&dir)), [""; 0]);
+    assert_eq!(index(), before, "status");
+}
+
+#[test]
 fn paths_outside_the_project_are_refused() {
     let dir = repo();
     for path in ["", "../x", "/etc/hosts", ".git/config", "a\0b", "."] {

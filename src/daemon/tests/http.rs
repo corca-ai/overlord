@@ -495,6 +495,31 @@ fn an_html_file_is_shown_only_with_the_token_and_without_the_dashboards_rights()
         policy.contains("sandbox") && !policy.contains("allow-same-origin"),
         "{policy}"
     );
+    assert!(policy.contains("connect-src 'none'"), "{policy}");
+}
+
+#[test]
+fn a_sandboxed_page_may_load_code_but_not_read_other_files() {
+    let daemon = Daemon::new();
+    let dir = crate::state_file("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let _shell = Shell::in_dir(&dir);
+    let token = &daemon.0.view_token;
+    for (name, readable) in [
+        ("app.js", true),
+        ("app.css", true),
+        ("data.json", false),
+        ("notes.md", false),
+        ("shot.png", false),
+        ("page.html", false),
+    ] {
+        std::fs::write(dir.join(name), "x").unwrap();
+        let url = format!("/view/{token}/0{}", dir.join(name).display());
+        let answer = daemon.get_with(&url, &[("Origin", "null")]);
+        assert_eq!(answer.status, 200, "{name}");
+        let allowed = answer.header("Access-Control-Allow-Origin");
+        assert_eq!(allowed, readable.then_some("*"), "{name}");
+    }
 }
 
 #[test]

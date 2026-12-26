@@ -27,6 +27,8 @@ fn run_git(dir: &Path, args: &[&str]) -> Option<(bool, String)> {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
+        // Looking must not lock the index: an agent's own `git add` would fail meanwhile.
+        .args(["--no-optional-locks", "-c", "diff.autoRefreshIndex=false"])
         // Names in a diff as they are, not with every non-ASCII byte escaped.
         .args(["-c", "core.quotePath=false"])
         .args(args)
@@ -34,6 +36,12 @@ fn run_git(dir: &Path, args: &[&str]) -> Option<(bool, String)> {
         .output()
         .ok()?;
     Some((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned()))
+}
+
+/// A plain patch, whatever the user has set up for their own terminal.
+fn run_diff(root: &Path, args: &[&str]) -> Option<String> {
+    let plain = ["diff", "--no-ext-diff", "--no-color"];
+    run_git(root, &[&plain, args].concat()).map(|(_, diff)| diff)
 }
 
 fn git_root(cwd: &Path) -> Option<PathBuf> {
@@ -204,15 +212,15 @@ fn committed_diff_since(root: &Path, rel_str: &str, since_ms: u64) -> Option<Str
         return None;
     }
     let range = format!("{base}..{head}");
-    let (_, diff) = run_git(root, &["diff", &range, "--", rel_str])?;
+    let diff = run_diff(root, &[&range, "--", rel_str])?;
     (!diff.is_empty()).then_some(diff)
 }
 
 fn uncommitted_diff(root: &Path, clean: &Path, rel_str: &str) -> String {
-    let diff = |args: &[&str]| run_git(root, args).map(|(_, s)| s).unwrap_or_default();
-    let tracked = diff(&["diff", "HEAD", "--", rel_str]);
+    let diff = |args: &[&str]| run_diff(root, args).unwrap_or_default();
+    let tracked = diff(&["HEAD", "--", rel_str]);
     if tracked.is_empty() && is_untracked_previewable(root, clean, rel_str) {
-        return diff(&["diff", "--no-index", "--", "/dev/null", rel_str]);
+        return diff(&["--no-index", "--", "/dev/null", rel_str]);
     }
     tracked
 }

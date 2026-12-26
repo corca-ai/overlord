@@ -5,6 +5,10 @@ import type { TranscribeOptions, TranscribeResult, VoiceTarget } from './voice';
 const TARGET_SAMPLE_RATE = 16000;
 const CHUNK_FLUSH_SAMPLES = 8000; // 0.5s at 16kHz
 const CHUNK_POLL_MS = 250;
+// A little longer than the daemon waits for the voice server (`src/daemon/voice.rs`), so that
+// speech it is still working on is not given up here.
+const CHUNK_LIMIT_MS = 22_000;
+const FINISH_LIMIT_MS = 47_000;
 
 export interface VoiceStreamCallbacks {
   onReady?: (host: string) => void;
@@ -126,6 +130,7 @@ class StreamRunner {
   private queuedSamples = 0;
   private inflight: Promise<void> | null = null;
   private closed = false;
+  private incomplete = false;
   private timer: ReturnType<typeof setInterval> | undefined;
   private capture: PcmCapture;
 
@@ -157,7 +162,12 @@ class StreamRunner {
     const pcmB64 = this.drainBase64();
     if (!pcmB64) return;
     const body = JSON.stringify({ stream_id: this.opened.streamId, pcm_s16le_base64: pcmB64 });
-    this.inflight = api(this.opened.target.url, '/api/transcribe/chunk', { method: 'POST', headers, body })
+    this.inflight = api(
+      this.opened.target.url,
+      '/api/transcribe/chunk',
+      { method: 'POST', headers, body },
+      CHUNK_LIMIT_MS,
+    )
       .then((raw) => {
         if (this.closed) return;
         const res = record(raw);
@@ -166,6 +176,8 @@ class StreamRunner {
         this.callbacks.onPartial(text, stable);
       })
       .catch((e: unknown) => {
+        // Not sent again: the server may have heard it, and would then write it twice.
+        this.incomplete = true;
         if (!this.closed) this.callbacks.onError?.(`${this.opened.target.name}: ${errorMessage(e)}`);
       })
       .finally(() => {
@@ -180,9 +192,11 @@ class StreamRunner {
     if (this.inflight) await this.inflight;
     const started = Date.now();
     const body = JSON.stringify({ stream_id: this.opened.streamId, pcm_s16le_base64: this.drainBase64() });
-    const res = record(await api(this.opened.target.url, '/api/transcribe/finish', { method: 'POST', headers, body }));
+    const res = record(
+      await api(this.opened.target.url, '/api/transcribe/finish', { method: 'POST', headers, body }, FINISH_LIMIT_MS),
+    );
     const text = typeof res['text'] === 'string' ? res['text'].trim() : '';
-    return { text, host: this.opened.target.name, elapsedMs: Date.now() - started };
+    return { text, host: this.opened.target.name, elapsedMs: Date.now() - started, incomplete: this.incomplete };
   }
 
   cancel(): void {

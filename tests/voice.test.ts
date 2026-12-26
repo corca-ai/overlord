@@ -8,7 +8,13 @@ import {
   pickVoiceTargets,
   type VoiceHostInfo,
 } from '../web/src/voice';
-import { concatInt16, downsampleTo16k, int16ToBase64, mergeStreamText } from '../web/src/voice-stream';
+import {
+  concatInt16,
+  downsampleTo16k,
+  int16ToBase64,
+  mergeStreamText,
+  startVoiceStream,
+} from '../web/src/voice-stream';
 import type { Session } from '../web/src/protocol';
 
 const HOSTS: readonly VoiceHostInfo[] = [
@@ -97,4 +103,94 @@ test('downsampleTo16k, concatInt16, int16ToBase64, and mergeStreamText handle PC
   assert.equal(mergeStreamText('기존 텍스트', '추가'), '기존 텍스트 추가');
   assert.equal(mergeStreamText('기존 ', '추가'), '기존 추가');
   assert.equal(mergeStreamText('기존', ''), '기존');
+});
+
+/** A microphone that says what it is told, and a voice server that answers with `reply`. */
+function fakeVoice(reply: (path: string) => Response | Promise<Response>) {
+  const processor = { onaudioprocess: null as ((ev: unknown) => void) | null, connect() {}, disconnect() {} };
+  const node = { connect() {}, disconnect() {}, gain: { value: 1 } };
+  class FakeAudioContext {
+    state = 'running';
+    sampleRate = 16000;
+    destination = node;
+    createMediaStreamSource = () => node;
+    createScriptProcessor = () => processor;
+    createGain = () => node;
+    close = () => Promise.resolve();
+  }
+  const mediaDevices = { getUserMedia: () => Promise.resolve({ getTracks: () => [] }) };
+  Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices }, configurable: true });
+  Object.assign(globalThis, {
+    AudioContext: FakeAudioContext,
+    fetch: (url: string) => Promise.resolve(reply(new URL(url).pathname.replace('/api/transcribe/', ''))),
+  });
+  return {
+    say: (samples: number) => {
+      processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(samples) } });
+    },
+  };
+}
+
+const HOST = [{ name: 'host-a', url: 'https://host-a.example' }];
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
+
+test('speech that did not reach the server is admitted, at once and with the final text', async (t) => {
+  const real = { fetch: globalThis.fetch, navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator') };
+  t.after(() => {
+    globalThis.fetch = real.fetch;
+    if (real.navigator) Object.defineProperty(globalThis, 'navigator', real.navigator);
+  });
+  for (const failing of [false, true]) {
+    const voice = fakeVoice((path) => {
+      if (path === 'start') return json({ stream_id: 's' });
+      if (path === 'chunk') return failing ? json({ error: 'busy' }, 502) : json({ text: 'hi' });
+      return json({ text: 'hi there' });
+    });
+    const errors: string[] = [];
+    const callbacks = { onPartial: () => {}, onError: (message: string) => errors.push(message) };
+    const stream = await startVoiceStream(HOST, { language: '', context: '' }, callbacks);
+    voice.say(8000);
+    await new Promise((done) => setTimeout(done, 20));
+    assert.equal(errors.length, failing ? 1 : 0);
+    const result = await stream.finish();
+    assert.deepEqual([result.text, result.incomplete], ['hi there', failing]);
+  }
+});
+
+test('the browser waits for the voice server as long as the daemon does', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const waiting: string[] = [];
+  const voice = fakeVoice((path) => {
+    if (path === 'start') return json({ stream_id: 's' });
+    waiting.push(path);
+    return new Promise(() => {});
+  });
+  const real = globalThis.fetch;
+  globalThis.fetch = ((url: string, init?: RequestInit) =>
+    Promise.race([
+      real(url),
+      new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))),
+    ])) as typeof fetch;
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  const stream = await startVoiceStream(HOST, { language: '', context: '' }, { onPartial: () => {} });
+  voice.say(8000);
+  let failure = '';
+  const finished = stream.finish().catch((e: unknown) => {
+    failure = String(e);
+  });
+  await settle();
+  t.mock.timers.tick(20_000);
+  await settle();
+  assert.deepEqual(waiting, ['chunk'], 'the daemon may still answer');
+  t.mock.timers.tick(2_000);
+  await settle();
+  assert.deepEqual(waiting, ['chunk', 'finish']);
+  t.mock.timers.tick(45_000);
+  await settle();
+  assert.equal(failure, '');
+  t.mock.timers.tick(2_000);
+  await finished;
+  assert.match(failure, /timeout/);
 });

@@ -205,6 +205,7 @@
       const merged = mergeStreamText(streamPrefix, res.text);
       applyEdit(merged, merged.length, true);
       status = `${res.host} · ${(res.elapsedMs / 1000).toFixed(2)}s`;
+      if (res.incomplete) error = 'Some speech may be missing: check the text';
     } catch (e: unknown) {
       if (!destroyed) {
         error = errorMessage(e);
@@ -257,6 +258,7 @@
         <span class="voice-label">
           {activeHost ? `Live (${activeHost}) ${formatDuration(seconds)}` : `Connecting… ${formatDuration(seconds)}`}
         </span>
+        {#if error}<span class="voice-err" role="alert">{error}</span>{/if}
       {:else if phase === 'finalizing'}
         <span class="voice-label">{status || 'Finalizing…'}</span>
       {:else if error}
