@@ -1,5 +1,5 @@
 #!/bin/sh
-# Reproduce the pinned, unmodified upstream bundle. npm is needed only for this
+# Reproduce the pinned upstream bundle, with its inlined WASM taken out into a file. npm is needed only for this
 # maintenance task, never to build or run overlord. Update the routes/imports
 # and integrity together when deliberately upgrading ghostty-web.
 set -eu
@@ -14,6 +14,13 @@ node -e 'const fs=require("fs"),crypto=require("crypto"); const sum="sha512-"+cr
 (cd "$TMP" && tar xzf "ghostty-web-$V.tgz")
 mkdir -p "$DEST"
 cp "$TMP/package/dist/"__vite-browser-external-*.js "$TMP/package/LICENSE" "$DEST/"
-# WASM is already inlined in this upstream JS; no separate .wasm download.
-gzip -9 -n -c "$TMP/package/dist/ghostty-web.js" > "$DEST/ghostty-web.js.gz"
+# Upstream inlines the WASM as base64. As a file of its own it is smaller, and the browser
+# compiles it while it arrives.
+node -e 'const fs=require("fs"),zlib=require("zlib"),[from,to,url]=process.argv.slice(1);
+const parts=fs.readFileSync(from,"utf8").split(/data:application\/wasm;base64,([A-Za-z0-9+\/=]+)/);
+if(parts.length!==3) throw Error("expected one inlined WASM");
+fs.writeFileSync(to+"/ghostty-web.js",parts[0]+url+parts[2]);
+fs.writeFileSync(to+"/ghostty-vt.wasm",Buffer.from(parts[1],"base64"));' \
+  "$TMP/package/dist/ghostty-web.js" "$TMP" "/vendor/ghostty-web-$V/ghostty-vt.wasm"
+for f in ghostty-web.js ghostty-vt.wasm; do gzip -9 -n -c "$TMP/$f" > "$DEST/$f.gz"; done
 ls -la "$DEST"

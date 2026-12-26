@@ -20,7 +20,8 @@ async function createMathRenderer(): Promise<MathRenderer> {
   RegisterHTMLHandler(adaptor);
   const safePackages = AllPackages.filter((p) => p !== 'html' && p !== 'require' && p !== 'action');
   const doc = mathjax.document('', {
-    InputJax: new TeX({ packages: safePackages }),
+    // One document serves every formula, and the same one is drawn anew each time it is opened.
+    InputJax: new TeX({ packages: safePackages, ignoreDuplicateLabels: true }),
     OutputJax: new SVG({ fontCache: 'none' }),
   });
   return {
@@ -54,8 +55,19 @@ function sanitizeSvg(root: Element): void {
   }
 }
 
+let turn: Promise<void> = Promise.resolve();
+let busySince = 0;
+/** Lets the page answer between formulas once they have taken this long. */
+const SLICE_MS = 12;
+const breathe = async (): Promise<void> => {
+  if (performance.now() - busySince < SLICE_MS) return;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  busySince = performance.now();
+};
+
 export async function renderMathSvg(tex: string, display: boolean): Promise<string> {
   const renderer = await loadMathRenderer();
+  await (turn = turn.then(breathe));
   return renderer.texToSvg(tex, display);
 }
 

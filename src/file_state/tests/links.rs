@@ -238,3 +238,16 @@ fn extracts_codex_web_run_and_view_image_links() {
         vec![link("file", "/tmp/chart.png")]
     );
 }
+
+#[test]
+fn long_text_full_of_links_is_read_once() {
+    let many = "see https://example.com/a and https://example.com/b, ".repeat(5000);
+    let began = std::time::Instant::now();
+    assert!(!extract_from_text(&many).is_empty());
+    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+    let mixed = extract_from_text("the http word, then http://a.example/x and https://b.example/y");
+    assert_eq!(
+        mixed,
+        vec![link("url", "http://a.example/x"), link("url", "https://b.example/y")]
+    );
+}

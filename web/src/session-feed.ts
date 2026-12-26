@@ -7,6 +7,8 @@ interface Options {
   every: () => number;
   /** Whether a person is at this page, whom the host need not call by Web Push. */
   active: () => boolean;
+  /** How long ago that person last did something here, in milliseconds. */
+  idle: () => number;
   onSessions: (data: Sessions) => void;
   /** The host has answered, though it has nothing new. */
   onAlive: () => void;
@@ -42,7 +44,9 @@ export class SessionFeed {
   open(): void {
     const state = this.state();
     this.told(state);
-    const source = new EventSource(`${this.on.url}/api/sessions/live?viewer=${this.viewer}&${state}`);
+    const source = new EventSource(
+      `${this.on.url}/api/sessions/live?viewer=${this.viewer}&${state}&idle=${this.on.idle()}`,
+    );
     this.source = source;
     source.addEventListener('sessions', (event: MessageEvent<string>) => {
       if (this.source === source) this.receive(event.data);
@@ -86,7 +90,7 @@ export class SessionFeed {
       state = this.state();
     this.told(state);
     try {
-      await api(this.on.url, `/api/sessions/keep?viewer=${this.viewer}&${state}`);
+      await api(this.on.url, `/api/sessions/keep?viewer=${this.viewer}&${state}&idle=${this.on.idle()}`);
     } catch {
       if (this.source === source) this.end();
       return;

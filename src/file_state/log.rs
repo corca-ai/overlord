@@ -1,4 +1,5 @@
 use super::activity::{ActivityUpdate, extract_activity, is_generic_activity};
+use super::earlier::{is_bloat_record, previous_context};
 use super::links::{MAX_TRACKED_LINKS, extract_from_event_tools, extract_from_text, push_recent};
 use super::parse::{
     assistant_raw_text, assistant_response, is_assistant_turn_stop, is_interrupt, is_local_input, timestamp,
@@ -9,7 +10,6 @@ use super::{CHUNK, LIVE_RECORD, MAX_RECORD, RECOVER, RecentLink, State, TAIL, Ta
 use crate::fs_util::{FileStat, LineFramer};
 use crate::procs::Agent;
 use serde_json::Value;
-use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -70,6 +70,18 @@ impl Log {
         }
     }
 
+    /// Pi tries again by itself after an error, within the same turn.
+    fn reopen_retried_turn(&mut self, v: &Value) {
+        let agents = matches!(v["message"]["role"].as_str(), Some("assistant" | "toolResult"));
+        if !self.last_stop_error || v["type"] != "message" || !agents {
+            return;
+        }
+        self.last_stop_error = false;
+        if let Some(task) = &mut self.task {
+            task.finished_at = None;
+        }
+    }
+
     fn handle_turn_end(&mut self, v: &Value, at: Option<u64>) {
         if v["isSidechain"] == true {
             return;
@@ -87,6 +99,7 @@ impl Log {
             }
             return;
         }
+        self.reopen_retried_turn(v);
         if is_assistant_turn_stop(v) || is_interrupt(v) {
             self.activity = None;
             self.last_stop_error =
@@ -331,6 +344,16 @@ impl Log {
         Ok(())
     }
 
+    /// A sub-agent of Codex, whose rollout its server holds open too. It is never shown.
+    pub(super) fn is_subagent(&self) -> bool {
+        self.agent == Some(Agent::Codex) && !self.user
+    }
+
+    fn is_replaced(&self, stat: FileStat) -> bool {
+        let rewritten = stat.len == self.offset && stat.modified != self.modified;
+        self.inode != stat.inode || stat.len < self.offset || rewritten
+    }
+
     fn is_unchanged(&self, stat: FileStat) -> bool {
         self.inode != 0 && self.inode == stat.inode && stat.len == self.offset && stat.modified == self.modified
     }
@@ -358,17 +381,20 @@ impl Log {
         }
         let mut f = File::open(path)?;
         let stat = FileStat::from_metadata(&f.metadata()?);
-        if self.inode != stat.inode
-            || stat.len < self.offset
-            || (stat.len == self.offset && stat.modified != self.modified)
-        {
+        if self.is_replaced(stat) {
             *self = Self::default();
         }
         let initial = self.inode == 0;
         let mut search_earlier = initial;
         if initial {
             self.init_from_file(&mut f, stat.inode, stat.len)?;
-        } else if stat.len.saturating_sub(self.offset) > RECOVER {
+        }
+        if self.is_subagent() {
+            self.framer.clear();
+            (self.offset, self.modified) = (stat.len, stat.modified);
+            return Ok(());
+        }
+        if !initial && stat.len.saturating_sub(self.offset) > RECOVER {
             self.reset_stale_tail(stat.len);
             search_earlier = true;
         }
@@ -382,146 +408,9 @@ impl Log {
     }
 }
 
-struct ContextNeeds {
-    have_request: bool,
-    have_start: bool,
-    have_response: bool,
-}
-
-impl ContextNeeds {
-    fn done(&self) -> bool {
-        self.have_request && self.have_start && self.have_response
-    }
-}
-
 /// The record that closes a Claude turn. A thinking block is written as a record of its
 /// own, with the stop reason of the answer that follows it.
 pub(super) fn is_final_answer(v: &Value) -> bool {
     let answered = |blocks: &Vec<Value>| blocks.iter().any(|b| b["type"] != "thinking");
     is_assistant_turn_stop(v) && v["message"]["content"].as_array().is_none_or(answered)
-}
-
-fn is_codex_lifecycle(v: &Value) -> bool {
-    v["type"] == "event_msg"
-        && matches!(
-            v["payload"]["type"].as_str(),
-            Some("task_started" | "task_complete" | "turn_aborted")
-        )
-}
-
-fn is_claude_or_pi_end(v: &Value) -> bool {
-    if v["isSidechain"] == true && v["type"] != "message" {
-        return false;
-    }
-    is_assistant_turn_stop(v) || (v["type"] == "system" && v["subtype"] == "turn_duration") || is_interrupt(v)
-}
-
-fn is_bloat_record(line: &[u8]) -> bool {
-    const NEEDLE: &[u8] = b"\"type\":";
-    let head = &line[..line.len().min(256)];
-    let Some(pos) = head.windows(NEEDLE.len()).position(|w| w == NEEDLE) else {
-        return false;
-    };
-    let mut rest = &head[pos + NEEDLE.len()..];
-    while rest.first().is_some_and(u8::is_ascii_whitespace) {
-        rest = &rest[1..];
-    }
-    let Some(rest) = rest.strip_prefix(b"\"") else {
-        return false;
-    };
-    let Some(end) = rest.iter().position(|&b| b == b'"') else {
-        return false;
-    };
-    matches!(
-        &rest[..end],
-        b"api-request"
-            | b"api-request-blob"
-            | b"api-request-route"
-            | b"api-request-shape"
-            | b"data-flow-records"
-            | b"attachment"
-            | b"file-history-snapshot"
-            | b"file-history-delta"
-            | b"token_usage_record"
-            | b"world_state"
-    )
-}
-
-fn inspect_context_line(line: &[u8], needs: &mut ContextNeeds, found: &mut Vec<Vec<u8>>) {
-    if is_bloat_record(line) {
-        return;
-    }
-    let Ok(v) = serde_json::from_slice::<Value>(line) else {
-        return;
-    };
-    let request = user_request(&v).is_some();
-    let response = assistant_response(&v).is_some();
-    let timed = v["timestamp"].as_str().and_then(timestamp).is_some() || v["timestamp"].as_u64().is_some();
-    let codex = is_codex_lifecycle(&v);
-    if request || response || (timed && (codex || is_claude_or_pi_end(&v))) {
-        found.push(line.to_vec());
-    }
-    needs.have_request |= request;
-    needs.have_response |= response;
-    needs.have_start |= timed
-        && ((v["payload"]["type"] == "task_started" && codex)
-            || (request && matches!(v["type"].as_str(), Some("user" | "message")) && !is_local_input(&v)));
-}
-
-fn scan_window(
-    bytes: &[u8],
-    start: u64,
-    seen: &mut HashSet<u64>,
-    needs: &mut ContextNeeds,
-    found: &mut Vec<Vec<u8>>,
-) -> bool {
-    let mut lines = Vec::new();
-    let mut offset = start;
-    for line in bytes.split_inclusive(|b| *b == b'\n') {
-        lines.push((offset, line));
-        offset += line.len() as u64;
-    }
-    for (i, (offset, line)) in lines.iter().enumerate().rev() {
-        if (i == 0 && start > 0) || line.last() != Some(&b'\n') || line.len() > MAX_RECORD || !seen.insert(*offset) {
-            continue;
-        }
-        inspect_context_line(line, needs, found);
-        if needs.done() {
-            return true;
-        }
-    }
-    false
-}
-
-// Reverse search with overlapping windows for a transcript first seen mid-turn,
-// bounded even for huge transcripts.
-fn previous_context(
-    f: &mut File,
-    len: u64,
-    have_request: bool,
-    have_start: bool,
-    have_response: bool,
-) -> std::io::Result<Vec<Vec<u8>>> {
-    let floor = len.saturating_sub(RECOVER);
-    let mut end = len.saturating_sub(TAIL).saturating_add(MAX_RECORD as u64).min(len);
-    let mut found = Vec::new();
-    let mut seen = HashSet::new();
-    let mut needs = ContextNeeds {
-        have_request,
-        have_start,
-        have_response,
-    };
-    if needs.done() {
-        return Ok(found);
-    }
-    loop {
-        let start = end.saturating_sub(TAIL).max(floor);
-        f.seek(SeekFrom::Start(start))?;
-        let mut bytes = Vec::with_capacity((end - start) as usize);
-        (&mut *f).take(end - start).read_to_end(&mut bytes)?;
-        if scan_window(&bytes, start, &mut seen, &mut needs, &mut found) || start == floor {
-            return Ok(found);
-        }
-        end = start + MAX_RECORD as u64;
-    }
 }

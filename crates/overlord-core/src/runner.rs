@@ -7,7 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const DEFAULT_MAX_STDOUT: usize = 256 * 1024;
 const POLL_STEP: Duration = Duration::from_millis(15);
@@ -46,20 +46,22 @@ struct BoundedDrain {
     done: mpsc::Receiver<Result<(), String>>,
 }
 
-fn drain_pipe(mut reader: impl Read, sink: &Mutex<Vec<u8>>, max_bytes: usize) -> Result<(), String> {
+/// Reads the pipe to its end. More than `max_bytes` is an error, or left out with `cut`.
+fn drain_pipe(mut reader: impl Read, sink: &Mutex<Vec<u8>>, max_bytes: usize, cut: bool) -> Result<(), String> {
     let mut chunk = [0u8; 8192];
     let mut total = 0usize;
     loop {
         match reader.read(&mut chunk) {
             Ok(0) => return Ok(()),
             Ok(n) => {
+                let room = max_bytes.saturating_sub(total).min(n);
                 total += n;
-                if total > max_bytes {
+                if total > max_bytes && !cut {
                     return Err(format!("stdout exceeded {max_bytes} bytes"));
                 }
                 sink.lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .extend_from_slice(&chunk[..n]);
+                    .extend_from_slice(&chunk[..room]);
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err(format!("read stdout: {e}")),
@@ -68,7 +70,7 @@ fn drain_pipe(mut reader: impl Read, sink: &Mutex<Vec<u8>>, max_bytes: usize) ->
 }
 
 impl BoundedDrain {
-    fn start(reader: impl Read + Send + 'static, max_bytes: usize) -> Self {
+    fn start(reader: impl Read + Send + 'static, max_bytes: usize, cut: bool) -> Self {
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let (tx, done) = mpsc::channel();
         let sink = Arc::clone(&bytes);
@@ -76,7 +78,7 @@ impl BoundedDrain {
             .name("ext-drain".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                let _ = tx.send(drain_pipe(reader, &sink, max_bytes));
+                let _ = tx.send(drain_pipe(reader, &sink, max_bytes, cut));
             });
         Self { bytes, done }
     }
@@ -114,8 +116,10 @@ pub fn run_cli(
     max_bytes: usize,
 ) -> Result<Value, String> {
     let input = serde_json::to_vec(stdin_json).map_err(|e| format!("encode stdin: {e}"))?;
+    let path = std::env::join_paths(crate::manifest::program_dirs()).map_err(|e| format!("PATH: {e}"))?;
     let mut child = Command::new("/bin/sh")
         .args(["-c", command])
+        .env("PATH", path)
         .current_dir(ext_dir)
         .process_group(0)
         .stdin(Stdio::piped())
@@ -125,8 +129,8 @@ pub fn run_cli(
         .map_err(|e| format!("spawn failed: {e}"))?;
     let stdout = child.stdout.take().ok_or_else(|| "missing stdout".to_string())?;
     let stderr = child.stderr.take().ok_or_else(|| "missing stderr".to_string())?;
-    let out_drain = BoundedDrain::start(stdout, max_bytes);
-    let err_drain = BoundedDrain::start(stderr, 4096);
+    let out_drain = BoundedDrain::start(stdout, max_bytes, false);
+    let err_drain = BoundedDrain::start(stderr, 4096, true);
     spawn_stdin_writer(child.stdin.take(), input);
     let status = wait_with_timeout(&mut child, Duration::from_millis(timeout_ms))?;
     let out_bytes = out_drain.collect(&mut child)?;
@@ -156,8 +160,15 @@ fn read_bounded(reader: impl Read, max_bytes: usize) -> Result<Vec<u8>, String> 
 const FILE_DROP_MAX_AGE: Duration = Duration::from_secs(300);
 
 /// Reads an atomic file-drop agent observation from `<state_dir>/<ext_id>/<pane>.json`.
-/// Rejects symlinks/FIFOs and drops stale files older than `FILE_DROP_MAX_AGE`.
-pub fn read_file_drop(state_dir: &Path, ext_id: &str, pane: &str) -> Option<Observation> {
+/// Rejects symlinks/FIFOs, and a file older than `born`, which is about an earlier program of
+/// the pane. Without `born` nobody knows whether the program still runs, so only a file of the
+/// last `FILE_DROP_MAX_AGE` counts. Also tells when it was written, in Unix milliseconds.
+pub fn read_file_drop(
+    state_dir: &Path,
+    ext_id: &str,
+    pane: &str,
+    born: Option<SystemTime>,
+) -> Option<(Observation, u64)> {
     if !crate::manifest::is_valid_id(ext_id) {
         return None;
     }
@@ -170,15 +181,14 @@ pub fn read_file_drop(state_dir: &Path, ext_id: &str, pane: &str) -> Option<Obse
     if !meta.file_type().is_file() {
         return None;
     }
-    if meta
-        .modified()
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age > FILE_DROP_MAX_AGE)
-    {
+    let written = meta.modified().ok()?;
+    let oldest = born.or_else(|| SystemTime::now().checked_sub(FILE_DROP_MAX_AGE));
+    if oldest.is_some_and(|oldest| written < oldest) {
         return None;
     }
     let file = std::fs::File::open(&path).ok()?;
     let bytes = read_bounded(file, 64 * 1024).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let seen = serde_json::from_slice(&bytes).ok()?;
+    let written = written.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    Some((seen, u64::try_from(written.as_millis()).ok()?))
 }

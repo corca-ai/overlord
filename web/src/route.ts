@@ -1,3 +1,5 @@
+import { record } from './protocol';
+
 export interface TerminalRoute {
   host: string;
   pane: string;
@@ -83,11 +85,36 @@ export function parseDrawerQuery(search: string): DrawerRoute | null {
   return since ? { tab, dir, diff, since } : { tab, dir, diff };
 }
 
+/** How many pages of this one lie behind the present entry; the browser itself does not tell. */
+const depth = (): number => {
+  const held = record(globalThis.history?.state ?? {})['depth'];
+  return typeof held === 'number' ? held : 0;
+};
+let lastDepth = depth();
+function enter(url: string, state: Record<string, unknown>, replace: boolean): void {
+  lastDepth = depth() + (replace ? 0 : 1);
+  const kept = { ...state, depth: lastDepth };
+  if (replace) history.replaceState(kept, '', url);
+  else history.pushState(kept, '', url);
+}
+
 /** Pushes or replaces browser history when the URL actually changes. */
 export function syncHistory(url: string, state: Record<string, unknown>, replace = false): void {
-  if (location.pathname + location.search === url) return;
-  if (replace) history.replaceState(state, '', url);
-  else history.pushState(state, '', url);
+  if (location.pathname + location.search !== url) enter(url, state, replace);
+}
+
+/** Lays the list under the page of a terminal that was opened by its address, for Back to lead to. */
+export function layListUnder(state: Record<string, unknown>): void {
+  const url = location.pathname + location.search;
+  enter('/', { list: true }, true);
+  enter(url, state, false);
+}
+
+/** After the browser moved in the history: whether it went back. */
+export function wentBack(): boolean {
+  const before = lastDepth;
+  lastDepth = depth();
+  return lastDepth < before;
 }
 
 /** Parses `/f/<host>` into the host name: the page of a file that belongs to no terminal,

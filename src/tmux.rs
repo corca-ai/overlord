@@ -345,13 +345,11 @@ fn prefix_args<'a>(pane: &'a str, cmd: &str) -> Option<Vec<&'a str>> {
     Some(match cmd {
         "%" => vec!["split-window", "-h", "-t", pane, "-c", "#{pane_current_path}"],
         "\"" => vec!["split-window", "-v", "-t", pane, "-c", "#{pane_current_path}"],
-        "c" => vec!["new-window", "-a", "-t", pane, "-c", "#{pane_current_path}"],
         "z" => vec!["resize-pane", "-Z", "-t", pane],
         "x" => vec!["kill-pane", "-t", pane],
         "[" => vec!["copy-mode", "-t", pane],
         "n" => vec!["next-window", "-t", pane],
         "p" => vec!["previous-window", "-t", pane],
-        "!" => vec!["break-pane", "-t", pane],
         "Up" => vec!["select-pane", "-t", pane, "-U"],
         "Down" => vec!["select-pane", "-t", pane, "-D"],
         "Left" => vec!["select-pane", "-t", pane, "-L"],
@@ -372,15 +370,42 @@ fn select_next_pane(pane: &str) -> Result<(), String> {
     run(&["select-pane", "-t", target]).map(|_| ())
 }
 
+/// The commands about the pane's window, which has to be named as such.
+fn run_window_command(pane: &str, cmd: &str) -> Result<(), String> {
+    let place = run(&[
+        "display-message",
+        "-p",
+        "-t",
+        pane,
+        "#{session_id}: #{window_id} #{pane_id}",
+    ])?;
+    let mut place = place.split_whitespace();
+    let (session, window, found) = (place.next(), place.next(), place.next());
+    let (Some(session), Some(window), true) = (session, window, found == Some(pane)) else {
+        return Err("unknown pane".into());
+    };
+    match cmd {
+        "c" => run(&["new-window", "-a", "-t", window, "-c", "#{pane_current_path}"]),
+        _ => run(&["break-pane", "-s", pane, "-t", session]),
+    }
+    .map(|_| ())
+}
+
 /// Runs a standard tmux `Ctrl+B` prefix command against `pane`, returning `None`
 /// for keys that are not recognized tmux commands.
 pub fn run_prefix_command(pane: &str, cmd: &str) -> Option<Result<(), String>> {
     if cmd == "o" {
         return Some(select_next_pane(pane));
     }
+    if matches!(cmd, "c" | "!") {
+        return Some(run_window_command(pane, cmd));
+    }
     let args = prefix_args(pane, cmd)?;
     Some(run(&args).map(|_| ()))
 }
+
+#[cfg(test)]
+mod prefix_tests;
 
 #[cfg(test)]
 mod tests {

@@ -131,7 +131,7 @@ impl Control {
         // server tick — cursor/size metadata and screen text always describe the same frame.
         writeln!(
             self.input,
-            "display-message -p -t {pane} '{}' ; capture-pane -p -e -N -t {pane}",
+            "display-message -p -t {pane} '#{{session_id}}|#{{||:#{{window_linked}},#{{session_grouped}}}}|{}' ; capture-pane -p -e -N -t {pane}",
             tmux::SCREEN_FORMAT
         )?;
         self.input.flush()
@@ -277,4 +277,6 @@ pub(super) fn dirty_event(line: &str, pane: &str) -> bool {
         || line.starts_with("%window-pane-changed ")
         || line.starts_with("%pane-mode-changed ")
         || line.starts_with("%window-close ")
+        // All that tells of a window that went to another session.
+        || line.starts_with("%unlinked-window-close ")
 }

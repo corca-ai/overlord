@@ -16,10 +16,14 @@ pub(super) fn stop_fingerprint(s: &Session) -> Option<String> {
     if !stopped {
         return (state == "running" && s.bell > 0).then(|| format!("bell|running|{}", s.bell));
     }
-    let source = s.state.as_ref().map_or("", |x| x.source);
+    // The end of a Claude Code turn is told by its transcript, and later by its status too.
+    let source = match s.state.as_ref().map_or("", |x| x.source) {
+        "claude_turn_ended" => "claude_session",
+        source => source,
+    };
     // These synthesize `since` in memory (reset on restart or title resize), so exclude it
     // from the fingerprint to prevent false unseen re-triggers.
-    let since = if matches!(source, "codex_title" | "codex_server") {
+    let since = if matches!(source, "codex_title" | "codex_server") || (source, state) == ("claude_session", "idle") {
         0
     } else {
         s.state.as_ref().map_or(0, |x| x.since)
@@ -57,6 +61,10 @@ pub(super) fn save_seen(seen: &Mutex<HashMap<String, String>>) {
 
 /// Clears `seen` entries for panes that disappeared or resumed working so their next stop is unseen.
 pub(super) fn sync_seen(seen: &mut HashMap<String, String>, sessions: &[Session]) -> bool {
+    // Without any pane tmux has ended, or it did not answer, which must not make all unread.
+    if sessions.is_empty() {
+        return false;
+    }
     let stopped_ids: HashSet<&str> = sessions
         .iter()
         .filter(|s| stop_fingerprint(s).is_some())

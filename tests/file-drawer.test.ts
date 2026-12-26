@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diffLineClass, parentDir, parseFileEntries, parseGitFiles, pathParts } from '../web/src/file-drawer';
+import { diffRuns, parentDir, parseFileEntries, parseGitFiles, pathParts } from '../web/src/file-drawer';
 import { drawerMemory, resumeRoute } from '../web/src/drawer-memory';
 
 test('parseGitFiles handles non-arrays, defaults, and valid records', () => {
@@ -42,14 +42,19 @@ test('parentDir returns parent path or empty string at root', () => {
   assert.equal(parentDir('a/b/c'), 'a/b');
 });
 
-test('diffLineClass classifies hunk, meta, add, del, and context lines', () => {
-  assert.equal(diffLineClass('@@ -1,3 +1,4 @@'), 'hunk');
-  assert.equal(diffLineClass('+++ b/file.ts'), 'meta');
-  assert.equal(diffLineClass('--- a/file.ts'), 'meta');
-  assert.equal(diffLineClass('+added line'), 'add');
-  assert.equal(diffLineClass('-removed line'), 'del');
-  assert.equal(diffLineClass(' unchanged'), '');
-  assert.equal(diffLineClass(''), '');
+test('a diff is coloured by what each line is, in runs a browser lays out one by one', () => {
+  const diff =
+    '--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,3 @@\n--- old note\n+++i;\n-gone\n+new\n same\n\ndiff --git a/b b/b\n--- a/b';
+  assert.deepEqual(
+    diffRuns(diff).map((run) => run.map((l) => l.kind)),
+    [['meta', 'meta', 'hunk', 'del', 'add', 'del', 'add', '', '', '', 'meta']],
+  );
+  const runs = diffRuns(Array.from({ length: 250 }, (_, i) => `+${i}`).join('\n'));
+  assert.deepEqual(
+    runs.map((run) => run.length),
+    [100, 100, 50],
+  );
+  assert.equal(runs[2]![0]!.line, '+200');
 });
 
 test('pathParts names every folder down to the one shown', () => {

@@ -122,3 +122,41 @@ fn expired_claude_capture_falls_back_to_live_oauth() {
     assert!(acct["error"].is_null());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_large_settings_file_is_still_read() {
+    let path = crate::state_file("large.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        json!({"history": "x".repeat(3 << 20), "account": "me"}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(super::load_json(&path)["account"], "me");
+}
+
+#[test]
+fn an_old_claude_capture_only_stands_in_for_a_live_answer() {
+    let dir = crate::state_file("old-capture");
+    let now_ms = 1_700_000_000_000u64;
+    let env = setup_expired_claude_fixture(&dir, now_ms);
+    let week = now_ms / 1000 + 86_400;
+    let capture = |at: u64| {
+        let limits = json!({ "seven_day": { "used_percentage": 5, "resets_at": week } });
+        let captured = json!({ "account_id": "acct-1", "updated_at": at, "rate_limits": limits });
+        std::fs::write(dir.join(".overlord/claude-quotas.json"), captured.to_string()).unwrap();
+    };
+    let live = json!({ "seven_day": { "utilization": 95, "resets_at": week } });
+    let left = |live: Option<Value>| {
+        let account = claude_with(&env, |_| None, |_| live).unwrap();
+        (
+            account["windows"][0]["remaining"].as_f64().unwrap(),
+            account["updated_at"].clone(),
+        )
+    };
+    capture(now_ms - 86_400_000);
+    assert_eq!(left(Some(live.clone())).0, 5.0);
+    assert_eq!(left(None), (95.0, json!(now_ms - 86_400_000)));
+    capture(now_ms - 60_000);
+    assert_eq!(left(Some(live)).0, 95.0, "told a moment ago");
+}

@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod cli;
+mod quota;
 
 use crate::fs_util::lock;
 use overlord_core::config::{resolve_runtime_config, to_public_extension};
@@ -11,6 +12,7 @@ use overlord_core::{
     ExtensionsConfig, LoadedExtension, PublicExtension, StateTransition, discover_extensions, load_extensions_config,
     load_secrets, run_cli, save_extensions_config, save_secrets,
 };
+pub use quota::collect_external_quotas;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -45,11 +47,12 @@ pub fn ext_state_dir() -> PathBuf {
     crate::state_file("ext-state")
 }
 
-pub(super) fn enabled_external_agents() -> Vec<(ExtensionManifest, PathBuf, Value)> {
+/// The extensions of a kind that can run, with their folders and settings.
+fn enabled_external(kind: ExtensionKind) -> Vec<(ExtensionManifest, PathBuf, Value)> {
     let reg = lock(registry());
     reg.external
         .iter()
-        .filter(|e| e.enabled && e.manifest.kind == ExtensionKind::Agent && e.missing_requires.is_empty())
+        .filter(|e| e.enabled && e.manifest.kind == kind && e.missing_requires.is_empty())
         .map(|e| {
             let cfg = resolve_runtime_config(&e.manifest, &reg.cfg, &reg.secrets);
             (e.manifest.clone(), e.dir.clone(), cfg)
@@ -161,7 +164,7 @@ pub fn reload() -> Value {
     reg.reload_in_place();
     let out = json!({ "api_version": API_VERSION, "extensions": reg.all_public() });
     drop(reg);
-    agent::clear_cli_cache();
+    agent::expire_cli_cache();
     crate::push::wake_watcher();
     out
 }
@@ -275,6 +278,8 @@ pub fn update_extension(
     secret_values: BTreeMap<String, String>,
 ) -> Result<Value, String> {
     let mut reg = lock(registry());
+    // `overlord ext` may have changed the files since.
+    reg.reload_in_place();
     let is_builtin = is_builtin_id(id);
     let ext = reg.external.iter().find(|e| e.manifest.id == id);
     if !is_builtin && ext.is_none() {
@@ -295,56 +300,14 @@ pub fn update_extension(
     reg.reload_in_place();
     let out = json!({ "api_version": API_VERSION, "extensions": reg.all_public() });
     drop(reg);
-    agent::clear_cli_cache();
+    agent::expire_cli_cache();
     crate::push::wake_watcher();
     Ok(out)
 }
 
-/// Runs all enabled external `quota` extensions via stateless CLI.
-pub fn collect_external_quotas() -> Vec<Value> {
-    let snapshot: Vec<(ExtensionManifest, PathBuf, Value)> = {
-        let reg = lock(registry());
-        reg.external
-            .iter()
-            .filter(|e| e.enabled && e.manifest.kind == ExtensionKind::Quota && e.missing_requires.is_empty())
-            .map(|e| {
-                let cfg = resolve_runtime_config(&e.manifest, &reg.cfg, &reg.secrets);
-                (e.manifest.clone(), e.dir.clone(), cfg)
-            })
-            .collect()
-    };
-    let mut accounts = Vec::new();
-    for (manifest, dir, config) in snapshot {
-        let Some(cmd) = manifest.command.as_deref() else {
-            continue;
-        };
-        let input = json!({ "config": config, "now_ms": crate::now_ms() });
-        match run_cli(&dir, cmd, &input, manifest.timeout_ms, DEFAULT_MAX_STDOUT) {
-            Ok(v) if v.is_object() => {
-                set_last_error(&manifest.id, None);
-                accounts.push(v);
-            }
-            Ok(_) => set_last_error(&manifest.id, Some("stdout must be a JSON object".into())),
-            Err(e) => set_last_error(&manifest.id, Some(e)),
-        }
-    }
-    accounts
-}
-
 /// Dispatches a state transition to enabled external `notifier` extensions.
 pub fn notify_external(event: &StateTransition) {
-    let snapshot: Vec<(ExtensionManifest, PathBuf, Value)> = {
-        let reg = lock(registry());
-        reg.external
-            .iter()
-            .filter(|e| e.enabled && e.manifest.kind == ExtensionKind::Notifier && e.missing_requires.is_empty())
-            .map(|e| {
-                let cfg = resolve_runtime_config(&e.manifest, &reg.cfg, &reg.secrets);
-                (e.manifest.clone(), e.dir.clone(), cfg)
-            })
-            .collect()
-    };
-    for (manifest, dir, config) in snapshot {
+    for (manifest, dir, config) in enabled_external(ExtensionKind::Notifier) {
         let Some(cmd) = manifest.command.as_deref() else {
             continue;
         };

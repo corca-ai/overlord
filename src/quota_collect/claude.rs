@@ -27,6 +27,9 @@ fn claude_windows(usage: &Value, now_ms: u64) -> Vec<Value> {
     out
 }
 
+/// What the status line of a running Claude Code told is taken instead of asking for this long.
+const CAPTURE_IS_RECENT_MS: u64 = 10 * 60_000;
+
 fn claude_captured_usage(env: &Env, native_id: Option<&str>) -> Option<(Value, u64)> {
     let nid = native_id?;
     let captured = load_json(&env.home.join(".overlord/claude-quotas.json"));
@@ -79,11 +82,15 @@ fn resolve_claude_usage(
     run_rpc: impl FnOnce(&Path) -> Option<Value>,
     run_oauth: impl FnOnce(&str) -> Option<Value>,
 ) -> Option<Value> {
-    if let Some((u, at)) = claude_captured_usage(env, sources.native_id) {
-        out["updated_at"] = json!(at);
+    let captured = claude_captured_usage(env, sources.native_id);
+    let recent = |at: u64| env.now_ms.saturating_sub(at) < CAPTURE_IS_RECENT_MS;
+    if !captured.as_ref().is_some_and(|(_, at)| recent(*at))
+        && let Some(u) = live_claude_usage(env, sources.pi, run_rpc, run_oauth)
+    {
         return Some(u);
     }
-    if let Some(u) = live_claude_usage(env, sources.pi, run_rpc, run_oauth) {
+    if let Some((u, at)) = captured {
+        out["updated_at"] = json!(at);
         return Some(u);
     }
     let cached = claude_cached_usage(sources.config, sources.native_id).map(|(u, at)| {

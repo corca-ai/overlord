@@ -5,7 +5,7 @@
   import type { VkbHandler } from './Detail.svelte';
   import type VirtualKeyboard from './VirtualKeyboard.svelte';
   import VoiceComposer from './VoiceComposer.svelte';
-  import { watchFields, type FieldTyping } from './field-typing';
+  import { typeWithoutAlt, watchFields, type FieldTyping } from './field-typing';
   import type { Session } from './protocol';
   import type { AppSettings } from './settings';
 
@@ -44,7 +44,7 @@
 
   export function flush(): void { vkb?.flush(); }
   const receiver = (): FieldTyping | VoiceComposer | VkbHandler | undefined => field ?? (voiceOpen && voice ? voice : handler());
-  const releaseControl = (): void => { if (field) control = false; };
+  const releaseControl = (): void => { if (field || (voiceOpen && voice)) control = false; };
   function hide(): void {
     flush();
     if (field) field.node.blur();
@@ -52,9 +52,9 @@
   }
   function sendVoice(value: string): void {
     voiceOpen = false;
+    control = false;
     if (target) sent = { ...sent, [target]: value };
-    handler()?.text(value, false);
-    handler()?.key('Enter');
+    handler()?.send(value);
   }
   function menu(id: string): void {
     flush();
@@ -76,8 +76,8 @@
       oncopy={() => { void (field ?? handler())?.copy(); }}
       onpaste={() => { void receiver()?.paste(); }}
       onhide={hide}
-      ontext={(value, ime) => { releaseControl(); receiver()?.text(value, ime); }}
-      onkey={(k) => { releaseControl(); receiver()?.key(k); }}
+      ontext={(value, ime) => { releaseControl(); const to = receiver(); if (to && to === voice) typeWithoutAlt(to, value, ime); else to?.text(value, ime); }}
+      onkey={(k) => { releaseControl(); return receiver()?.key(k); }}
       oncompose={(text) => { receiver()?.compose(text); }}
       onmenu={menu} />
   </div>

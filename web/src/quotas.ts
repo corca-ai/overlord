@@ -108,9 +108,12 @@ function providerQuotaRows(
   [provider, label, count]: (typeof QUOTA_PROVIDERS)[number],
   compare: (a: QuotaAccount, b: QuotaAccount) => number,
 ): QuotaRow[] {
+  // The best ones, and of those each at its own place, whichever was read last.
   const found = accounts
     .filter((a) => a.provider === provider)
-    .sort(provider === 'codex' ? (a, b) => a.id.localeCompare(b.id) : compare);
+    .sort(compare)
+    .slice(0, count)
+    .sort((a, b) => a.id.localeCompare(b.id));
   const rows: QuotaRow[] = [];
   for (let i = 0; i < count; i++)
     rows.push({
@@ -124,7 +127,10 @@ function providerQuotaRows(
 export function quotaRows(snapshots: readonly Quotas[], now = Date.now()): QuotaRow[] {
   const usable = (a: QuotaAccount): boolean => a.windows.some((w) => w.resetsAt === null || w.resetsAt * 1000 > now);
   const compare = (a: QuotaAccount, b: QuotaAccount): number =>
-    Number(usable(b)) - Number(usable(a)) || Number(!!a.error) - Number(!!b.error) || b.updatedAt - a.updatedAt;
+    Number(usable(b)) - Number(usable(a)) ||
+    // A reading that is kept after a failed refresh may still be the latest one.
+    (usable(a) ? 0 : Number(!!a.error) - Number(!!b.error)) ||
+    b.updatedAt - a.updatedAt;
   const accounts = collectLatestAccounts(snapshots, compare);
   // The configured subscriptions are two Codex accounts and one of each other provider.
   // Prefer fresh successful readings when the same subscription is logged in on several hosts.

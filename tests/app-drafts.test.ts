@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { EditorView } from '@codemirror/view';
-import { dropDraft } from '../web/src/drafts';
+import { draftOf, dropDraft } from '../web/src/drafts';
 import { session, type FakeHost } from './page/host';
 import { Page, until } from './page/page';
 
@@ -73,4 +73,19 @@ test('what was discarded stays gone', async () => {
   assert.equal(leaves(), true);
   history.back();
   await holds('alpha');
+});
+
+test('what was typed survives the end of the page', async () => {
+  await edit();
+  page.hide(true);
+  const kept = Object.keys(localStorage).find((name) => name.includes('/repo/a.txt'))!;
+  const copy = localStorage.getItem(kept)!;
+  await page.close();
+  // Another page begins with what the device kept, and nothing else.
+  dropDraft('', '/repo/a.txt');
+  assert.equal(localStorage.getItem(kept), null, 'what was dropped is gone from the device too');
+  localStorage.setItem(kept, copy);
+  assert.equal(draftOf('', '/repo/a.txt')?.text, 'my alpha');
+  localStorage.setItem(kept, copy.replace(/"at":\d+/, '"at":1'));
+  assert.equal(draftOf('', '/repo/a.txt'), undefined, 'too old');
 });

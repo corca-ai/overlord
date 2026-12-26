@@ -65,3 +65,62 @@ fn the_model_and_a_real_tmux_end_up_with_the_same_windows() {
         assert_eq!(model, real);
     }
 }
+
+#[test]
+fn a_terminal_opens_in_a_folder_whose_name_tmux_could_take_for_a_format() {
+    let Some(_server) = fake::Server::start("hash") else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("overlord-C#Projects-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    for kind in ["window", "pane"] {
+        let pane = create(
+            serde_json::from_value(serde_json::json!({
+                "request_id": format!("hash-folder-{kind}"),
+                "kind": kind,
+                "target": "%0",
+                "cwd": dir,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let start = tmux::run(&["display-message", "-p", "-t", &pane, "#{pane_start_path}"]).unwrap();
+        assert_eq!(start.trim(), dir.to_str().unwrap(), "{kind}");
+    }
+    let _ = std::fs::remove_dir(&dir);
+}
+
+#[test]
+fn a_window_moved_from_the_phone_leaves_the_desktop_where_it_is() {
+    let Some(_server) = fake::Server::start("order") else {
+        return;
+    };
+    (0..3).for_each(|_| new_window());
+    let shown = || tmux::run(&["display-message", "-p", "-t", "$0:", "#{window_id}"]).unwrap();
+    for window in ["@2", "@0", "@3", "@1", "@0"] {
+        tmux::run(&["select-window", "-t", &format!("$0:{window}")]).unwrap();
+        for (source, target, mode) in [("%0", "%3", "window-after"), ("%2", "%1", "window-before")] {
+            move_pane(source, target, mode).unwrap();
+            assert_eq!(shown().trim(), window, "{source} {mode} {target}");
+        }
+    }
+}
+
+#[test]
+fn a_window_that_two_sessions_have_stays_in_the_other_one() {
+    let Some(_server) = fake::Server::start("linked") else {
+        return;
+    };
+    (0..2).for_each(|_| new_window());
+    let listed = |session: &str| {
+        let raw = tmux::run(&["list-windows", "-t", session, "-F", "#{window_index}#{window_id}"]).unwrap();
+        raw.split_whitespace().map(String::from).collect::<Vec<_>>()
+    };
+    tmux::run(&["new-session", "-d", "-s", "other", "-x", "120", "-y", "40"]).unwrap();
+    tmux::run(&["link-window", "-d", "-s", "$0:@1", "-t", "other:7"]).unwrap();
+    let other = listed("other");
+    move_pane("%2", "%0", "window-before").unwrap();
+    assert_eq!(listed("$0"), ["0@2", "1@0", "2@1"]);
+    assert_eq!(listed("other"), other);
+}

@@ -265,3 +265,17 @@ test('file chips glide in their row, but not because their terminal turns', asyn
     chips.stop();
   }
 });
+
+test('an Enter that is still on its way reaches the terminal that was left', async () => {
+  page = new Page({ hosts: { mac: [session('%1'), session('%2')] }, path: '/t/mac/1', desktop: true });
+  const mac = page.hosts['mac']!;
+  await until('the terminal', () => page.screen().includes('screen of %1'));
+  const field = await until('the input', () => page.terminal()!.querySelector('textarea'));
+  field.focus();
+  field.value += 'yes';
+  field.dispatchEvent(new Event('input'));
+  page.press('Enter', field);
+  await page.click('mac|%2');
+  await until('all of it', () => mac.typed('%1') === 'yes<Enter>');
+  assert.equal(mac.typed('%2'), '');
+});

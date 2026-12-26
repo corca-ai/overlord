@@ -23,7 +23,7 @@ export const LIMIT = Symbol('Markdown complexity limit');
 
 export class Budget {
   private work: number;
-  private nodes = 10_000;
+  private nodes = 50_000;
   constructor(length: number) {
     this.work = Math.max(1024, length * 12);
   }
@@ -110,7 +110,7 @@ function findClosingDollar(source: string, from: number, budget: Budget): number
       continue;
     }
     if (ch === '\n' && source[j + 1] === '\n') return -1;
-    if (ch === '$' && !/\s/.test(source[j - 1] ?? ' ') && !/\d/.test(source[j + 1] ?? '')) return j;
+    if (ch === '$' && !/\s/.test(source[j - 1] ?? ' ') && !/[A-Z_\d]/.test(source[j + 1] ?? '')) return j;
   }
   return -1;
 }

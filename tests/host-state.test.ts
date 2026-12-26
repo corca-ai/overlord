@@ -174,9 +174,9 @@ test('only a 304 can reuse an old session tag when the response lacks one', asyn
   const original = globalThis.fetch;
   try {
     globalThis.fetch = async () => new Response(null, { status: 304 });
-    assert.deepEqual(await fetchHostSessions('', 'old', false), { data: null, etag: 'old' });
+    assert.deepEqual(await fetchHostSessions('', 'old', null), { data: null, etag: 'old' });
     globalThis.fetch = async () => Response.json({ sessions: [] });
-    assert.deepEqual(await fetchHostSessions('', 'old', false), { data: { sessions: [] }, etag: '' });
+    assert.deepEqual(await fetchHostSessions('', 'old', null), { data: { sessions: [] }, etag: '' });
   } finally {
     globalThis.fetch = original;
   }

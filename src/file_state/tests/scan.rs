@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::path::Path;
 use std::process::{Child, Command};
+use std::time::SystemTime;
 
 /// A program that runs for as long as the test needs an agent, with a file open.
 struct Program(Child);
@@ -17,7 +18,13 @@ impl Program {
         if let Some(path) = open {
             command.stdin(File::open(path).unwrap());
         }
-        Self(command.arg("60").spawn().unwrap())
+        let program = Self(command.arg("60").spawn().unwrap());
+        if let Some(path) = open {
+            // It writes what it holds, so that is never older than itself.
+            let file = File::options().append(true).open(path).unwrap();
+            file.set_modified(SystemTime::now()).unwrap();
+        }
+        program
     }
 
     fn pid(&self) -> i32 {

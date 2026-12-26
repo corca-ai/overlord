@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tiny_http::{Method, Request, Response};
 
 use super::Http;
-use super::assets::{GHOSTTY_EXT, GHOSTTY_JS, serve_static, serve_web_asset};
+use super::assets::{GHOSTTY_EXT, GHOSTTY_JS, GHOSTTY_WASM, serve_static, serve_web_asset};
 use super::feed::Asked;
 use super::http_util::{
     Resp, add_cors_headers, add_header, add_security_headers, err, gzip_text, header, json_resp, query, with_headers,
@@ -95,6 +95,11 @@ pub(super) fn shows_user_presence(path: &str, has_origin: bool) -> bool {
     matches!(path, "/api/file" | "/api/seen" | "/api/pointer") || (path == "/api/keys" && has_origin)
 }
 
+/// Another host asks, and not for somebody who looks at this moment.
+fn is_watcher(q: &std::collections::HashMap<String, String>) -> bool {
+    q.get("watcher").is_some_and(|v| v == "1")
+}
+
 fn refuse_stream(req: Request, origin: Option<&str>, mut response: Resp) {
     add_header(&mut response, "Cache-Control", "no-store");
     add_header(&mut response, "Vary", "Origin");
@@ -102,6 +107,20 @@ fn refuse_stream(req: Request, origin: Option<&str>, mut response: Resp) {
         add_header(&mut response, "Access-Control-Allow-Origin", origin);
     }
     let _ = req.respond(response);
+}
+
+/// More than there may be memory for. Every route has a smaller limit of its own.
+const MAX_BODY: u64 = 256 * 1024 * 1024;
+
+pub(super) fn oversized(req: &Request) -> bool {
+    header(req, "Content-Length").is_some_and(|length| length.parse::<u64>().is_ok_and(|length| length > MAX_BODY))
+}
+
+/// `tiny_http` reads what is left of a body when it lets go of the request, into a buffer
+/// as large as the length the request claims. A false claim would end the daemon, so such a
+/// request is answered and never let go of: it costs its connection for good, and no memory.
+fn refuse_unread(req: Request) {
+    std::mem::forget(req.upgrade("none", err(413, "body too large")));
 }
 
 impl Http {
@@ -164,7 +183,7 @@ impl Http {
             add_header(resp, "Cache-Control", "no-store");
         } else {
             let immutable = resp.status_code().0 == 200
-                && (path.starts_with("/assets/") || matches!(path, GHOSTTY_JS | GHOSTTY_EXT));
+                && (path.starts_with("/assets/") || matches!(path, GHOSTTY_JS | GHOSTTY_EXT | GHOSTTY_WASM));
             add_security_headers(resp, immutable);
         }
     }
@@ -195,6 +214,10 @@ impl Http {
     }
 
     pub(super) fn handle(&self, mut req: Request) {
+        if oversized(&req) {
+            refuse_unread(req);
+            return;
+        }
         let (allowed_origin, refusal) = self.admit(&req);
         if refusal.is_none() && req.method() == &Method::Get {
             match req.url().split('?').next() {
@@ -216,11 +239,12 @@ impl Http {
     fn start_live(&self, req: Request, origin: Option<String>) {
         match prepare_live(req.url()) {
             Ok((target, slot)) => {
-                let pace = live::pace(query(req.url()).get("pace").map(String::as_str));
+                let asked = query(req.url());
+                let manner = live::Manner::asked(asked.get("pace").map(String::as_str), asked.contains_key("lines"));
                 // Long-lived responses must never occupy the regular API worker.
                 if let Err(e) = std::thread::Builder::new()
                     .name("screen-live".into())
-                    .spawn(move || live::serve(req, origin, target, pace, slot))
+                    .spawn(move || live::serve(req, origin, target, manner, slot))
                 {
                     eprintln!("overlord: live worker: {e}");
                 }
@@ -267,7 +291,7 @@ impl Http {
             "/api/capabilities" => self.api_capabilities(),
             "/api/transcribe/speaker" => self.api_transcribe_speaker_status(),
             "/api/transcribe/speaker/sample" => self.api_transcribe_speaker_sample(url),
-            "/api/quotas" => self.api_quotas(),
+            "/api/quotas" => self.api_quotas(url),
             "/api/settings" => json_resp(200, &json!(crate::settings::get())),
             "/api/sessions" => self.api_sessions_get(req, url),
             "/api/sessions/keep" => self.api_sessions_keep(url),
@@ -280,7 +304,7 @@ impl Http {
 
     fn route_post(&self, path: &str, req: &mut Request) -> Resp {
         if shows_user_presence(path, header(req, "Origin").is_some()) {
-            crate::push::note_client_active();
+            crate::push::note_client_active(0);
         }
         match path {
             "/api/file" => self.api_file_write(req),
@@ -320,22 +344,23 @@ impl Http {
         json_resp(200, &crate::metrics::since(since))
     }
 
-    fn api_quotas(&self) -> Resp {
-        crate::quota::touch();
+    fn api_quotas(&self, url: &str) -> Resp {
+        if !is_watcher(&query(url)) {
+            crate::quota::touch();
+        }
         json_resp(200, &lock(&self.quotas))
     }
 
     fn api_sessions_get(&self, req: &Request, url: &str) -> Resp {
         let q = query(url);
         if q.contains_key("active") {
-            crate::push::note_client_active();
+            crate::push::note_client_active(q.get("idle").and_then(|v| v.parse().ok()).unwrap_or(0));
         }
-        let is_watcher = q.get("watcher").is_some_and(|v| v == "1");
         let client_tag = q
             .get("etag")
             .map(String::as_str)
             .or_else(|| header(req, "If-None-Match"));
-        self.api_sessions(!is_watcher, client_tag)
+        self.api_sessions(!is_watcher(&q), client_tag)
     }
 
     fn api_push_subscribe(&self, req: &mut Request) -> Resp {

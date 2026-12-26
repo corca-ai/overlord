@@ -131,9 +131,12 @@ fn url_link(raw: &str) -> Option<RecentLink> {
     })
 }
 
+/// Without an end, each opening bracket would read on to the end of the text.
+const MAX_TARGET_LEN: usize = 4096;
+
 fn markdown_target_end(rest: &str) -> Option<usize> {
     let mut depth = 0usize;
-    for (idx, ch) in rest.char_indices() {
+    for (idx, ch) in rest.char_indices().take_while(|(idx, _)| *idx <= MAX_TARGET_LEN) {
         match ch {
             '(' => depth += 1,
             ')' if depth == 0 => return Some(idx),
@@ -214,14 +217,13 @@ fn bare_url_end(slice: &str) -> Option<usize> {
 fn extract_bare_urls(text: &str, out: &mut Vec<(usize, RecentLink)>) {
     let mut i = 0;
     while i < text.len() {
-        let rest = &text[i..];
-        let next = match (rest.find("https://"), rest.find("http://")) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-        let Some(pos) = next else { break };
+        let Some(pos) = text[i..].find("http") else { break };
         let start = i + pos;
         let slice = &text[start..];
+        if !slice.starts_with("https://") && !slice.starts_with("http://") {
+            i = start + 4;
+            continue;
+        }
         let Some(end) = bare_url_end(slice) else {
             let scheme_len = if slice.starts_with("https://") { 8 } else { 7 };
             i = start + scheme_len + super::url_host::rejected_len(&slice[scheme_len..]);

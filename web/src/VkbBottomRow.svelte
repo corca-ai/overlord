@@ -39,7 +39,7 @@
     onmenu?: ((id: ArcMenuId) => void) | undefined;
     onarcchange?: ((open: boolean) => void) | undefined;
     onenter: () => void;
-    onbackspace: () => void;
+    onbackspace: () => unknown;
     onemojitab: (index: number) => void;
     ondismiss: () => void;
     onpopchange: (open: boolean) => void;

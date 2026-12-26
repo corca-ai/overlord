@@ -132,8 +132,12 @@ export function activeTypography(s: AppSettings, desktop: boolean): TypographySe
   };
 }
 
+/** The time of a change, later than what it changes: hosts keep the latest, and that may have
+ *  come from a device whose clock is ahead of this one. */
+export const nextStamp = (changed: AppSettings): number => Math.max(Date.now(), changed.updatedAt + 1);
+
 export function patchTypography(s: AppSettings, desktop: boolean, patch: Partial<TypographySettings>): AppSettings {
-  const updatedAt = Date.now();
+  const updatedAt = nextStamp(s);
   if (!desktop) return { ...s, ...patch, updatedAt };
   return {
     ...s,
@@ -203,8 +207,15 @@ export async function pushSettingsToHosts(urls: readonly string[], next: AppSett
 export async function syncSettingsAcrossHosts(
   urls: readonly string[],
   currentOrGet: AppSettings | (() => AppSettings),
+  /** Hears each host as it answers: one out of reach takes seconds, in which settings may be changed. */
+  heard?: (settings: AppSettings) => void,
 ): Promise<AppSettings> {
-  const fetched = await Promise.all(urls.map(async (url) => ({ url, data: await fetchHostSettings(url) })));
+  const ask = async (url: string): Promise<{ url: string; data: AppSettings | null }> => {
+    const data = await fetchHostSettings(url);
+    if (data) heard?.(data);
+    return { url, data };
+  };
+  const fetched = await Promise.all(urls.map(ask));
   const current = typeof currentOrGet === 'function' ? currentOrGet() : currentOrGet;
   const stored = loadLocalSettings();
   const latestLocal = stored.updatedAt > current.updatedAt ? stored : current;

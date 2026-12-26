@@ -2,7 +2,7 @@
   import CloseIcon from './CloseIcon.svelte';
   import { onDestroy } from 'svelte';
   import { errorMessage } from './protocol';
-  import type { AppSettings } from './settings';
+  import { nextStamp, type AppSettings } from './settings';
   import { discoverVoiceHosts, pickVoiceTargets, VOICE_LANGUAGES, type VoiceTarget } from './voice';
   import {
     clearSpeakerSamples,
@@ -35,6 +35,14 @@
   let speakerStatus = $state<SpeakerStatus | null>(null);
   let enrollBusy = $state(false);
   let enrollNote = $state('');
+  /** What is being typed, which settings from another device do not replace. */
+  let typing = $state<{ voiceHosts?: string; voiceKeywords?: string }>({});
+  /** Takes what was typed. The page's own keyboard makes no `change` event before the field is left. */
+  function commit(setting: 'voiceHosts' | 'voiceKeywords'): void {
+    const value = typing[setting]?.trim();
+    delete typing[setting];
+    if (value !== undefined && value !== settings[setting]) patchVoice({ [setting]: value });
+  }
   let newSampleLabel = $state('');
   let playingId = $state<string | null>(null);
   let playback: SamplePlayback | null = null;
@@ -107,7 +115,7 @@
   });
 
   function patchVoice(patch: Partial<Pick<AppSettings, 'voiceHosts' | 'voiceLanguage' | 'voiceKeywords'>>): void {
-    onchange({ ...settings, ...patch, updatedAt: Date.now() });
+    onchange({ ...settings, ...patch, updatedAt: nextStamp(settings) });
   }
 
   function togglePlaySample(id: string): void {
@@ -234,9 +242,11 @@
     <input
       type="text"
       class="voice-input"
-      value={settings.voiceHosts}
+      value={typing.voiceHosts ?? settings.voiceHosts}
+      oninput={(e) => { typing.voiceHosts = e.currentTarget.value; }}
+      onblur={() => { commit('voiceHosts'); }}
+      onchange={() => { commit('voiceHosts'); }}
       placeholder="auto (e.g. host-a, host-b)"
-      onchange={(e) => { patchVoice({ voiceHosts: e.currentTarget.value.trim() }); }}
     />
   </label>
   <label class="voice-field">
@@ -245,10 +255,11 @@
       bind:this={keywordsEl}
       class="voice-input voice-keywords"
       rows="5"
-      value={settings.voiceKeywords}
+      value={typing.voiceKeywords ?? settings.voiceKeywords}
+      onblur={() => { commit('voiceKeywords'); }}
+      onchange={() => { commit('voiceKeywords'); }}
       placeholder="overlord, agy, codex, tmux..."
-      oninput={resizeKeywords}
-      onchange={(e) => { patchVoice({ voiceKeywords: e.currentTarget.value.trim() }); }}
+      oninput={(e) => { typing.voiceKeywords = e.currentTarget.value; resizeKeywords(); }}
     ></textarea>
   </label>
   {#if speakerStatus?.available}

@@ -12,10 +12,10 @@ static ACTIVE_MS: AtomicU64 = AtomicU64::new(0);
 /// When a dashboard last said so itself.
 static THERE_MS: AtomicU64 = AtomicU64::new(0);
 
-/// Records explicit user interaction (keys, pointer, seen, file save) so active
-/// sessions do not buzz other devices while the user is right there.
-pub fn note_client_active() {
-    note_client_there();
+/// Somebody is at a dashboard, and did something there `idle` milliseconds ago: other devices
+/// do not buzz while they are.
+pub fn note_client_active(idle: u64) {
+    note_client_there(idle);
     note_client_assumed();
 }
 
@@ -25,9 +25,9 @@ pub fn note_client_assumed() {
     ACTIVE_MS.store(crate::now_ms(), Ordering::Relaxed);
 }
 
-/// Somebody was at a dashboard until now, and may just have left.
-pub fn note_client_there() {
-    THERE_MS.store(crate::now_ms(), Ordering::Relaxed);
+/// Somebody was at a dashboard `idle` milliseconds ago, and may have left since.
+pub fn note_client_there(idle: u64) {
+    THERE_MS.fetch_max(crate::now_ms().saturating_sub(idle), Ordering::Relaxed);
 }
 
 #[derive(Clone, Copy, Default)]
@@ -54,7 +54,9 @@ impl Presence {
 /// When the change from `prev` to `cur` happened. The host's clock may differ from this one,
 /// but the change came after the look before.
 pub(crate) fn began(prev: &PaneSnapshot, cur: &PaneSnapshot, looked: u64, now: u64) -> u64 {
-    let dated = cur.state_at.filter(|_| cur.state != prev.state);
+    let dated = cur
+        .state_at
+        .filter(|at| cur.state != prev.state || prev.state_at.is_some_and(|before| *at > before));
     dated.map_or(now, |at| at.max(looked).min(now))
 }
 
@@ -66,6 +68,9 @@ pub(crate) fn since_left(prev: &PaneSnapshot, cur: &PaneSnapshot, left: u64) -> 
     PaneSnapshot {
         state: if after { "working".into() } else { cur.state.clone() },
         bell: cur.bell,
+        state_at: cur.state_at,
+        turn_at: cur.turn_at,
+        session: cur.session.clone(),
         ..prev.clone()
     }
 }

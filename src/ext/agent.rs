@@ -5,12 +5,12 @@ use super::{ext_state_dir, set_last_error};
 use crate::file_state::{Observation, State, Task};
 use crate::fs_util::lock;
 use crate::procs;
-use overlord_core::{DEFAULT_MAX_STDOUT, ExtensionManifest, read_file_drop, run_cli};
+use overlord_core::{DEFAULT_MAX_STDOUT, ExtensionKind, ExtensionManifest, read_file_drop, run_cli};
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
 
 const DEFAULT_POLL_MS: u64 = 10_000;
 const MIN_POLL_MS: u64 = 5_000;
@@ -22,15 +22,27 @@ pub struct ExternalAgentObs {
 }
 
 type CacheKey = (String, String);
-type CacheEntry = (Instant, Option<Observation>);
-
-fn cli_cache() -> &'static Mutex<HashMap<CacheKey, CacheEntry>> {
-    static CACHE: OnceLock<Mutex<HashMap<CacheKey, CacheEntry>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+/// What an extension told of a pane whose program had this process id, and when. Without a time
+/// it is asked again at the next look.
+#[derive(Clone)]
+struct CacheEntry {
+    program: i32,
+    at: Option<Instant>,
+    told: Option<Observation>,
+    failed: u8,
 }
 
-pub(super) fn clear_cli_cache() {
-    lock(cli_cache()).clear();
+/// How often in a row an extension may fail before what it told no longer stands.
+const MAX_FAILURES: u8 = 3;
+
+static CLI_CACHE: Mutex<BTreeMap<CacheKey, CacheEntry>> = Mutex::new(BTreeMap::new());
+
+/// Asks every extension again. Until it answers, what it told before still stands: a gap would
+/// look like the end of what the agent does.
+pub(super) fn expire_cli_cache() {
+    for entry in lock(&CLI_CACHE).values_mut() {
+        entry.at = None;
+    }
 }
 
 fn static_kind(kind: &str) -> Option<&'static str> {
@@ -43,10 +55,32 @@ fn static_kind(kind: &str) -> Option<&'static str> {
     }
 }
 
-fn convert_observation(raw: overlord_core::Observation, source: &'static str) -> Observation {
+/// The program that is asked about (if known), its state, and since when.
+type Dated = (Option<i32>, &'static str, u64);
+
+/// When the program entered the state. One that tells no time is in it since this was first
+/// seen: that it says so again, or writes its file again, is no news.
+fn entered(key: CacheKey, program: Option<i32>, kind: &'static str, seen_at: u64) -> u64 {
+    static FIRST_SEEN: Mutex<BTreeMap<CacheKey, Dated>> = Mutex::new(BTreeMap::new());
+    let mut known = lock(&FIRST_SEEN);
+    if let Some((_, _, since)) = known.get(&key).filter(|k| (k.0, k.1) == (program, kind)) {
+        return *since;
+    }
+    if known.len() > 256 {
+        known.clear();
+    }
+    known.insert(key, (program, kind, seen_at));
+    seen_at
+}
+
+fn convert_observation(
+    raw: overlord_core::Observation,
+    source: &'static str,
+    since: impl FnOnce(&'static str) -> u64,
+) -> Observation {
     let state = raw.state.as_deref().and_then(static_kind).map(|kind| State {
         kind,
-        since: raw.state_at.unwrap_or_else(crate::now_ms),
+        since: raw.state_at.unwrap_or_else(|| since(kind)),
         approx: true,
         source,
         session_id: None,
@@ -66,16 +100,14 @@ fn convert_observation(raw: overlord_core::Observation, source: &'static str) ->
     }
 }
 
-fn matches_argv(pid: i32, needles: &[String]) -> bool {
-    if needles.is_empty() {
-        return false;
-    }
+/// The process of the pane whose command line holds one of the texts.
+fn find_program(pid: i32, needles: &[String]) -> Option<i32> {
     let mut stack = vec![(pid, 0u8)];
     while let Some((cur, depth)) = stack.pop() {
         if let Some(args) = procs::argv(cur) {
             let joined = args.join(" ");
             if needles.iter().any(|n| !n.is_empty() && joined.contains(n.as_str())) {
-                return true;
+                return Some(cur);
             }
         }
         if depth < 2 {
@@ -84,40 +116,56 @@ fn matches_argv(pid: i32, needles: &[String]) -> bool {
             }
         }
     }
-    false
+    None
 }
 
-fn parse_cli_obs(id: &str, res: Result<Value, String>) -> Option<Observation> {
-    match res {
-        Ok(v) if v.is_object() => match serde_json::from_value::<overlord_core::Observation>(v) {
-            Ok(o) => {
-                set_last_error(id, None);
-                Some(convert_observation(o, "ext_cli"))
-            }
-            Err(e) => {
-                set_last_error(id, Some(format!("invalid observation: {e}")));
-                None
-            }
-        },
-        Ok(_) => {
-            set_last_error(id, Some("stdout must be a JSON object".into()));
-            None
+fn parse_cli_obs(key: &CacheKey, program: i32, res: Result<Value, String>) -> Option<Observation> {
+    let told = res.and_then(|v| {
+        if !v.is_object() {
+            return Err("stdout must be a JSON object".into());
         }
-        Err(e) => {
-            set_last_error(id, Some(e));
-            None
-        }
+        serde_json::from_value::<overlord_core::Observation>(v).map_err(|e| format!("invalid observation: {e}"))
+    });
+    set_last_error(&key.0, told.as_ref().err().cloned());
+    told.ok().map(|raw| {
+        convert_observation(raw, "ext_cli", |kind| {
+            entered(key.clone(), Some(program), kind, crate::now_ms())
+        })
+    })
+}
+
+/// Keeps what was told, or after a failure what was told before it.
+fn remember(key: CacheKey, program: i32, told: Option<Observation>) {
+    let mut known = lock(&CLI_CACHE);
+    let last = known.remove(&key).filter(|last| last.program == program);
+    let failed = match (&told, &last) {
+        (Some(_), _) => 0,
+        (None, last) => last.as_ref().map_or(0, |last| last.failed).saturating_add(1),
+    };
+    let told = told.or_else(|| last.filter(|_| failed < MAX_FAILURES)?.told);
+    if known.len() > 256 {
+        known.clear();
     }
+    let at = Some(Instant::now());
+    known.insert(
+        key,
+        CacheEntry {
+            program,
+            at,
+            told,
+            failed,
+        },
+    );
 }
 
+/// What the extension last told of the program. It is asked again, in the background, when that
+/// is old: the list of sessions, which everybody waits for, does not wait for it.
 fn poll_cli_agent(
-    manifest: &ExtensionManifest,
-    dir: &Path,
-    config: &Value,
-    target: (&str, i32, &str),
+    (manifest, dir, config): &(ExtensionManifest, PathBuf, Value),
+    (pane, pid, program, cwd): (&str, i32, i32, &str),
 ) -> Option<Observation> {
-    let (pane, pid, cwd) = target;
-    let cmd = manifest.command.as_deref()?;
+    static RUNNING: Mutex<BTreeSet<CacheKey>> = Mutex::new(BTreeSet::new());
+    let cmd = manifest.command.clone()?;
     let ttl = Duration::from_millis(
         manifest
             .poll_ms
@@ -125,26 +173,38 @@ fn poll_cli_agent(
             .clamp(MIN_POLL_MS, MAX_POLL_MS),
     );
     let key = (manifest.id.clone(), pane.to_string());
-    if let Some((at, cached)) = lock(cli_cache()).get(&key)
-        && at.elapsed() < ttl
-    {
-        return cached.clone();
+    let known = lock(&CLI_CACHE)
+        .get(&key)
+        .filter(|known| known.program == program)
+        .cloned();
+    let (at, told) = known.map_or((None, None), |known| (known.at, known.told));
+    if at.is_some_and(|at| at.elapsed() < ttl) || !lock(&RUNNING).insert(key.clone()) {
+        return told;
     }
     let input = json!({ "pane": pane, "pid": pid, "cwd": cwd, "config": config, "now_ms": crate::now_ms() });
-    let obs = parse_cli_obs(
-        &manifest.id,
-        run_cli(dir, cmd, &input, manifest.timeout_ms, DEFAULT_MAX_STDOUT),
-    );
-    let mut map = lock(cli_cache());
-    if map.len() > 256 {
-        map.clear();
+    let (dir, timeout_ms, asked) = (dir.clone(), manifest.timeout_ms, key.clone());
+    let ask = move || {
+        let answer = run_cli(&dir, &cmd, &input, timeout_ms, DEFAULT_MAX_STDOUT);
+        let told = parse_cli_obs(&asked, program, answer);
+        remember(asked.clone(), program, told);
+        lock(&RUNNING).remove(&asked);
+    };
+    if std::thread::Builder::new().name("ext-agent".into()).spawn(ask).is_err() {
+        lock(&RUNNING).remove(&key);
     }
-    map.insert(key, (Instant::now(), obs.clone()));
-    obs
+    told
 }
 
-fn try_file_drop(state_dir: &Path, manifest: &ExtensionManifest, pane: &str) -> Option<ExternalAgentObs> {
-    let raw = read_file_drop(state_dir, &manifest.id, pane)?;
+fn try_file_drop(
+    state_dir: &Path,
+    manifest: &ExtensionManifest,
+    pane: &str,
+    program: Option<i32>,
+) -> Option<ExternalAgentObs> {
+    let born = program
+        .and_then(procs::bsd_info)
+        .map(|p| SystemTime::UNIX_EPOCH + Duration::from_secs(p.start_secs));
+    let (raw, written) = read_file_drop(state_dir, &manifest.id, pane, born)?;
     let agent_id = raw
         .agent_id
         .clone()
@@ -152,29 +212,32 @@ fn try_file_drop(state_dir: &Path, manifest: &ExtensionManifest, pane: &str) -> 
         .unwrap_or_else(|| manifest.id.clone());
     Some(ExternalAgentObs {
         agent_id,
-        obs: convert_observation(raw, "ext_file_drop"),
+        obs: convert_observation(raw, "ext_file_drop", |kind| {
+            entered((manifest.id.clone(), pane.into()), program, kind, written)
+        }),
     })
 }
 
 /// Observes a non-builtin pane against enabled external `agent` extensions.
 pub fn observe_external_agent(pane: &str, pid: i32, cwd: &str) -> Option<ExternalAgentObs> {
-    let agents = super::enabled_external_agents();
+    let agents = super::enabled_external(ExtensionKind::Agent);
     if agents.is_empty() {
         return None;
     }
     let state_dir = ext_state_dir();
-    for (manifest, dir, config) in &agents {
-        let matched_proc = manifest
+    for agent in &agents {
+        let manifest = &agent.0;
+        let program = manifest
             .process_match
             .as_ref()
-            .is_some_and(|pm| matches_argv(pid, &pm.argv_contains));
-        if (manifest.process_match.is_none() || matched_proc)
-            && let Some(obs) = try_file_drop(&state_dir, manifest, pane)
+            .and_then(|pm| find_program(pid, &pm.argv_contains));
+        if (manifest.process_match.is_none() || program.is_some())
+            && let Some(obs) = try_file_drop(&state_dir, manifest, pane, program)
         {
             return Some(obs);
         }
-        if matched_proc {
-            let obs = poll_cli_agent(manifest, dir, config, (pane, pid, cwd)).unwrap_or_default();
+        if let Some(program) = program {
+            let obs = poll_cli_agent(agent, (pane, pid, program, cwd)).unwrap_or_default();
             return Some(ExternalAgentObs {
                 agent_id: manifest.id.clone(),
                 obs,
@@ -182,4 +245,29 @@ pub fn observe_external_agent(pane: &str, pid: i32, cwd: &str) -> Option<Externa
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_extension_that_fails_keeps_what_it_told_for_a_while() {
+        let key = || ("flaky".to_string(), "%91".to_string());
+        let told = |program| {
+            let known = lock(&CLI_CACHE).get(&key()).cloned();
+            known.filter(|k| k.program == program).and_then(|k| k.told).is_some()
+        };
+        let answer = || parse_cli_obs(&key(), 7, Ok(json!({"state": "working"})));
+        remember(key(), 7, answer());
+        for failure in 1..MAX_FAILURES {
+            remember(key(), 7, None);
+            assert!(told(7), "after {failure}");
+        }
+        remember(key(), 7, None);
+        assert!(!told(7), "it is gone for good");
+        remember(key(), 7, answer());
+        remember(key(), 8, None);
+        assert!(!told(8), "another program");
+    }
 }

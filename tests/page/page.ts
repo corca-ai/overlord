@@ -109,7 +109,8 @@ export class Page {
     }
   }
 
-  private key(label: string): HTMLElement | undefined {
+  /** A key of that keyboard, by its label. */
+  key(label: string): HTMLElement | undefined {
     const front = (key: HTMLElement): string =>
       key.querySelector('.vkb-cube-front > span:last-child')?.textContent ?? '';
     return [...document.querySelectorAll<HTMLElement>('.vkb-dock button')].find(

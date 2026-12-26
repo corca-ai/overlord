@@ -269,6 +269,10 @@ class ApiError extends Error {
     this.status = status;
   }
 }
+/** The host does not know what was asked for. */
+export const isMissing = (e: unknown): boolean => e instanceof ApiError && e.status === 404;
+/** The host does not take what was sent, as one of another version may not. */
+export const isInvalid = (e: unknown): boolean => e instanceof ApiError && e.status === 400;
 export function isTransientError(e: unknown): boolean {
   if (e instanceof ApiError) return e.status === 408 || e.status === 429 || e.status >= 500;
   return true;

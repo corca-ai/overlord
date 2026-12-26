@@ -1,8 +1,12 @@
 //! Read-only Git status/diff and bounded project file listing scoped to a pane's cwd.
+mod search;
+
+use search::search_files;
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const SKIP_DIRS: &[&str] = &[
     ".git",
@@ -20,21 +24,21 @@ const SKIP_DIRS: &[&str] = &[
 ];
 const MAX_DIFF_BYTES: usize = 512 * 1024;
 const MAX_STATUS_ENTRIES: usize = 300;
-const MAX_SEARCH_VISITS: usize = 4000;
-const MAX_SEARCH_RESULTS: usize = 80;
+
+/// A page has stopped waiting by then, and its request must not hold a worker any longer.
+const GIT_LIMIT: Duration = Duration::from_secs(20);
 
 fn run_git(dir: &Path, args: &[&str]) -> Option<(bool, String)> {
-    let out = Command::new("git")
-        .arg("-C")
+    let mut git = Command::new("git");
+    git.arg("-C")
         .arg(dir)
         // Looking must not lock the index: an agent's own `git add` would fail meanwhile.
         .args(["--no-optional-locks", "-c", "diff.autoRefreshIndex=false"])
         // Names in a diff as they are, not with every non-ASCII byte escaped.
         .args(["-c", "core.quotePath=false"])
         .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
+        .stdin(Stdio::null());
+    let out = crate::daemon::output_within(&mut git, GIT_LIMIT).ok()?;
     Some((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned()))
 }
 
@@ -104,9 +108,10 @@ fn status_entry(root: &Path, (x, y, rel): (char, char, &str)) -> Value {
 }
 
 /// The branch and the changed files in the output of `status -z --branch`.
-fn parse_status(root: &Path, out: &str) -> (String, Vec<Value>) {
+fn parse_status(root: &Path, out: &str) -> (String, Vec<Value>, bool) {
     let mut branch = String::new();
     let mut files = Vec::new();
+    let mut seen = HashSet::new();
     let mut records = out.split('\0');
     while let Some(record) = records.next() {
         if let Some(rest) = record.strip_prefix("## ") {
@@ -118,11 +123,12 @@ fn parse_status(root: &Path, out: &str) -> (String, Vec<Value>) {
         if matches!(change.0, 'R' | 'C') || matches!(change.1, 'R' | 'C') {
             records.next();
         }
-        if files.len() < MAX_STATUS_ENTRIES {
+        // A file taken out of the index but left on disk is told of twice: as deleted, then as new.
+        if seen.insert(change.2) && files.len() < MAX_STATUS_ENTRIES {
             files.push(status_entry(root, change));
         }
     }
-    (branch, files)
+    (branch, files, seen.len() > MAX_STATUS_ENTRIES)
 }
 
 pub fn git_status(cwd: &Path) -> Value {
@@ -135,12 +141,13 @@ pub fn git_status(cwd: &Path) -> Value {
     if !ok {
         return json!({ "is_repo": true, "root": root.to_string_lossy(), "branch": "", "files": [] });
     }
-    let (branch, files) = parse_status(&root, &out);
+    let (branch, files, more) = parse_status(&root, &out);
     json!({
         "is_repo": true,
         "root": root.to_string_lossy(),
         "branch": branch,
         "files": files,
+        "more": more,
     })
 }
 
@@ -265,51 +272,6 @@ fn entry_json(root: &Path, path: &Path, is_dir: bool) -> Value {
         "is_dir": is_dir,
         "previewable": previewable,
     })
-}
-
-struct SearchState {
-    queue: VecDeque<PathBuf>,
-    results: Vec<Value>,
-    visited: usize,
-}
-
-fn search_dir(root: &Path, dir: &Path, needle: &str, state: &mut SearchState) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for entry in rd.flatten() {
-        state.visited += 1;
-        if state.visited > MAX_SEARCH_VISITS || state.results.len() >= MAX_SEARCH_RESULTS {
-            break;
-        }
-        let path = entry.path();
-        let name = entry.file_name();
-        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-        if is_dir {
-            if !SKIP_DIRS.contains(&name.to_string_lossy().as_ref()) {
-                state.queue.push_back(path);
-            }
-            continue;
-        }
-        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
-        if rel.to_ascii_lowercase().contains(needle) {
-            state.results.push(entry_json(root, &path, false));
-        }
-    }
-}
-
-fn search_files(root: &Path, query: &str) -> Value {
-    let needle = query.to_ascii_lowercase();
-    let mut state = SearchState {
-        queue: VecDeque::from([root.to_path_buf()]),
-        results: Vec::new(),
-        visited: 0,
-    };
-    while let Some(dir) = state.queue.pop_front() {
-        if state.visited >= MAX_SEARCH_VISITS || state.results.len() >= MAX_SEARCH_RESULTS {
-            break;
-        }
-        search_dir(root, &dir, &needle, &mut state);
-    }
-    json!({ "root": root.to_string_lossy(), "dir": "", "entries": state.results })
 }
 
 fn resolve_target_dir(root: &Path, dir: &str) -> Result<PathBuf, String> {

@@ -59,6 +59,9 @@ struct StreamCancelReq {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpeakerEnrollReq {
+    /// The name the page gives the sample on every host.
+    #[serde(default)]
+    id: Option<String>,
     pcm_s16le_base64: String,
     #[serde(default)]
     label: String,
@@ -94,7 +97,7 @@ fn is_valid_sample_id(id: &str) -> bool {
     let Some(num) = id.strip_prefix("sample_") else {
         return false;
     };
-    !num.is_empty() && num.len() <= 4 && num.bytes().all(|b| b.is_ascii_digit())
+    !num.is_empty() && num.len() <= 12 && num.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn is_loopback_http(url: &str) -> bool {
@@ -257,7 +260,7 @@ impl Http {
     fn api_transcribe_speaker_post(&self, path: &str, req: &mut Request) -> Resp {
         match path {
             "/api/transcribe/speaker/enroll" => with_mutation(req, MAX_CHUNK_JSON_BYTES, |b: SpeakerEnrollReq| {
-                let payload = json!({ "pcm_s16le_base64": b.pcm_s16le_base64, "label": b.label.trim() });
+                let payload = json!({ "id": b.id, "pcm_s16le_base64": b.pcm_s16le_base64, "label": b.label.trim() });
                 proxy_json(&self.cfg.name, "/speaker/enroll", &payload, TRANSCRIBE_TIMEOUT_MS)
             }),
             "/api/transcribe/speaker/rename" => with_mutation(req, MAX_CTRL_JSON_BYTES, |b: SpeakerRenameReq| {
@@ -293,6 +296,16 @@ impl Http {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sample_is_enrolled_and_played_by_the_name_the_page_gives_it() {
+        let body = json!({ "id": "sample_1766700000", "pcm_s16le_base64": "AAA=", "label": "me" });
+        let asked: SpeakerEnrollReq = serde_json::from_value(body).unwrap();
+        assert!(is_valid_sample_id(&asked.id.unwrap()));
+        assert!(is_valid_sample_id("sample_01"));
+        assert!(!is_valid_sample_id("sample_../1"));
+        assert!(!is_valid_sample_id("sample_1234567890123"));
+    }
 
     #[test]
     fn loopback_url_guard_allows_only_local_http() {

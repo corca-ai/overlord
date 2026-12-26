@@ -3,6 +3,7 @@ import { fileQuery } from './files';
 import type { SaveResult } from './files';
 import { api, headers, record } from './protocol';
 import type { Snapshot, StreamStatus } from './protocol';
+import type { TerminalCommand } from './terminal-input';
 
 export interface PaintFrame {
   text: string;
@@ -145,6 +146,8 @@ export function holdTouchSelection(): void {
   fallback = setTimeout(lifted, 10_000); // never left on, whatever becomes of the touch
 }
 
+const SAVE_LIMIT_MS = 30_000;
+
 export async function postFileSave(
   url: string,
   opts: { pane: string; path: string; content: string; expectedEtag?: string | undefined; force?: boolean },
@@ -152,6 +155,8 @@ export async function postFileSave(
   const response = await fetch(url + '/api/file', {
     method: 'POST',
     headers,
+    // Without an answer nothing else could be saved either. Saving again does no harm.
+    signal: AbortSignal.timeout(SAVE_LIMIT_MS),
     body: JSON.stringify({
       pane: opts.pane,
       path: opts.path,
@@ -162,13 +167,18 @@ export async function postFileSave(
   });
   const data: unknown = await response.json().catch(() => null);
   const obj = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
-  if (response.status === 409) {
-    return { result: { ok: false, conflict: true, etag: typeof obj['etag'] === 'string' ? obj['etag'] : '' } };
-  }
-  if (!response.ok) throw new Error(typeof obj['error'] === 'string' ? obj['error'] : `HTTP ${response.status}`);
-  const size = typeof obj['size'] === 'number' ? obj['size'] : new TextEncoder().encode(opts.content).byteLength;
   const etag = typeof obj['etag'] === 'string' ? obj['etag'] : '';
+  if (response.status === 409) return { result: { ok: false, conflict: true, etag } };
+  if (!response.ok) throw new Error(typeof obj['error'] === 'string' ? obj['error'] : `HTTP ${response.status}`);
+  if (data === null) throw new Error('No answer: save again');
+  const size = typeof obj['size'] === 'number' ? obj['size'] : new TextEncoder().encode(opts.content).byteLength;
   return { result: { ok: true, etag }, size };
+}
+
+export async function postKeys(url: string, pane: string, id: string, body: TerminalCommand): Promise<void> {
+  // A long paste may take a phone longer to upload than a key ever needs.
+  const limit = 'text' in body && body.text.length > 16_384 ? 60_000 : 6000;
+  await api(url, '/api/keys', { method: 'POST', headers, body: JSON.stringify({ pane, id, ...body }) }, limit);
 }
 
 export async function fetchFileText(

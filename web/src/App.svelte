@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Detail, { type VkbHandler } from './Detail.svelte';
   import PaneTree from './PaneTree.svelte';
   import CreateTerminal from './CreateTerminal.svelte';
@@ -14,13 +14,14 @@
   import { QuotaFeed } from './quota-feed.svelte.ts';
   import { chooseTerminal, chooseTheme, loadTerminalChoice, loadThemeChoice } from './theme';
   import { treeOrder, selectionDirection } from './tree-order';
-  import { filePagePath, parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, syncHistory, terminalPath, type DrawerRoute, type FileRoute } from './route';
+  import { filePagePath, layListUnder, parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, syncHistory, terminalPath, wentBack, type DrawerRoute, type FileRoute } from './route';
   import { attachSplitHandle, clampSideWidth, DEFAULT_SIDE_WIDTH, loadSideWidth, RAIL_SIDE_WIDTH, saveSideWidth, sidebarMode } from './split-pane';
   import { activeTypography, loadLocalSettings, pushSettingsToHosts, saveLocalSettings, syncSettingsAcrossHosts, type AppSettings } from './settings';
   import { attachQuotaAlignment, attachViewportFit } from './viewport';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
   import { codexAccountNumbers } from './quotas';
   import { record, type Peer, type Session } from './protocol';
+  import { onNotificationTap } from './push';
   import { updateFavicon } from './favicon';
   import { countUnreadSessions, hasShortRunningTask, isHostFailed, isHostOnline, loadInitialPeers, sortSessionRows, type Host } from './host-state';
   const touch = isCoarsePointer();
@@ -84,6 +85,7 @@
   const knownHosts = $derived(new Set(fleet.hosts.filter((h) => fleet.sessions[h.name] != null).map((h) => h.name))), onlineHosts = $derived(new Set(fleet.hosts.filter(isHostOnline).map((h) => h.name)));
   const navigation = $derived(treeOrder(rows, fleet.hosts));
   const navigationIndex = $derived(navigation.findIndex((row) => row.h.name === selected?.host.name && row.s.pane === selected?.pane));
+  const noticeOf = (target: Selection): string => fleet.notice(target.host) || (fleet.sessions[target.host.name] && !sessionOf(target) ? `${target.host.name}: This terminal has closed` : '');
   const sessionOf = (target: Selection): Session | null => fleet.sessions[target.host.name]?.sessions.find((s) => s.pane === target.pane) ?? null;
   const deck = new Deck(fleet, { selected: () => selected, navigation: () => navigation, index: () => navigationIndex });
   const unread = $derived(countUnreadSessions(fleet.hosts.map((h) => ({ online: isHostOnline(h), sessions: fleet.sessions[h.name]?.sessions }))));
@@ -95,9 +97,9 @@
   }
   async function createTerminal(options: NewTerminal): Promise<void> {
     if (!creation) return;
-    const { host } = creation;
-    if (selected?.host.name === host.name) select(null);
-    const pane = await fleet.create(host, options);
+    const { host } = creation, before = selected;
+    if (before?.host.name === host.name) select(null);
+    const pane = await fleet.create(host, options).catch((e: unknown) => { if (!selected) select(before); throw e; });
     creation = null;
     open(host, pane);
   }
@@ -150,6 +152,14 @@
     if (animate) deck.turnTo(from, target, direction);
     syncHistory(terminalPath(h.name, pane, routeFile, routeDrawer), { detail: true, host: h.name, pane });
   }
+  /** Goes where a notification leads, if this page can by itself. */
+  function openPath(path: string): boolean {
+    const route = parseRoute(path), host = route ? fleet.byName(route.host) : undefined;
+    if (!route || !host || filePage) return false;
+    closeDialog();
+    open(host, route.pane);
+    return true;
+  }
   function navigate(direction: -1 | 1): void {
     const next = deck.neighbor(direction);
     if (!next) return;
@@ -158,15 +168,39 @@
     select(next, direction);
     syncHistory(terminalPath(next.host.name, next.pane, routeFile), { detail: true, host: next.host.name, pane: next.pane });
   }
+  /** On the way to the list, past the terminals that were open before. */
+  let leaving = false;
+  function goList(): void { leaving = false; select(null); syncHistory('/', { list: true }, true); }
   function back(): void {
     routeFile = null; routeDrawer = null;
-    const goList = (): void => { select(null); syncHistory('/', { list: true }, true); };
     if (record(history.state ?? {})['detail'] !== true) { goList(); return; }
+    leaving = true;
     history.back();
-    setTimeout(() => { if (!fleet.stopped && (selected !== null || location.pathname !== '/')) goList(); }, 80);
+    setTimeout(() => { leaving = false; if (!fleet.stopped && (selected !== null || location.pathname !== '/')) goList(); }, 80);
   }
 
   let settingsPushSeq = 0;
+  /** A change is sent as a whole, so it has to start from what the other devices last chose. */
+  async function syncSettings(): Promise<void> {
+    const adopt = (found: AppSettings): void => {
+      if (fleet.stopped || found.updatedAt <= settings.updatedAt) return;
+      settings = found;
+      saveLocalSettings(found);
+    };
+    adopt(await syncSettingsAcrossHosts(fleet.hosts.map((h) => h.url), () => settings, adopt));
+  }
+  function closeDialog(): void {
+    settingsOpen = false; creation = null;
+    void tick().then(() => activeVkb()?.focus());
+  }
+  /** The browser went back or forward. From a dialog that leads out of it, not to another page behind it. */
+  function traveled(): void {
+    const back = wentBack(), dialog = settingsOpen || creation !== null;
+    if (leaving) { goList(); return; }
+    if (dialog) closeDialog();
+    if (dialog && back) history.forward(); else applyRoute(false);
+  }
+  function openSettings(): void { settingsOpen = true; void syncSettings(); }
   function updateSettings(next: AppSettings): void {
     settings = next;
     saveLocalSettings(next);
@@ -193,9 +227,7 @@
       return;
     }
     if (pushBase && !wide && record(history.state ?? {})['detail'] !== true) {
-      const fullUrl = location.pathname + location.search;
-      history.replaceState({ list: true }, '', '/');
-      history.pushState({ detail: true, host: found.name, pane: route.pane }, '', fullUrl);
+      layListUnder({ detail: true, host: found.name, pane: route.pane });
     }
     routeFile = parseFileQuery(location.search);
     const key = found.name + '|' + route.pane;
@@ -222,20 +254,22 @@
     const wake = (): void => { fleet.askAll(); fleet.scheduleClock(); void quotas.poll(); };
     const release = (): void => { fleet.releaseViewports(); };
     const visibility = (): void => {
-      if (!document.hidden) { wake(); return; }
+      if (!document.hidden) { wake(); void syncSettings(); return; }
       fleet.pause(); quotas.stop(); release();
     };
     const keydown = (e: KeyboardEvent): void => {
       const editing = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement;
       if (!e.defaultPrevented && e.key === 'Escape' && selected && !editing && !hasOpenModal()) back();
     };
+    fleet.presence.attach(signal);
+    onNotificationTap(openPath, signal);
     document.addEventListener('visibilitychange', visibility, { signal });
     document.addEventListener('keydown', keydown, { signal });
     window.addEventListener('pagehide', release, { signal });
     window.addEventListener('pageshow', (e) => { if (e.persisted) wake(); }, { signal });
-    window.addEventListener('focus', () => { focused = true; if (!document.hidden) wake(); }, { signal });
+    window.addEventListener('focus', () => { focused = true; if (!document.hidden) { fleet.presence.note(); wake(); } }, { signal });
     window.addEventListener('blur', () => { focused = false; fleet.lookedAway(); }, { signal });
-    window.addEventListener('popstate', () => { applyRoute(false); }, { signal });
+    window.addEventListener('popstate', traveled, { signal });
     const detachViewport = attachViewportFit({
       onFit: () => {
         viewportWidth = window.innerWidth;
@@ -246,9 +280,7 @@
       const peers = await loadInitialPeers(() => fleet.stopped);
       if (fleet.stopped) return;
       fleet.add(peers); quotas.restore();
-      void syncSettingsAcrossHosts(fleet.hosts.map((h) => h.url), () => settings).then((synced) => {
-        if (!fleet.stopped && synced.updatedAt > settings.updatedAt) settings = synced;
-      });
+      void syncSettings();
       applyRoute(true);
       void quotas.publish(); wake();
     })();
@@ -287,7 +319,7 @@
     {#if !wide}{@render listToolbar()}{/if}
   </div>
   {#snippet listToolbar()}
-    <ListToolbar {wide} rail={mobileRailActive} {settingsOpen} onsettings={() => { settingsOpen = true; }} onhome={back} />
+    <ListToolbar {wide} rail={mobileRailActive} {settingsOpen} onsettings={openSettings} onhome={back} />
   {/snippet}
   {#if wide}{@render listToolbar()}{/if}
 </div>
@@ -295,13 +327,13 @@
   <button type="button" class="split-handle" aria-label="Resize sidebar" title="Drag to resize · Double-click to reset" use:bindSplit ondblclick={() => { sideWidth = null; saveSideWidth(null); }} onkeydown={(e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); stepSplit(-20); } else if (e.key === 'ArrowRight') { e.preventDefault(); stepSplit(20); } }}></button>
 {/if}
 {#if creation}
-  <CreateTerminal host={creation.host.name} kind={creation.kind} basis={creation.basis} panes={fleet.sessions[creation.host.name]?.sessions ?? []} onclose={() => { creation = null; }} oncreate={createTerminal} />
+  <CreateTerminal host={creation.host.name} kind={creation.kind} basis={creation.basis} panes={fleet.sessions[creation.host.name]?.sessions ?? []} onclose={closeDialog} oncreate={createTerminal} />
 {/if}
 {#if filePage}
   <FilePage url={filePage.url} file={filePage.file} onopen={(file) => { if (filePage) { syncHistory(filePagePath(filePage.name, file), { file: true }); filePage = { ...filePage, file }; } }} onpreview={(preview) => { if (filePage) syncHistory(filePagePath(filePage.name, { ...filePage.file, preview }), { file: true }, true); }} onclose={() => { filePage = null; syncHistory('/', { list: true }); }} />
 {/if}
 {#if settingsOpen}
-  <SettingsModal {settings} theme={loadThemeChoice()} onthemechange={chooseTheme} terminal={loadTerminalChoice()} onterminalchange={chooseTerminal} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={() => { settingsOpen = false; }} />
+  <SettingsModal {settings} theme={loadThemeChoice()} onthemechange={chooseTheme} terminal={loadTerminalChoice()} onterminalchange={chooseTerminal} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={closeDialog} />
 {/if}
 {#if listVisible && fleet.moveError}
   <div id="alerts" class="connection-notice" role="status" aria-live="polite">
@@ -311,7 +343,7 @@
 <div id="terminal-stage" data-theme="terminal" class:with-rail={mobileRailActive} hidden={selected === null} inert={selected === null}><div id="terminal-deck" bind:this={deck.node}>
 {#each deck.pages as target (target.host.url + '|' + target.pane)}
   {@const current = deck.current(target)}
-  <Detail url={target.host.url} host={target.host.name} pane={target.pane} session={sessionOf(target)} online={isHostOnline(target.host)} connectionNotice={fleet.notice(target.host)} {wide}
+  <Detail url={target.host.url} host={target.host.name} pane={target.pane} session={sessionOf(target)} online={isHostOnline(target.host)} connectionNotice={noticeOf(target)} {wide}
     preview={deck.preview(target)} parked={deck.parked(target)} sliding={deck.sliding(target)} entryDirection={deck.entryDirection(target)}
     rotationOffset={deck.rotationOffset(target)} slideOffset={deck.slideOffset(target)} slideDragging={deck.slideDragging(target)}
     onback={back} onnavigate={navigate}
@@ -328,5 +360,5 @@
 {#if touch}
   <KeyboardDock bind:this={dock} bind:open={vkbOpen} bind:control={vkbControl} bind:shown={vkbShown}
     target={selected ? selected.host.name + '|' + selected.pane : ''} session={selected && sessionOf(selected)} online={selected !== null && isHostOnline(selected.host)}
-    {settings} hosts={hostSummaries} handler={activeVkb} onsettings={() => { settingsOpen = true; }} />
+    {settings} hosts={hostSummaries} handler={activeVkb} onsettings={openSettings} />
 {/if}

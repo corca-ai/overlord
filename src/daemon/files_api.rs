@@ -270,7 +270,11 @@ fn view_bytes_resp(found: &crate::files::Found, frame_ancestors: &str) -> Resp {
             return err(status, &e.to_string());
         }
     };
-    let mime = view_mime(&found.path, found.kind.mime);
+    let mut mime = view_mime(&found.path, found.kind.mime);
+    if std::str::from_utf8(&bytes).is_err() {
+        // In another encoding, which the document names itself.
+        mime = mime.trim_end_matches("; charset=utf-8");
+    }
     let csp = view_csp(mime, frame_ancestors);
     let mut headers = vec![("Content-Type", mime), ("X-Content-Type-Options", "nosniff")];
     if mime.starts_with("text/html") {
@@ -352,7 +356,8 @@ impl Http {
     }
 
     pub(super) fn api_file_write(&self, req: &mut Request) -> Resp {
-        with_mutation(req, 5 * 512 * 1024, |body: WriteReq| {
+        // As JSON a text can be several times as long as the file it becomes.
+        with_mutation(req, 8 * 1024 * 1024, |body: WriteReq| {
             let found = match locate_pane_file(&body.pane, &body.path) {
                 Ok(Some(f)) => f,
                 Ok(None) => return err(404, "no such file"),

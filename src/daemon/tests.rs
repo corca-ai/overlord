@@ -1,4 +1,6 @@
+mod files;
 mod http;
+mod socket;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -50,6 +52,15 @@ fn subprocess_output_is_collected_and_a_hung_child_is_killed() {
         started.elapsed() < Duration::from_secs(5),
         "an inherited pipe is not awaited"
     );
+}
+
+#[test]
+fn a_child_that_never_stops_writing_is_cut_off() {
+    let mut endless = std::process::Command::new("/bin/sh");
+    endless.args(["-c", "exec cat /dev/zero"]);
+    let out = output_within(&mut endless, Duration::from_secs(20)).unwrap();
+    assert!(!out.status.success());
+    assert!((32 << 20..33 << 20).contains(&out.stdout.len()));
 }
 
 fn test_pane(id: &str) -> tmux::Pane {
@@ -107,6 +118,8 @@ fn seen_tracks_stopped_agents_and_resets_on_resume() {
     let empty = HashSet::new();
     assert_eq!(session_json(&stopped, &seen, &empty)["unseen"], true);
     seen.insert("%2".into(), fp);
+    assert_eq!(session_json(&stopped, &seen, &empty)["unseen"], false);
+    assert!(!sync_seen(&mut seen, &[]), "tmux did not answer");
     assert_eq!(session_json(&stopped, &seen, &empty)["unseen"], false);
     // Resuming work clears seen so the next stop is unseen again.
     let resumed = test_session("%2", Some(procs::Agent::Codex), Some("working"), 30);
@@ -300,4 +313,14 @@ fn keys_from_a_non_browser_client_do_not_hold_back_push() {
     assert!(!presence("/api/keys", false));
     assert!(presence("/api/seen", false));
     assert!(!presence("/api/settings", true));
+}
+
+#[test]
+fn a_turn_that_was_read_stays_read_when_the_status_catches_up() {
+    let told_by = |source, since| {
+        let mut session = test_session("%1", Some(procs::Agent::Claude), Some("idle"), since);
+        session.state.as_mut().unwrap().source = source;
+        stop_fingerprint(&session)
+    };
+    assert_eq!(told_by("claude_turn_ended", 1000), told_by("claude_session", 90_000));
 }

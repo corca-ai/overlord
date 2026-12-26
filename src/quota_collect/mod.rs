@@ -87,7 +87,8 @@ pub(super) fn load_json(path: &Path) -> Value {
     let Ok(meta) = std::fs::metadata(path) else {
         return json!({});
     };
-    if meta.len() > 1024 * 1024 {
+    // Claude Code keeps all it knows of every project in one such file.
+    if meta.len() > 16 * 1024 * 1024 {
         return json!({});
     }
     let Ok(bytes) = std::fs::read(path) else {

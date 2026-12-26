@@ -1,5 +1,7 @@
 // A daemon as the page sees it: it answers requests, streams a pane's screen, and keeps
 // a log of what it was asked to do.
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import './browser';
 import type { Size } from '../../web/src/protocol';
 
@@ -53,6 +55,8 @@ export class Stream extends EventTarget {
   static readonly open = new Set<Stream>();
   readonly url: string;
   onerror: (() => void) | null = null;
+  /** The lines of the screen it sent last. */
+  sent: string[] | null = null;
   constructor(url: string) {
     super();
     this.url = url;
@@ -146,11 +150,29 @@ export class FakeHost {
       return;
     }
     stream.send('viewer', { viewer: VIEWER });
-    stream.send('screen', this.screen(stream.pane));
+    this.draw(stream);
   }
 
   private redraw(): void {
-    for (const s of Stream.open) if (FakeHost.of(s.url) === this && s.pane) s.send('screen', this.screen(s.pane));
+    for (const s of Stream.open) if (FakeHost.of(s.url) === this && s.pane) this.draw(s);
+  }
+
+  /** Whole at first, then as the lines that changed, like a daemon that is asked for them. */
+  private draw(stream: Stream): void {
+    const screen = this.screen(stream.pane),
+      now = String(screen['text']).split('\n'),
+      was = stream.sent;
+    stream.sent = now;
+    if (!was) {
+      stream.send('screen', screen);
+      return;
+    }
+    let head = 0,
+      tail = 0;
+    while (head < Math.min(was.length, now.length) && was[head] === now[head]) head++;
+    while (tail < Math.min(was.length, now.length) - head && was.at(-1 - tail) === now.at(-1 - tail)) tail++;
+    const lines = now.slice(head, now.length - tail);
+    stream.send('screen', { ...screen, text: undefined, head, tail, lines });
   }
 
   private resize(body: Record<string, unknown>): unknown {
@@ -187,11 +209,14 @@ export class FakeHost {
   }
 }
 
-const network = globalThis.fetch;
+const ENGINE = '/vendor/ghostty-web-0.4.0/ghostty-vt.wasm';
+const engine = (): Response =>
+  new Response(gunzipSync(readFileSync(new URL(`../../web${ENGINE}.gz`, import.meta.url))), {
+    headers: { 'Content-Type': 'application/wasm' },
+  });
 globalThis.fetch = async (input, init = {}) => {
+  if (input === ENGINE) return engine();
   const url = String(input instanceof Request ? input.url : input);
-  // The terminal engine carries its own program along.
-  if (url.startsWith('data:')) return network(url);
   const host = FakeHost.of(url);
   if (!host) throw new TypeError(`Failed to fetch ${url}`);
   await Promise.resolve();

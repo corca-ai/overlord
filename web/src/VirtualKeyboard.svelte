@@ -36,7 +36,7 @@
     onpaste: () => void;
     onhide: () => void;
     ontext: (text: string, ime?: boolean) => void;
-    onkey: (key: string) => void;
+    onkey: (key: string) => unknown;
     oncompose: (text: string) => void;
     onmenu?: ((id: ArcMenuId) => void) | undefined;
   }
@@ -419,11 +419,11 @@
 
   const charHandlers: CharHandlers = { down: charDown, move: charMove, up: charUp, cancel: charCancel };
 
-  function fireArrow(dir: Direction): void {
+  function fireArrow(dir: Direction): unknown {
     if (disabled) return;
     flush();
     if (shiftHeld) shiftChordUsed = true;
-    onkey(shiftActive ? `S-${dir}` : dir);
+    return onkey(shiftActive ? `S-${dir}` : dir);
   }
 
   function pressEsc(): void {
@@ -432,8 +432,9 @@
     onkey('Escape');
   }
 
-  function pressBackspace(): void {
+  function pressBackspace(): unknown {
     if (disabled) return;
+    commitActiveChars();
     if (altActive) {
       flush();
       if (altHeld) altChordUsed = true;
@@ -445,11 +446,13 @@
       const step = composer.backspace();
       if (step.handled) { oncompose(step.composing); return; }
     }
-    onkey('BSpace');
+    return onkey('BSpace');
   }
 
+  // The finger may still be on the letter before.
   function pressEnter(): void {
     if (disabled) return;
+    commitActiveChars();
     flush();
     if (altActive) {
       if (altHeld) altChordUsed = true;
@@ -460,7 +463,7 @@
     onkey('Enter');
   }
 
-  function pressSpace(): void { flush(); ontext(' ', false); }
+  function pressSpace(): void { commitActiveChars(); flush(); ontext(' ', false); }
   function pressCtrl(): void { if (!disabled) { flush(); oncontrol(); } }
   function pressAlt(): void { if (!disabled) alt = !alt; }
 

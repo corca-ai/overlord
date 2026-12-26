@@ -20,6 +20,8 @@ impl<'a> Replacement<'a> {
     /// there: such a file has to be written in place.
     pub fn prepare(target: &'a Path, bytes: &[u8]) -> io::Result<Option<Self>> {
         let old = File::open(target)?;
+        // To take its place needs a right to the folder only. One closed to changes stays as it is.
+        drop(OpenOptions::new().write(true).open(target)?);
         let meta = old.metadata()?;
         if meta.nlink() > 1 {
             return Ok(None);
@@ -124,6 +126,15 @@ mod tests {
         Replacement::prepare(&path, b"new").unwrap().unwrap().commit().unwrap();
         assert_eq!((std::fs::read(&path).unwrap(), beside(&path)), (b"new".to_vec(), 1));
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777, 0o754);
+    }
+
+    #[test]
+    fn a_file_closed_to_changes_stays_as_it_is() {
+        let path = file("closed.md");
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o444)).unwrap();
+        let refused = Replacement::prepare(&path, b"new").map(|made| made.is_some());
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(beside(&path), 1);
     }
 
     #[test]

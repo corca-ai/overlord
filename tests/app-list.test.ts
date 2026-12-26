@@ -168,7 +168,7 @@ test('a host that sends its sessions is not asked for them', async () => {
   page = new Page({ hosts: { mac: [session('%1', { state: 'working' })] }, feeds: true });
   const mac = page.hosts['mac']!;
   await until('the row', () => page.row('mac|%1')?.classList.contains('working'));
-  assert.match(mac.feed()!.url, /viewer=[0-9a-f]{32}&every=5000&active=1$/);
+  assert.match(mac.feed()!.url, /viewer=[0-9a-f]{32}&every=5000&active=1&idle=\d+$/);
   mac.update([session('%1'), session('%5')]);
   await until('the new pane', () => page.rows().length === 2);
   mock.timers.tick(29_000);
@@ -251,4 +251,55 @@ test('the ring of a working agent rests while it is scrolled out of sight', asyn
   await until('it rests', () => ring.classList.contains('away'));
   sight(ring, true);
   await until('it turns', () => !ring.classList.contains('away'));
+});
+
+test('a dashboard left in front stops standing for its reader until they are back', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  page = new Page({
+    hosts: { mac: [session('%1', { state: 'working' })] },
+    feeds: true,
+    desktop: true,
+    path: '/t/mac/1',
+  });
+  const mac = page.hosts['mac']!;
+  let said = '';
+  mac.answers['/api/sessions/keep'] = (_, query) => {
+    said = query.toString();
+    return { ok: true };
+  };
+  const minutes = async (n: number): Promise<void> => {
+    for (let i = 0; i < n * 2; i++) {
+      mock.timers.tick(30_000);
+      await pause(10);
+    }
+  };
+  await until('the row', () => page.row('mac|%1')?.classList.contains('working'));
+  await minutes(1);
+  assert.match(said, /active=1&idle=60000$/);
+  await minutes(1);
+  assert.match(said, /active=0/, 'nobody did anything for two minutes');
+  mac.update([session('%1', { unseen: true })]);
+  await pause(20);
+  assert.equal(mac.sent('/api/seen').length, 0, 'the end of the turn was seen by nobody');
+  window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+  await until('it is seen', () => mac.sent('/api/seen').length === 1);
+  await until('the reader is back', () => said.endsWith('active=1&idle=0'));
+});
+
+test('a new pane is not put beside another terminal when the chosen one closes', async () => {
+  page = new Page({ hosts: HOSTS, feeds: true });
+  const mac = page.hosts['mac']!;
+  const row = await until('the row', () => page.row('mac|%2'));
+  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  await until('the actions', () => page.named('New pane'));
+  const actions = row.closest('.tree-row-slot')!.querySelectorAll('button');
+  [...actions].find((b) => b.textContent === 'New pane')!.click();
+  const dialog = await until('the dialog', () => page.find('dialog.create-terminal'));
+  const button = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  assert.equal(button.disabled, false);
+  mac.update(mac.sessions.filter((s) => s.pane !== '%2'));
+  await until('it is gone', () => !page.row('mac|%2'));
+  await until('the refusal', () => button.disabled);
+  dialog.querySelector('form')!.requestSubmit();
+  assert.deepEqual(mac.sent('/api/terminal-create'), []);
 });

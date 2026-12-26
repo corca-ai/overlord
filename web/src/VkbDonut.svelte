@@ -5,12 +5,13 @@
   import type { Direction } from './direction-pad';
   import { spaceDirection } from './vkb-gesture';
   import type { KeySpec } from './vkb-symbols';
+  import { repeater } from './key-repeat';
   import { POPUP_DELAY_MS } from './VkbKey.svelte';
 
   interface Props {
     disabled: boolean;
     hudOpen?: boolean;
-    onarrow: (dir: Direction) => void;
+    onarrow: (dir: Direction) => unknown;
   }
 
   interface NubContact {
@@ -21,6 +22,7 @@
   }
 
   let { disabled, hudOpen = $bindable(false), onarrow }: Props = $props();
+  const repeat = repeater();
 
   let nubEl = $state<HTMLButtonElement>();
   let nubActive = $state(false);
@@ -104,7 +106,7 @@
       nubTick = setInterval(() => {
         const cur = getDir();
         if (disabled || !cur) { stopNubRepeat(); return; }
-        onarrow(cur);
+        repeat(() => onarrow(cur));
       }, 75);
     }, 320);
   }

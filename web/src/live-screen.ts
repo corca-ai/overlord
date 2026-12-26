@@ -1,5 +1,17 @@
 import { errorMessage, headers, parseSnapshot, record, responseJSON } from './protocol';
 import type { Gesture, Size, Snapshot, StreamStatus } from './protocol';
+
+/** A screen that came as the lines that changed, with the others from the one before it. */
+export function wholeScreen(sent: Record<string, unknown>, before: string | null): Record<string, unknown> {
+  const { head, tail, lines } = sent;
+  if (!Array.isArray(lines)) return sent;
+  const kept = before?.split('\n') ?? [];
+  if (typeof head !== 'number' || typeof tail !== 'number' || before === null || head + tail > kept.length)
+    throw new Error('no screen to change');
+  const text = [...kept.slice(0, head), ...(lines as string[]), ...kept.slice(kept.length - tail)].join('\n');
+  return { ...sent, text };
+}
+
 interface Options {
   url: string;
   pane: string;
@@ -59,11 +71,13 @@ class ScreenWatcher {
   private resizing = false;
   private sizeRetry: Timer;
   private sizeFailures = 0;
+  /** The screen this stream sent last, on which the next one may build. */
+  private lastText: string | null = null;
 
   constructor(opts: Options) {
     this.url = opts.url;
     this.pane = opts.pane;
-    this.target = `${opts.url}/api/live?pane=${encodeURIComponent(opts.pane)}${opts.pace ? `&pace=${opts.pace}` : ''}`;
+    this.target = `${opts.url}/api/live?pane=${encodeURIComponent(opts.pane)}&lines=1${opts.pace ? `&pace=${opts.pace}` : ''}`;
     // Every physical row, or the cell grid no longer matches the pane. Current daemons
     // send them all for ansi=1; `lines` keeps an older peer from truncating to 60.
     this.screenUrl = `${opts.url}/api/screen?pane=${encodeURIComponent(opts.pane)}&lines=500&ansi=1`;
@@ -216,6 +230,7 @@ class ScreenWatcher {
     if (explicitClose) this.release(this.viewer, keepSize);
     this.viewer = null;
     this.lastSize = '';
+    this.lastText = null;
     this.source?.close();
     this.source = null;
     clearTimeout(this.watchdog);
@@ -304,8 +319,9 @@ class ScreenWatcher {
   private handleScreenEvent(current: EventSource, event: MessageEvent<string>): void {
     if (this.source !== current || this.stopped) return;
     try {
-      const screen = parseSnapshot(JSON.parse(event.data));
+      const screen = parseSnapshot(wholeScreen(record(JSON.parse(event.data)), this.lastText));
       if (screen.pane !== this.pane) throw new Error('invalid snapshot');
+      this.lastText = screen.text;
       this.live = true;
       this.frameRevision++;
       this.failures = 0;

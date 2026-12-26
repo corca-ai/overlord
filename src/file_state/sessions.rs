@@ -73,10 +73,25 @@ pub(super) fn claude_task(log: Option<&Log>, state: Option<&State>) -> Option<Ta
     task
 }
 
+/// A turn cut short by the end of its process stays open in the transcript. Whoever resumed
+/// it since has not gone on with it.
+pub(super) fn end_orphaned_turn(state: &mut State, log: &Log, pid: i32) {
+    let written = u64::try_from(log.modified / 1_000_000).unwrap_or(0);
+    if state.kind == "working" && procs::bsd_info(pid).is_some_and(|p| written < p.start_secs * 1000) {
+        state.kind = "idle";
+        state.since = written.max(state.since);
+    }
+}
+
+/// Longer than most Stop hooks take.
+const STOP_HOOK_MS: u64 = 20_000;
+
 /// Claude Code keeps its status busy after a turn while it has a teammate, even one that
 /// waits for a message like the session itself. Its transcript tells:
 /// the main chain ended with the turn's final answer, and the status has not changed
 /// since. A status written later is that of a turn the transcript does not show yet.
+/// A Stop hook runs between the two as well, and may send the agent back to work: only
+/// what stays so for a while is over.
 /// The session is still working while agents it started are. Returns whether it is only that.
 pub(super) fn claude_between_turns(
     state: &mut Option<State>,
@@ -90,6 +105,9 @@ pub(super) fn claude_between_turns(
     {
         if agents_at_work() {
             return true;
+        }
+        if crate::now_ms().saturating_sub(ended) < STOP_HOOK_MS {
+            return false;
         }
         state.kind = "idle";
         state.since = ended;

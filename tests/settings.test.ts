@@ -178,3 +178,9 @@ test('syncSettingsAcrossHosts does not clobber local edits made while peer fetch
     globalThis.fetch = prevFetch;
   }
 });
+
+test('a change is later than what it changes, though that came from a clock ahead of this one', () => {
+  const ahead = { ...DEFAULT_SETTINGS, updatedAt: Date.now() + 60_000 };
+  assert.equal(patchTypography(ahead, false, { termFontSize: 18 }).updatedAt, ahead.updatedAt + 1);
+  assert.ok(patchTypography(DEFAULT_SETTINGS, false, { termFontSize: 18 }).updatedAt > Date.now() - 1000);
+});

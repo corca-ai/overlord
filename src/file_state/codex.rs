@@ -193,8 +193,7 @@ fn rollout_quiet_ms(found: Option<(&PathBuf, &Log)>, now: u64) -> u64 {
 
 fn apply_title_override(
     st: &mut State,
-    tk: &'static str,
-    transitioned_to_idle: bool,
+    (tk, since, transitioned_to_idle): (&'static str, u64, bool),
     found: Option<(&PathBuf, &Log)>,
     now: u64,
 ) {
@@ -203,6 +202,10 @@ fn apply_title_override(
     }
     if tk != "idle" || st.kind != "working" {
         st.kind = tk;
+        if tk == "needs_you" {
+            st.since = st.since.max(since);
+            st.source = "codex_title";
+        }
         return;
     }
     let quiet = rollout_quiet_ms(found, now);
@@ -215,6 +218,28 @@ fn apply_title_override(
     }
 }
 
+/// The title is the pane's own: an approval it shows counts, whether or not a rollout is
+/// known, and dates from when it was first seen there. `asked` remembers that.
+pub(super) fn apply_action_required(
+    asked: &mut HashMap<i32, u64>,
+    pid: i32,
+    title: &str,
+    state: &mut Option<State>,
+) -> bool {
+    if !title_action_required(title) {
+        asked.remove(&pid);
+        return false;
+    }
+    let since = *asked.entry(pid).or_insert_with(crate::now_ms);
+    let known = state.take();
+    *state = Some(State {
+        approx: known.as_ref().is_none_or(|st| st.approx),
+        session_id: known.and_then(|st| st.session_id),
+        ..title_state("needs_you", since)
+    });
+    true
+}
+
 pub(super) fn reconcile_codex_title_state(
     codex_titles: &mut HashMap<i32, CodexTitleTrack>,
     pid: i32,
@@ -222,12 +247,6 @@ pub(super) fn reconcile_codex_title_state(
     found: Option<(&PathBuf, &Log)>,
     state: &mut Option<State>,
 ) {
-    if title_action_required(title) {
-        if let Some(st) = state.as_mut() {
-            st.kind = "needs_you";
-        }
-        return;
-    }
     let now = crate::now_ms();
     let track = title_run_state(title)
         .zip(title_thread(title))
@@ -249,7 +268,7 @@ pub(super) fn reconcile_codex_title_state(
         });
     if state.is_none() {
         *state = track.map(|(_, _, s)| s);
-    } else if let (Some(st), Some((tk, transitioned, _))) = (state.as_mut(), track) {
-        apply_title_override(st, tk, transitioned, found, now);
+    } else if let (Some(st), Some((tk, transitioned, seen))) = (state.as_mut(), track) {
+        apply_title_override(st, (tk, seen.since, transitioned), found, now);
     }
 }

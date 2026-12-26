@@ -80,24 +80,30 @@ const NAME = String.raw`\p{L}\p{N}_\-~+@%`;
 // by the sentence's full stop, but not by more of a name ("notes.md.bak"), and
 // by a line number as compilers and agents write it ("src/main.rs:42:7").
 const ESCAPED = String.raw`\\[ \t"'\x60\\]`;
-const ATOM = String.raw`(?:[${NAME}./]|${ESCAPED})`;
+// "app/[id]/page.tsx", "report(final).pdf"; a bracket around a whole path is not a part of it,
+// nor is one before it ("[main]README.md").
+const GROUP = String.raw`(?<=[${NAME}./])(?:\([${NAME}.]{1,64}\)|\[[${NAME}.]{1,64}\])`;
+const ATOM = String.raw`(?:[${NAME}./]|${ESCAPED}|${GROUP})`;
+const FILE = String.raw`(?:[${NAME}]|${GROUP})\.(?:${DOCUMENT}|${SOURCE})`;
 // File extensions are ASCII, so a following CJK/Hangul particle ("WORLD.md에")
 // terminates the path while ASCII suffixes ("notes.md.bak", "README.mdx") do not.
 const END = String.raw`(?![A-Za-z0-9_\-/]|\.[A-Za-z0-9_\-])(?::(\d{1,7})(?::\d{1,7})?(?!\d))?`;
 // A token starts only at its boundary: a failed match must not retry at every
 // character or turn "notes.md.bak" into a link to a suffix of the name.
-const PATH_TEXT = new RegExp(
-  String.raw`(?<![${NAME}./\\])(${ATOM}*?[${NAME}]\.(?:${DOCUMENT}|${SOURCE}))${END}`,
-  'giu',
-);
+const PATH_TEXT = new RegExp(String.raw`(?<![${NAME}./\\])(${ATOM}*?${FILE})${END}`, 'giu');
 // Without quotes, spaces are unambiguous only after a path prefix ("shots/Shot
 // 1.png", "~/My Docs/a.pdf"). Stop at the first complete extension, so surrounding
 // prose such as "and docs/plan.md" never becomes part of a valid earlier path.
+// A space after a slash, or before such a word and another path, is one of the sentence.
+const SPACE = String.raw`(?<!/)[ \t](?!(?:and|or|to|from|into|is|are|was|with)[ \t][^ \t]*/)(?=[${NAME}./])`;
 const SPACED_PATH = new RegExp(
-  String.raw`(?<![${NAME}./\\])((?:(?:[${NAME}.]|${ESCAPED})+/|/)(?:${ATOM}|[ \t](?=[${NAME}./]))*?[${NAME}]\.(?:${DOCUMENT}|${SOURCE}))${END}`,
+  String.raw`(?<![${NAME}./\\])((?:(?:[${NAME}.]|${ESCAPED})+/|/)(?:${ATOM}|${SPACE})*?${FILE})${END}`,
   'giu',
 );
 const QUOTED_PATH = /(?<![\p{L}\p{N}_])(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\.|[^`\\\r\n])*`)/gu;
+/** A command in backquotes, whose arguments are the paths. */
+const COMMAND =
+  /^`(?:\$ )?(?:cat|less|vim?|nano|node|python3?|npx|npm|tsx|bash|sh|zsh|git|rm|cp|mv|ls|head|tail|sed|grep|rg|cargo|diff|touch|bat) /;
 const unescapePath = (path: string): string => path.replace(/\\([ \t"'`\\])/g, '$1');
 
 interface PathMatch {
@@ -112,7 +118,9 @@ function overlapsRange(from: number, to: number, ranges: readonly { from: number
 function quotedPathMatches(text: string): { matches: PathMatch[]; quoted: { from: number; to: number }[] } {
   const matches: PathMatch[] = [],
     quoted: { from: number; to: number }[] = [];
-  for (const match of text.matchAll(QUOTED_PATH)) {
+  // What is quoted inside a command is a path again.
+  const plain = text.replace(QUOTED_PATH, (all) => (COMMAND.test(all) ? ` ${all.slice(1, -1)} ` : all));
+  for (const match of plain.matchAll(QUOTED_PATH)) {
     quoted.push({ from: match.index, to: match.index + match[0].length });
     const value = unescapePath(match[0].slice(1, -1)),
       line = /:(\d{1,7})(?::\d{1,7})?$/.exec(value);

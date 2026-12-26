@@ -5,6 +5,7 @@
 
 mod control;
 mod copied;
+mod frame;
 mod sse;
 
 use std::io;
@@ -18,6 +19,8 @@ use crate::{procs, tmux};
 use control::{Control, Kind, Parser, dirty_event, output_of};
 use copied::{Osc52, changed_buffer, read_buffer};
 
+use frame::{Frame, Look, ScreenEvent};
+
 pub use control::{close, expect_copy, invalidate};
 pub(crate) use sse::Sse;
 
@@ -25,6 +28,8 @@ const FRAME: Duration = Duration::from_millis(50);
 const SLOWEST_FRAME: Duration = Duration::from_secs(1);
 /// After input the screen follows at full speed for this long, whatever the viewer's pace.
 const ANSWERING: Duration = Duration::from_secs(1);
+/// How soon it is looked at again after a look that came before the answer.
+const LOOK_AGAIN: Duration = Duration::from_millis(15);
 const SETTLE: Duration = Duration::from_millis(8);
 const MAX_SETTLE: Duration = Duration::from_millis(32);
 const HEARTBEAT: Duration = Duration::from_secs(20);
@@ -40,9 +45,25 @@ pub struct Target {
     pub started: u64,
 }
 
+/// How a viewer wants its screens.
+#[derive(Clone, Copy)]
+pub struct Manner {
+    pace: Duration,
+    by_lines: bool,
+}
+
+impl Manner {
+    pub fn asked(pace_ms: Option<&str>, by_lines: bool) -> Self {
+        Self {
+            pace: pace(pace_ms),
+            by_lines,
+        }
+    }
+}
+
 /// The least time between two screens while the pane keeps changing by itself, from a
 /// request in milliseconds. A phone asks for fewer screens than a desktop.
-pub fn pace(asked: Option<&str>) -> Duration {
+fn pace(asked: Option<&str>) -> Duration {
     asked
         .and_then(|ms| ms.parse().ok())
         .map_or(FRAME, |ms| Duration::from_millis(ms).clamp(FRAME, SLOWEST_FRAME))
@@ -75,7 +96,7 @@ impl Drop for Slot {
     }
 }
 
-pub fn serve(req: Request, origin: Option<String>, target: Target, pace: Duration, _slot: Slot) {
+pub fn serve(req: Request, origin: Option<String>, target: Target, manner: Manner, _slot: Slot) {
     let Ok(mut out) = Sse::open(req, origin) else { return };
     let Ok(viewer) = crate::viewport::Viewer::new(&target) else {
         return;
@@ -93,7 +114,7 @@ pub fn serve(req: Request, origin: Option<String>, target: Target, pace: Duratio
     if out.event("viewer", &json!({"viewer": viewer.0})).is_err() {
         return;
     }
-    if let Err(e) = watch(control, &target, pace, &mut out) {
+    if let Err(e) = watch(control, &target, manner, &mut out) {
         // Named fault (not EventSource's transport error), so the browser can
         // fall back instead of reconnecting in a hot loop to a missing pane.
         let _ = out.event("fault", &json!({"error": e.to_string()}));
@@ -101,37 +122,25 @@ pub fn serve(req: Request, origin: Option<String>, target: Target, pace: Duratio
     out.finish();
 }
 
-#[derive(serde::Serialize)]
-struct ScreenEvent<'a> {
-    pane: &'a str,
-    #[serde(flatten)]
-    snapshot: &'a FrameSnapshot,
-    ansi: bool,
-}
-
-#[derive(PartialEq, Eq, serde::Serialize)]
-struct FrameSnapshot {
-    text: String,
-    width: u32,
-    height: u32,
-    mouse: bool,
-    mode: String,
-    cursor: tmux::Cursor,
-}
-
 struct FrameState {
     parser: Parser,
     info: tmux::ScreenInfo,
-    previous: Option<FrameSnapshot>,
+    previous: Option<Frame>,
+    /// The viewer puts a screen together from the lines that changed.
+    by_lines: bool,
+    /// The last look found the screen as it was, and nothing was sent.
+    unchanged: bool,
     osc52: Osc52,
 }
 
 impl FrameState {
-    fn new() -> Self {
+    fn new(by_lines: bool) -> Self {
         Self {
             parser: Parser::new(),
             info: tmux::ScreenInfo::default(),
             previous: None,
+            by_lines,
+            unchanged: false,
             osc52: Osc52::default(),
         }
     }
@@ -170,26 +179,23 @@ impl FrameState {
 
     fn emit_screen(&mut self, target: &Target, out: &mut Sse, body: String) -> io::Result<()> {
         let i = &self.info;
-        let snap = FrameSnapshot {
+        let frame = Frame {
             text: body,
-            width: i.width,
-            height: i.height,
-            mouse: i.mouse,
-            mode: i.mode.clone(),
-            cursor: i.cursor,
+            look: Look {
+                width: i.width,
+                height: i.height,
+                mouse: i.mouse,
+                mode: i.mode.clone(),
+                cursor: i.cursor,
+            },
         };
-        if self.previous.as_ref() == Some(&snap) {
+        self.unchanged = self.previous.as_ref() == Some(&frame);
+        if self.unchanged {
             return Ok(());
         }
-        out.event(
-            "screen",
-            &ScreenEvent {
-                pane: &target.pane,
-                snapshot: &snap,
-                ansi: true,
-            },
-        )?;
-        self.previous = Some(snap);
+        let last = self.previous.as_ref().filter(|_| self.by_lines);
+        out.event("screen", &ScreenEvent::new(&target.pane, &frame, last))?;
+        self.previous = Some(frame);
         Ok(())
     }
 
@@ -203,7 +209,8 @@ impl FrameState {
         match kind {
             Kind::Attach => {}
             Kind::Size => {
-                self.info = tmux::ScreenInfo::parse(&body).map_err(io::Error::other)?;
+                let info = info_here(&body, &target.session)?;
+                self.info = tmux::ScreenInfo::parse(info).map_err(io::Error::other)?;
                 if self.info.width == 0 || self.info.height == 0 {
                     return Err(io::Error::other("invalid pane size"));
                 }
@@ -216,6 +223,16 @@ impl FrameState {
             Kind::Screen | Kind::ScrolledScreen => self.emit_screen(target, out, body)?,
         }
         Ok(())
+    }
+}
+
+/// What is known of the pane, as long as it is in the session: tmux tells its client nothing
+/// of what goes on in another one. A window in several sessions may be named by any of them.
+fn info_here<'a>(answer: &'a str, session: &str) -> io::Result<&'a str> {
+    let mut parts = answer.splitn(3, '|');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(now), Some(linked), Some(info)) if now == session || linked != "0" => Ok(info),
+        _ => Err(io::Error::other("pane moved to another session")),
     }
 }
 
@@ -264,6 +281,14 @@ impl WatchSchedule {
         }
     }
 
+    /// A look for the answer to a key came before the program had written it, and does not count
+    /// as a frame: the answer would wait for the next one.
+    fn looked_early(&mut self) {
+        if self.last_request < self.answering_until {
+            self.last_request -= FRAME - LOOK_AGAIN;
+        }
+    }
+
     fn step(&mut self, c: &mut Control, state: &mut FrameState, target: &Target, out: &mut Sse) -> io::Result<Instant> {
         let now = Instant::now();
         if now >= self.ping {
@@ -295,13 +320,17 @@ impl WatchSchedule {
     }
 }
 
-fn watch(mut c: Control, target: &Target, pace: Duration, out: &mut Sse) -> io::Result<()> {
-    let mut state = FrameState::new();
-    let mut sched = WatchSchedule::new(Instant::now(), pace);
+fn watch(mut c: Control, target: &Target, manner: Manner, out: &mut Sse) -> io::Result<()> {
+    let mut state = FrameState::new(manner.by_lines);
+    let mut sched = WatchSchedule::new(Instant::now(), manner.pace);
     loop {
         let until = sched.step(&mut c, &mut state, target, out)?;
         let (lines, invalidated) = c.read_lines(until.saturating_duration_since(Instant::now()))?;
-        if state.process_lines(&mut c, target, out, lines)? || invalidated {
+        let changed = state.process_lines(&mut c, target, out, lines)?;
+        if std::mem::take(&mut state.unchanged) {
+            sched.looked_early();
+        }
+        if changed || invalidated {
             sched.changed(Instant::now(), invalidated);
         }
     }
@@ -329,20 +358,23 @@ mod tests {
         serde_json::from_str(data).unwrap()
     }
 
-    #[test]
-    fn screen_chunk_preserves_wire_format_and_suppresses_duplicates() {
-        let mut state = FrameState::new();
-        state.info.width = 80;
-        state.info.height = 24;
-        let target = Target {
+    fn a_target() -> Target {
+        Target {
             pane: "%1".into(),
             session: "$1".into(),
             pid: 1,
             started: 1,
-        };
+        }
+    }
+
+    #[test]
+    fn screen_chunk_preserves_wire_format_and_suppresses_duplicates() {
+        let mut state = FrameState::new(true);
+        state.info.width = 80;
+        state.info.height = 24;
         let mut out = Sse::from_writer(Box::new(io::sink())).unwrap();
         let text = "한글\n\x1b[0m\"";
-        state.emit_screen(&target, &mut out, text.into()).unwrap();
+        state.emit_screen(&a_target(), &mut out, text.into()).unwrap();
         assert_eq!(
             screen_data(&out.buf),
             json!({
@@ -351,8 +383,31 @@ mod tests {
             })
         );
         out.buf.clear();
-        state.emit_screen(&target, &mut out, text.into()).unwrap();
+        state.emit_screen(&a_target(), &mut out, text.into()).unwrap();
         assert!(out.buf.is_empty());
+    }
+
+    #[test]
+    fn only_a_viewer_that_asks_gets_the_changed_lines_and_a_new_size_is_sent_whole() {
+        for by_lines in [true, false] {
+            let mut out = Sse::from_writer(Box::new(io::sink())).unwrap();
+            let mut state = FrameState::new(by_lines);
+            let mut sent = |width, text: &str| {
+                state.info.width = width;
+                out.buf.clear();
+                state.emit_screen(&a_target(), &mut out, text.into()).unwrap();
+                screen_data(&out.buf)
+            };
+            assert_eq!(sent(80, "a\nb")["text"], "a\nb");
+            let next = sent(80, "a\nx");
+            if by_lines {
+                assert_eq!((&next["head"], &next["tail"]), (&json!(1), &json!(0)));
+                assert_eq!((&next["lines"], &next["text"]), (&json!(["x"]), &json!(null)));
+            } else {
+                assert_eq!((&next["text"], &next["lines"]), (&json!("a\nx"), &json!(null)));
+            }
+            assert_eq!(sent(90, "a\ny")["text"], "a\ny");
+        }
     }
 
     #[test]
@@ -387,6 +442,9 @@ mod tests {
         assert_eq!(sched.capture_at(), Some(start + ms(150)), "output that goes on");
         sched.changed(start + ms(20), true);
         assert_eq!(sched.capture_at(), Some(start + FRAME), "an echo");
+        sched.looked_early();
+        sched.changed(start + ms(21), false);
+        assert_eq!(sched.capture_at(), Some(start + ms(29)), "the echo of a slower program");
         sched.last_request = start + ms(2000);
         assert_eq!(sched.capture_at(), Some(start + ms(2150)), "long after the input");
         sched.dirty_first = None;

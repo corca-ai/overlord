@@ -231,5 +231,6 @@ fn cmd_toggle(id: &str, enable: bool) -> Result<(), String> {
     entry.enabled = enable;
     save_extensions_config(&extensions_config_path(), &cfg)?;
     println!("{} {}", if enable { "Enabled" } else { "Disabled" }, id);
+    println!("A running daemon follows after Reload in its Settings.");
     Ok(())
 }

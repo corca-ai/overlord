@@ -17,6 +17,10 @@ pub(crate) struct PaneSnapshot {
     pub preview: String,
     /// When the pane entered `state`, by its own host's clock.
     pub state_at: Option<u64>,
+    /// The conversation of the agent, if its host knows.
+    pub session: Option<String>,
+    /// When the agent's latest turn began.
+    pub turn_at: Option<u64>,
     /// Whether nobody has looked at the pane since it stopped.
     pub unseen: bool,
 }
@@ -56,6 +60,8 @@ pub(crate) fn snapshot_from_session(v: &Value) -> Option<(String, PaneSnapshot)>
             proj,
             preview: session_preview(v),
             state_at: v.get("state_at").and_then(Value::as_u64),
+            session: v.get("session_id").and_then(Value::as_str).map(String::from),
+            turn_at: v.pointer("/task/started_at").and_then(Value::as_u64),
             unseen: v.get("unseen").and_then(Value::as_bool).unwrap_or(true),
         },
     ))
@@ -69,8 +75,31 @@ fn notif_body(preview: &str, fallback: &str) -> String {
     if preview.is_empty() { fallback } else { preview }.to_string()
 }
 
+fn is_newer(now: Option<u64>, before: Option<u64>) -> bool {
+    now.zip(before).is_some_and(|(now, before)| now > before)
+}
+
+/// The agent asks again: what it asked at the look before was answered meanwhile.
+fn asks_anew(prev: &PaneSnapshot, cur: &PaneSnapshot) -> bool {
+    cur.state == "needs_you" && prev.state == "needs_you" && is_newer(cur.state_at, prev.state_at)
+}
+
+/// A turn began since the look before. In another conversation it may be of any age.
+fn began_turn(prev: &PaneSnapshot, cur: &PaneSnapshot) -> bool {
+    let switched = prev.session.is_some() && cur.session.is_some() && prev.session != cur.session;
+    !switched && is_newer(cur.turn_at, prev.turn_at)
+}
+
+/// The agent stopped, and worked since the look before, whether or not that saw it work.
+fn has_finished(prev: &PaneSnapshot, cur: &PaneSnapshot) -> bool {
+    let worked = is_active_state(&prev.state) || prev.state == "needs_you" || began_turn(prev, cur);
+    cur.state == "idle" && worked
+}
+
 fn agent_transition(host: &str, prev: &PaneSnapshot, cur: &PaneSnapshot) -> Option<(&'static str, String, String)> {
-    let newly_needs = (cur.state == "needs_you" && prev.state != "needs_you") || (cur.pending > 0 && prev.pending == 0);
+    let newly_needs = (cur.state == "needs_you" && prev.state != "needs_you")
+        || asks_anew(prev, cur)
+        || (cur.pending > 0 && prev.pending == 0);
     if newly_needs {
         return Some((
             "needs_you",
@@ -85,7 +114,7 @@ fn agent_transition(host: &str, prev: &PaneSnapshot, cur: &PaneSnapshot) -> Opti
             notif_body(&cur.preview, "Agent encountered an error"),
         ));
     }
-    if is_active_state(&prev.state) && cur.state == "idle" {
+    if has_finished(prev, cur) {
         return Some((
             "idle",
             format!("{host} · {} finished", cur.proj),
@@ -125,7 +154,8 @@ pub(crate) struct PushDedup {
 
 impl PushDedup {
     pub fn reset_if_resumed(&mut self, key: &str, prev: &PaneSnapshot, cur: &PaneSnapshot) {
-        if !is_active_state(&prev.state) && is_active_state(&cur.state) {
+        let resumed = is_active_state(&cur.state) || began_turn(prev, cur);
+        if (!is_active_state(&prev.state) && resumed) || asks_anew(prev, cur) {
             self.forget(key);
         }
     }

@@ -16,6 +16,14 @@
   -webkit-touch-callout: none;
   touch-action: none;
 }
+/* A phone on its side: keys as large as its width allows would leave no room for the terminal. */
+@media (max-height: 500px) and (max-width: 899px) {
+  .vkb {
+    --kh-base: clamp(30px, 10vh, 41px);
+    --kf: 14px;
+    --khint: 8px;
+  }
+}
 .vkb * {
   user-select: none;
   -webkit-user-select: none;
