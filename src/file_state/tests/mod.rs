@@ -11,6 +11,7 @@ mod turns;
 use super::checkpoint::Checkpoint;
 use super::log::Log;
 use super::parse::timestamp;
+use super::{MAX_RECORD, TAIL, UNIT};
 use crate::procs::Agent;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -42,11 +43,19 @@ pub(super) fn append(path: &Path, bytes: &[u8]) {
         .unwrap();
 }
 
-pub(super) fn write_filler(file: &mut File, count: usize) {
+/// Pushes what was written before out of the tail that is read first.
+pub(super) fn write_filler(file: &mut File) {
     let filler = format!("{{\"type\":\"tool_result\",\"content\":\"{}\"}}\n", "x".repeat(2000));
-    for _ in 0..count {
-        file.write_all(filler.as_bytes()).unwrap();
-    }
+    let count = 7 * UNIT as usize / filler.len();
+    file.write_all(filler.repeat(count).as_bytes()).unwrap();
+}
+
+/// A record of work, of which 16 make a unit.
+pub(super) fn work_record() -> String {
+    format!(
+        "{{\"type\":\"response_item\",\"payload\":{{\"type\":\"reasoning\",\"encrypted_content\":\"{}\"}}}}\n",
+        "x".repeat(UNIT as usize / 16)
+    )
 }
 
 /// A rollout whose current request the reverse search cannot recover: its record
@@ -61,16 +70,13 @@ pub(super) fn rollout_with_a_request_only_a_live_log_can_know(path: &Path) {
     )
     .unwrap();
     file.write_all(&event("task_started", "2026-12-03T04:43:11Z")).unwrap();
-    writeln!(file,"{}",json!({"type":"response_item","timestamp":"2026-12-03T04:43:11Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":format!("keep going {}","x".repeat(2*1024*1024))}]}})).unwrap();
+    writeln!(file,"{}",json!({"type":"response_item","timestamp":"2026-12-03T04:43:11Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":format!("keep going {}","x".repeat(2*MAX_RECORD))}]}})).unwrap();
     writeln!(file,"{}",json!({"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"open","arguments":json!({"questions":[{"title":"Continue?"}]}).to_string()}})).unwrap();
 }
 
 pub(super) fn hours_of_work() -> Vec<u8> {
-    let filler = format!(
-        "{{\"type\":\"response_item\",\"payload\":{{\"type\":\"reasoning\",\"encrypted_content\":\"{}\"}}}}\n",
-        "x".repeat(64 * 1024)
-    );
-    let mut bytes = filler.repeat(100).into_bytes(); // 6.4 MiB: past the 4 MiB tail
+    let mut bytes = work_record().repeat(100).into_bytes();
+    assert!(bytes.len() as u64 > TAIL);
     bytes.extend_from_slice(b"{\"type\":\"response_item\",\"timestamp\":\"2026-12-03T11:07:27Z\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"progress so far\"}]}}\n");
     bytes
 }

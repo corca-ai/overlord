@@ -351,6 +351,19 @@ const TEAM = {
 };
 const headings = (): string[] => [...document.querySelectorAll('.tree-machine h2')].map((h) => h.textContent ?? '');
 
+test('the tools under a wide list keep room for the home indicator only while no keyboard lies on it', async () => {
+  page = new Page({ hosts: TEAM, tablet: true });
+  await until('all rows', () => page.rows().length === 4);
+  const above = (): boolean => page.find('.list-toolbar.pinned')!.classList.contains('above-keyboard');
+  assert.equal(above(), false);
+  await page.click('mac|%1');
+  await until('the keyboard', () => page.key('q'));
+  assert.equal(above(), true);
+  history.back();
+  await until('the keyboard gone', () => !page.key('q'));
+  assert.equal(above(), false);
+});
+
 test('the list divided by project shows who works on it, on whichever machine', async () => {
   page = new Page({ hosts: TEAM });
   await until('all rows', () => page.rows().length === 4);
@@ -367,6 +380,47 @@ test('the list divided by project shows who works on it, on whichever machine', 
   await page.click('Group by machine');
   assert.deepEqual(headings(), ['mac', 'mini']);
   assert.equal(loadGrouping(), 'machine');
+});
+
+test('the load of every machine stands above the projects, also of one that is gone', async () => {
+  page = new Page({ hosts: TEAM, desktop: true });
+  const sample = { seq: 1, at: Date.now(), cpu: 41.6, gpu: 0, mem: 50 };
+  const disk = { available: 591e9, total: 1e12 };
+  page.hosts['mac']!.answers['/api/metrics'] = () => ({ capacity: 720, mem_total: 32, disk, samples: [sample] });
+  const lines = (): string[] =>
+    [...document.querySelectorAll('.machines .line .label')].map((l) => l.textContent.trim());
+  await until('all rows', () => page.rows().length === 4);
+  assert.deepEqual(lines(), [], 'by machine, each says it at its own head');
+  await page.click('Group by project');
+  assert.deepEqual(lines(), ['mac', 'mini']);
+  const mac = page.find('.machines .line:not(.headings)')!;
+  await until('its load', () => mac.querySelector('.spark.cpu')?.getAttribute('aria-label')?.startsWith('CPU 42%'));
+  assert.equal(mac.querySelector('.disk .value')!.textContent, '591 GB');
+  assert.equal(mac.textContent.includes('CPU'), false, 'the heading names the columns once');
+  page.hosts['mini']!.online = false;
+  await until('mini marked as gone', () => {
+    window.dispatchEvent(new Event('focus'));
+    return page.find('.machines .offline .label')?.textContent.trim() === 'mini';
+  });
+});
+
+test('two panes are swapped by the keyboard, but not where the list is divided by project', async () => {
+  page = new Page({ hosts: { mac: [session('%1'), session('%2')] }, desktop: true });
+  await until('the rows', () => page.rows().length === 2);
+  const press = (id: string, shiftKey: boolean): void => {
+    const row = page.row(id)!.querySelector('.tree-pane') ?? page.row(id)!;
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey, detail: 0 }));
+  };
+  const mac = page.hosts['mac']!;
+  await page.click('Group by project');
+  press('mac|%1', true);
+  await until('it opened instead', () => page.row('mac|%1')!.classList.contains('sel'));
+  await page.click('Group by machine');
+  press('mac|%1', true);
+  press('mac|%2', false);
+  await until('the swap', () => mac.sent('/api/pane-move').length === 1);
+  const { source, target, mode } = mac.sent('/api/pane-move')[0]!;
+  assert.deepEqual([source, target, mode], ['%1', '%2', 'swap']);
 });
 
 test('dividing the list anew keeps the open terminal, and a swipe follows the order in sight', async () => {

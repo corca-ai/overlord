@@ -65,6 +65,15 @@ codex on b (as of 2h ago)
 }
 
 #[test]
+fn sizes_and_spans_change_their_unit_before_they_grow_long() {
+    let sizes = [0.0, 591.4e9, 999.4e9, 999.6e9, 1.25e12].map(disk_size);
+    assert_eq!(sizes, ["0 GB", "591 GB", "999 GB", "1.0 TB", "1.2 TB"]);
+    let hour = 3_600_000.0;
+    let spans = [1.0, 1.5 * hour, 2.0 * hour, 47.0 * hour, 60.0 * hour].map(span);
+    assert_eq!(spans, ["1m", "90m", "2h", "47h", "2.5d"]);
+}
+
+#[test]
 fn the_pace_is_what_is_left_against_the_time_that_is_left() {
     for (remaining, left, word) in [
         (0.0, 50.0, "used up"),

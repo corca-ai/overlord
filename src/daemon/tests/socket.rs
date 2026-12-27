@@ -26,8 +26,9 @@ fn a_false_length_costs_no_memory() {
     assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
 }
 
-#[test]
-fn a_connection_does_not_wait_for_another_one_to_end() {
+/// After their answer the connections stay open, as a browser's do. One ends, which frees one
+/// thread, and several come at that very moment.
+fn come_and_go(rounds: usize) {
     let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
     let address = server.server_addr().to_ip().unwrap();
     let bell = Doorbell::hang(address);
@@ -37,12 +38,9 @@ fn a_connection_does_not_wait_for_another_one_to_end() {
             let _ = request.respond(tiny_http::Response::from_string("here"));
         }
     });
-    // After their answer they stay open, as a browser's do. One ends, which frees one thread,
-    // and several come.
     let mut open: Vec<TcpStream> = Vec::new();
-    for _ in 0..60 {
+    for _ in 0..rounds {
         open.pop();
-        std::thread::sleep(Duration::from_millis(5));
         let mut burst: Vec<_> = (0..4).map(|_| TcpStream::connect(address).unwrap()).collect();
         for client in &mut burst {
             client.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
@@ -53,4 +51,11 @@ fn a_connection_does_not_wait_for_another_one_to_end() {
         }
         open.append(&mut burst);
     }
+}
+
+/// Without the doorbell about every sixth round of this leaves somebody waiting. More of them
+/// would use up the ports of the machine.
+#[test]
+fn a_connection_does_not_wait_for_another_one_to_end() {
+    (0..3).for_each(|_| come_and_go(60));
 }

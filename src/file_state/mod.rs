@@ -27,13 +27,16 @@ pub(crate) use sessions::codex_home;
 pub use tracker::Tracker;
 pub use watch::{Watch, Watched};
 
-pub(super) const TAIL: u64 = 4 * 1024 * 1024;
+/// What the sizes below are measured in: a MiB. Tests use a sixteenth, which keeps every
+/// proportion and spares them transcripts of tens of MiB.
+pub(super) const UNIT: u64 = if cfg!(test) { 64 * 1024 } else { 1024 * 1024 };
+pub(super) const TAIL: u64 = 4 * UNIT;
 /// The most transcript read in one go to bring a log up to date: forward from where
 /// it was last read (exact, and the normal case, restarts included, thanks to the
 /// checkpoints), or backwards from the end for one never seen before. About half a
 /// second of parsing. A log further behind than this starts over from its tail.
-pub(super) const RECOVER: u64 = 256 * 1024 * 1024;
-pub(super) const CHUNK: usize = 512 * 1024;
+pub(super) const RECOVER: u64 = 256 * UNIT;
+pub(super) const CHUNK: usize = UNIT as usize / 2;
 /// Checkpoints are written at most this often. A stale one costs only the re-reading
 /// of what was appended since.
 pub(super) const SAVE_EVERY: u64 = 30_000;
@@ -41,7 +44,7 @@ pub(super) const SAVE_EVERY: u64 = 30_000;
 /// pane is merely missing from a scan.
 pub(super) const KEEP_UNUSED: u64 = 24 * 60 * 60 * 1000;
 pub(super) const CHECKPOINT_VERSION: u64 = 2;
-pub(super) const MAX_RECORD: usize = 1024 * 1024;
+pub(super) const MAX_RECORD: usize = UNIT as usize;
 /// A record arriving on the live tail may be as large as the tail read itself: a
 /// prompt with a pasted image is a few MiB of base64 and must still register as a
 /// request. (The startup reverse search keeps the smaller bound its windows overlap by.)

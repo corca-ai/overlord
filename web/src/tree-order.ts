@@ -22,10 +22,10 @@ export function saveGrouping(grouping: Grouping): void {
   }
 }
 /** By name; the sessions without a project come last. */
-function projectOrder(a: Session, b: Session): number {
-  if (a.project === b.project) return 0;
-  if (!a.project || !b.project) return a.project ? -1 : 1;
-  return a.project < b.project ? -1 : 1;
+function projectOrder(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a || !b) return a ? -1 : 1;
+  return a < b ? -1 : 1;
 }
 export function treeOrder<T extends { h: Peer; s: Session }>(
   rows: readonly T[],
@@ -35,7 +35,7 @@ export function treeOrder<T extends { h: Peer; s: Session }>(
   const machines = new Map(peers.map((peer, index) => [peer.name, index]));
   return [...rows].sort(
     (a, b) =>
-      (grouping === 'project' ? projectOrder(a.s, b.s) : 0) ||
+      (grouping === 'project' ? projectOrder(a.s.project, b.s.project) : 0) ||
       (machines.get(a.h.name) ?? 0) - (machines.get(b.h.name) ?? 0) ||
       (a.s.tmuxSession < b.s.tmuxSession ? -1 : a.s.tmuxSession > b.s.tmuxSession ? 1 : 0) ||
       Number(a.s.windowIndex) - Number(b.s.windowIndex) ||
@@ -112,7 +112,8 @@ export function groupProjects<T extends { h: Peer; s: Session; live: boolean }>(
   for (const row of treeOrder(rows, peers, 'project')) getOrCreate(projects, row.s.project, () => [] as T[]).push(row);
   // Such an agent may have been the last of its project.
   for (const { project } of held) getOrCreate(projects, project, () => [] as T[]);
-  return [...projects.entries()].map(([project, children]) => ({
+  const inOrder = [...projects].sort(([a], [b]) => projectOrder(a, b));
+  return inOrder.map(([project, children]) => ({
     key: `project:${project}`,
     title: project || 'No project',
     host: null,

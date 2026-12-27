@@ -1,5 +1,6 @@
 mod files;
 mod http;
+mod pages;
 mod socket;
 mod team;
 

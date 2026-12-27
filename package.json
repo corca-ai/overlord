@@ -13,7 +13,7 @@
     "build": "npm run check && vite build && ./scripts/check-bundle.sh",
     "dev": "vite --host 127.0.0.1",
     "test": "tsx --test --test-force-exit tests/*.test.ts",
-    "test:coverage": "tsx --test --test-force-exit --experimental-test-coverage --test-coverage-include='web/src/**' --test-coverage-lines=76 tests/*.test.ts"
+    "test:coverage": "tsx --test --test-force-exit --experimental-test-coverage --test-coverage-include='web/src/**' --test-coverage-lines=83 tests/*.test.ts"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",

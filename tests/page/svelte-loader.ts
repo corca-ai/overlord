@@ -1,15 +1,39 @@
 // Lets Node import the app's components as they are: compiled for the browser, without a bundler.
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { transformSync } from 'esbuild';
-import { compile, compileModule } from 'svelte/compiler';
+import { compile, compileModule, VERSION } from 'svelte/compiler';
 
 const DEV = process.env['NODE_ENV'] !== 'production';
+
+// Every test file is a process of its own, and most of them load the whole page.
+const KEPT = fileURLToPath(new URL('../../node_modules/.cache/overlord-page/', import.meta.url));
+mkdirSync(KEPT, { recursive: true });
+const RECIPE = `${VERSION} ${DEV} ${readFileSync(fileURLToPath(import.meta.url), 'utf8')}`;
 
 function compiled(url: string): string {
   const filename = fileURLToPath(url),
     source = readFileSync(filename, 'utf8');
+  // One file for each source, signed with what it was made of. The signature comes last: coverage counts lines.
+  const kept = KEPT + basename(filename);
+  const signature = `\n//${createHash('sha256').update(`${RECIPE}\0${filename}\0${source}`).digest('hex')}`;
+  try {
+    const code = readFileSync(kept, 'utf8');
+    if (code.endsWith(signature)) return code;
+  } catch {
+    // Not compiled yet.
+  }
+  const code = compileFile(filename, source) + signature;
+  // Written aside and moved, so that no other process reads half of it.
+  writeFileSync(`${kept}.${process.pid}`, code);
+  renameSync(`${kept}.${process.pid}`, kept);
+  return code;
+}
+
+function compileFile(filename: string, source: string): string {
   if (filename.endsWith('.svelte')) {
     return compile(source, { filename, generate: 'client', css: 'external', dev: DEV }).js.code;
   }

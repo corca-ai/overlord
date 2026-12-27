@@ -124,11 +124,23 @@ fn or_die(res: Result<(), String>) {
     }
 }
 
+/// Whoever reads our words may have had enough, as `head` does. Rust would panic at that; other
+/// commands just end. The daemon and the status line write to programs of their own, and must
+/// outlive them.
+fn end_with_the_reader() {
+    // SAFETY: the default action is a valid handler, and no other thread runs yet.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]).to_vec();
     let uninstall = rest.iter().any(|a| a == "--uninstall");
-    match args.first().map(String::as_str) {
+    let command = args.first().map(String::as_str);
+    if !matches!(command, Some("daemon" | "hook" | "quota-statusline")) {
+        end_with_the_reader();
+    }
+    match command {
         Some("hook") => hook::run(&rest),
         Some("daemon") => daemon::run(parse_daemon_config(&rest)),
         Some("ext") => or_die(ext::cli::run(&rest)),

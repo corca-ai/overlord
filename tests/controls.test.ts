@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { directionPad, type Direction } from '../web/src/direction-pad';
 import { toolbarButton } from '../web/src/toolbar-button';
+import { pass, useClock } from './page/clock';
 
-const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+useClock();
 
 function padFixture(press?: (d: Direction, s: boolean) => Promise<boolean>) {
   const win = Object.assign(new EventTarget(), { visualViewport: new EventTarget() });
@@ -120,7 +121,7 @@ test('single pad chooses all four directions, preserves focus, and emits nothing
       [120, 100, 'Right'],
     ] as const) {
       f.pointer('pointermove', x, y);
-      await pause(0);
+      await pass(0);
       assert.equal(f.keys.at(-1)?.key, key);
     }
     f.pointer('pointerup', 120, 100);
@@ -129,7 +130,7 @@ test('single pad chooses all four directions, preserves focus, and emits nothing
     const count = f.keys.length;
     f.pointer('pointerdown');
     f.pointer('pointerup');
-    await pause(100);
+    await pass(100);
     assert.equal(f.keys.length, count);
   } finally {
     f.action.destroy();
@@ -141,18 +142,18 @@ test('holding a direction repeats; center and release stop further input', async
   try {
     f.pointer('pointerdown');
     f.pointer('pointermove', 100, 80);
-    await pause(460);
+    await pass(460);
     assert.ok(f.keys.length >= 2, 'holding must repeat');
     f.pointer('pointermove', 100, 100);
     const count = f.keys.length;
-    await pause(150);
+    await pass(150);
     assert.equal(f.keys.length, count, 'neutral stops repeat');
     f.pointer('pointermove', 120, 100);
-    await pause(0);
+    await pass(0);
     assert.equal(f.keys.at(-1)?.key, 'Right');
     f.pointer('pointerup', 120, 100);
     const end = f.keys.length;
-    await pause(400);
+    await pass(400);
     assert.equal(f.keys.length, end, 'release stops repeat');
   } finally {
     f.action.destroy();
@@ -173,16 +174,16 @@ test('slow delivery never builds repeat backlog; only the latest pending directi
   try {
     f.pointer('pointerdown');
     f.pointer('pointermove', 100, 80);
-    await pause(380);
+    await pass(380);
     assert.deepEqual(keys, ['Up']);
     f.pointer('pointermove', 120, 100);
     f.pointer('pointermove', 100, 120);
     assert.deepEqual(keys, ['Up']);
     release!(true);
-    await pause(5);
+    await pass(5);
     assert.deepEqual(keys, ['Up', 'Down'], 'do not replay an obsolete intermediate direction');
     f.pointer('pointerup', 100, 120);
-    await pause(120);
+    await pass(120);
     assert.equal(keys.length, 2);
   } finally {
     f.action.destroy();
@@ -203,7 +204,7 @@ test('release during an in-flight request stops repeat when the acknowledgement 
     f.pointer('pointermove', 120, 100);
     f.pointer('pointerup', 120, 100);
     release!(true);
-    await pause(400);
+    await pass(400);
     assert.equal(count, 1);
   } finally {
     f.action.destroy();
@@ -217,7 +218,7 @@ test('Shift is preserved and cancellation, hidden page, disabled state and resiz
       f.shift(true);
       f.pointer('pointerdown');
       f.pointer('pointermove', 100, 80);
-      await pause(0);
+      await pass(0);
       assert.equal(f.keys[0]?.shift, true);
       if (reason === 'cancel') f.pointer('pointercancel');
       if (reason === 'hidden') {
@@ -232,7 +233,7 @@ test('Shift is preserved and cancellation, hidden page, disabled state and resiz
         f.doc.dispatchEvent(e);
       }
       if (reason === 'destroy') f.action.destroy();
-      await pause(350);
+      await pass(350);
       assert.equal(f.keys.length, 1, `${reason} must stop repeats`);
     } finally {
       f.action.destroy();

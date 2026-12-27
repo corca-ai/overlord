@@ -247,3 +247,92 @@ pub(super) fn recent_tool_links(path: &Path) -> Vec<crate::file_state::RecentLin
     cache.insert(path.to_path_buf(), (mtime, len, val.clone()));
     val
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Antigravity writes each argument as JSON within a string.
+    fn quoted(text: &str) -> serde_json::Value {
+        json!(json!(text).to_string())
+    }
+
+    fn told(name: &str, args: &serde_json::Value) -> Option<String> {
+        format_agy_tool(name, args)
+    }
+
+    #[test]
+    fn a_tool_is_told_in_a_few_words() {
+        for (name, key, value, words) in [
+            ("run_command", "CommandLine", "\n cargo test\nrm x", "Run: cargo test"),
+            ("run_command", "toolSummary", "Run the tests", "Run the tests"),
+            ("edit_file", "Path", "/repo/src/main.rs", "Edit main.rs"),
+            ("read_file", "", "", "Read"),
+            ("search_web", "query", "tmux hooks", "Search: tmux hooks"),
+            ("exit_plan_mode", "", "", "Plan ready"),
+            ("new_tool", "Description", "plain words", "new_tool: plain words"),
+        ] {
+            let args = json!({ key: quoted(value) });
+            assert_eq!(told(name, &args).as_deref(), Some(words), "{name} {args}");
+        }
+        assert_eq!(told("manage_task", &json!({})), None);
+    }
+
+    #[test]
+    fn a_question_and_a_step_are_told_by_their_own_words() {
+        let asked = json!([{ "question": "Which one?" }]);
+        for questions in [json!(asked.to_string()), asked] {
+            let args = json!({ "questions": questions });
+            assert_eq!(told("ask_question", &args).as_deref(), Some("Which one?"));
+        }
+        assert_eq!(told("ask_question", &json!({})).as_deref(), Some("Question"));
+        let steps = json!([{ "title": "read", "status": "done" }, { "title": "Build it", "status": "in_progress" }]);
+        let step = |steps: String| told("update_steps", &json!({ "steps": steps }));
+        assert_eq!(step(steps.to_string()).as_deref(), Some("Build it"));
+        assert_eq!(step("[]".into()), None);
+    }
+
+    fn transcript(name: &str, records: &[serde_json::Value]) -> PathBuf {
+        let path = crate::state_file(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let lines: String = records.iter().map(|r| format!("{r}\n")).collect();
+        std::fs::write(&path, lines).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_last_tool_counts_and_a_thought_only_where_there_is_none() {
+        let thought = json!({ "type": "PLANNER_RESPONSE", "thinking": "What now" });
+        let call = |name: &str| json!({ "type": "PLANNER_RESPONSE", "tool_calls": [{ "name": name, "args": {} }] });
+        let path = transcript("agy-thought.jsonl", std::slice::from_ref(&thought));
+        assert_eq!(latest_activity(&path).as_deref(), Some("Thinking: What now"));
+        let path = transcript(
+            "agy-tool.jsonl",
+            &[call("read_file"), call("finish"), thought, call("manage_task")],
+        );
+        assert_eq!(latest_activity(&path).as_deref(), Some("Finish"));
+        assert_eq!(
+            latest_activity(&path).as_deref(),
+            Some("Finish"),
+            "as it was remembered"
+        );
+        assert_eq!(latest_activity(Path::new("/nowhere/agy.jsonl")), None);
+    }
+
+    #[test]
+    fn files_that_tools_touched_become_links_of_their_turn() {
+        let touch = |name: &str, key: &str, path: &str| json!({ "type": "PLANNER_RESPONSE", "tool_calls": [{ "name": name, "args": { key: quoted(path) } }] });
+        let records = [
+            touch("read_file", "Path", "/repo/old.md"),
+            json!({ "type": "USER_INPUT" }),
+            touch("run_workflow", "ScriptPath", "/repo/flow.md"),
+            touch("search_web", "query", "/repo/no.md"),
+        ];
+        let links = recent_tool_links(&transcript("agy-links.jsonl", &records));
+        let mut told: Vec<_> = links.iter().map(|l| (l.target.as_str(), l.current_turn)).collect();
+        told.sort_unstable();
+        assert_eq!(told, [("/repo/flow.md", true), ("/repo/old.md", false)]);
+        assert!(recent_tool_links(Path::new("/nowhere/agy.jsonl")).is_empty());
+    }
+}

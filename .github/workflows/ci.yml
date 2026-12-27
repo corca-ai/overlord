@@ -135,4 +135,4 @@ jobs:
         if: runner.os == 'Linux'
         env:
           OVERLORD_REQUIRE_TMUX: 1
-        run: cargo llvm-cov --workspace --summary-only --fail-under-lines 77
+        run: cargo llvm-cov --workspace --summary-only --fail-under-lines 83

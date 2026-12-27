@@ -6,12 +6,15 @@ Verification combines fast Rust and TypeScript unit tests that run the real daem
 - Tests of the per-OS readers live in the module they test ([`src/procs/linux.rs`](../src/procs/linux.rs), [`src/metrics/macos.rs`](../src/metrics/macos.rs), and their siblings), so they compile only on that OS and inspect the test process itself.
 - Tests talk to a model of `tmux` ([`src/tmux/fake.rs`](../src/tmux/fake.rs)), and no test can reach the server you work in: without a model or a server of its own, a test's `tmux` command fails. Some tests start a real `tmux` on a private socket. One runs the same window and pane changes on the model and on the real server and compares them ([`src/viewport/tests/contract.rs`](../src/viewport/tests/contract.rs)), which is what lets the others trust the model; extend its story when Overlord uses `tmux` in a new way. Others follow live streams, the lasting client, and grouped sessions. All are skipped where `tmux` is missing, unless `OVERLORD_REQUIRE_TMUX` is set, as in CI.
 - Requests go straight into the router ([`src/daemon/tests/http.rs`](../src/daemon/tests/http.rs)), so guards, routes, and answers are tested without a port; only tests of connections and uploads open one on loopback. State files go to a folder per test ([`src/test_dir.rs`](../src/test_dir.rs)).
+- Transcripts are read in portions that tests shrink to a sixteenth (`UNIT` in [`src/file_state/mod.rs`](../src/file_state/mod.rs)). Write a large transcript in terms of `UNIT`, `TAIL`, or `MAX_RECORD`, never in bytes, so it stays small and still crosses the same limits.
 - `unwrap` and `expect` are permitted inside test modules via [`clippy.toml`](../clippy.toml).
 
 ## Frontend tests
 
 - Run `npm test` or `npm run test:coverage` for all frontend unit tests covering terminal input/swipe gestures, virtual keyboard/Hangul composition, pane trees, protocol parsing, extension capabilities, and file drawer logic.
 - `tests/app-*.test.ts` mount the whole `App.svelte` in Node with a virtual DOM and the real terminal engine: [`tests/page/svelte-loader.ts`](../tests/page/svelte-loader.ts) compiles the components, [`tests/page/host.ts`](../tests/page/host.ts) plays the daemons, and [`tests/page/page.ts`](../tests/page/page.ts) is the user, who opens, types, swipes, and reads what the canvas was asked to draw. They cover the list, opening and switching terminals, typing, resizing, lost connections, and files.
+- The compiled components are kept in `node_modules/.cache/overlord-page/` and compiled anew when their source, Svelte, or the loader changes.
+- Test code that waits, such as a long press, on the clock of [`tests/page/clock.ts`](../tests/page/clock.ts): after `useClock()`, time passes only with `pass(ms)`, so nothing is really waited for.
 - Write a unit test first. A virtual DOM has no layout and no GPU, so only questions of layout belong in a browser, and `npm run check:design` is the one check that opens one.
 
 ## Accuracy of states

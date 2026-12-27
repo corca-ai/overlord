@@ -18,7 +18,7 @@
   const title = $derived(`${label} ${latest === null ? 'n/a' : Math.round(latest) + '%'} · last hour, 5 s samples`);
 </script>
 
-<span class="spark {key}" class:stale title={title}>
+<span class="spark {key}" class:stale role="img" aria-label={title} {title}>
   <span class="plot">
     {#if showLabel}<span class="k"><span class="k-full">{label}</span><span class="k-short" aria-hidden="true">{label.slice(0, 1)}</span></span>{/if}
     <svg viewBox="0 0 {POINTS} 16" preserveAspectRatio="none" aria-hidden="true"><path class="a" d={area} /></svg>
