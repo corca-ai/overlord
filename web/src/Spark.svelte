@@ -27,7 +27,7 @@
 
 <style>
   .spark { position:relative; display:flex; align-items:baseline; min-width:0; font-family:var(--mono); font-size:calc(10px * var(--ui-scale, 1)); line-height:1; color:var(--dim); }
-  .plot { position:relative; flex:1; min-width:0; height:calc(22px * var(--ui-scale, 1)); box-sizing:border-box; background:var(--ground); overflow:hidden; }
+  .plot { position:relative; flex:1; min-width:0; height:calc(var(--stat-height, 22px) * var(--ui-scale, 1)); box-sizing:border-box; background:var(--ground); overflow:hidden; }
   .plot::after { content:''; position:absolute; inset:0; pointer-events:none; z-index:2; box-shadow:inset 1px 1px 2px var(--shadow), inset -1px -1px 0 oklch(from var(--surface-press) l c h / 0.55); }
   .k { position:absolute; top:2px; left:3px; z-index:1; font-family:var(--mono); font-weight:600; font-size:calc(8px * var(--ui-scale, 1)); line-height:1; color:var(--fg-muted); text-shadow:0 1px 2px oklch(from var(--ground) l c h / 0.85); pointer-events:none; }
   .k-short { display:none; }

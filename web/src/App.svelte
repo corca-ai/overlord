@@ -7,6 +7,7 @@
   import KeyboardDock from './KeyboardDock.svelte';
   import ListToolbar from './ListToolbar.svelte';
   import FilePage from './FilePage.svelte';
+  import MachineOverview from './MachineOverview.svelte';
   import MachineStats from './MachineStats.svelte';
   import QuotaBar from './QuotaBar.svelte';
   import { Deck, same } from './deck.svelte.ts';
@@ -59,7 +60,8 @@
     saveSideWidth(next);
   }
   // The quota summary's 5h, 7d and month columns stand exactly above the CPU, GPU and
-  // MEM columns of the machines below. Those belong to the tree's own grid, whose
+  // MEM columns of the machines below, or over the messages where those are listed
+  // above. Both belong to the tree's own grid, whose
   // tracks depend on its content, so their place is measured rather than repeated.
   let listpane = $state<HTMLDivElement>(), listEl = $state<HTMLDivElement>(), quotaColumns = $state('');
   let listFromBottom: number | null = null;
@@ -77,7 +79,7 @@
     quotaAligner = attachQuotaAlignment(listpane, () => listVisible, (cols) => { quotaColumns = cols; });
     return () => { quotaAligner?.destroy(); quotaAligner = undefined; };
   });
-  $effect(() => { void fleet.hosts.length; void wide; void Object.values(quotas.byHost); void typo.uiScale; if (listVisible) quotaAligner?.align(); });
+  $effect(() => { void fleet.hosts.length; void wide; void grouping; void rows.length; void Object.values(quotas.byHost); void typo.uiScale; if (listVisible) quotaAligner?.align(); });
   const codexAccounts = $derived(codexAccountNumbers(quotas.byHost, quotaNow));
   const rows = $derived(fleet.hosts.flatMap((h) => (fleet.sessions[h.name]?.sessions ?? []).map((s) => ({ h, s, live: isHostOnline(h) }))));
   const hasShortTask = $derived(listVisible && hasShortRunningTask(rows, fleet.now));
@@ -328,8 +330,11 @@
   <div class="sbar"></div>
   {#if sideMode === 'full'}
     <QuotaBar snapshots={Object.values(quotas.byHost)} byHost={quotas.byHost} now={quotaNow} columns={quotaColumns} />
-    <div class="list-divider" aria-hidden="true"></div>
   {/if}
+  {#if grouping === 'project' && sideMode !== 'rail'}
+    <MachineOverview now={metricsNow} columns={quotaColumns} divided={sideMode === 'full'} machines={fleet.hosts.map((h) => ({ name: h.name, online: isHostOnline(h), metrics: fleet.metrics[h.name] ?? null, notice: fleet.notice(h) }))} />
+  {/if}
+  {#if sideMode === 'full' || (grouping === 'project' && sideMode !== 'rail')}<div class="list-divider" aria-hidden="true"></div>{/if}
   <div id="list" bind:this={listEl}>
     <div id="rows">
       <PaneTree {rows} peers={fleet.hosts} {knownHosts} {onlineHosts} now={fleet.now} {codexAccounts} selected={selected ? selected.host.name + selected.pane : ''} busy={fleet.moving} rail={sideMode === 'rail'} {grouping} held={fleet.hosts.flatMap((h) => fleet.sessions[h.name]?.held ?? [])}
@@ -350,7 +355,7 @@
     {#if !wide}{@render listToolbar()}{/if}
   </div>
   {#snippet listToolbar()}
-    <ListToolbar {wide} rail={mobileRailActive} {settingsOpen} {grouping} ongroup={(by) => { grouping = by; saveGrouping(by); }} onsettings={openSettings} onhome={back} />
+    <ListToolbar {wide} rail={mobileRailActive} aboveKeyboard={vkbShown} {settingsOpen} {grouping} ongroup={(by) => { grouping = by; saveGrouping(by); }} onsettings={openSettings} onhome={back} />
   {/snippet}
   {#if wide}{@render listToolbar()}{/if}
 </div>

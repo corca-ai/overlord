@@ -1,15 +1,15 @@
 <script lang="ts">
   /** `wide`: pinned under the list. `rail`: beside a terminal, on a strip, with a way back to the full list. */
   import type { Grouping } from './tree-order';
-  interface Props { wide: boolean; rail: boolean; settingsOpen: boolean; grouping: Grouping; ongroup: (by: Grouping) => void; onsettings: () => void; onhome: () => void }
-  let { wide, rail, settingsOpen, grouping, ongroup, onsettings, onhome }: Props = $props();
+  interface Props { wide: boolean; rail: boolean; aboveKeyboard: boolean; settingsOpen: boolean; grouping: Grouping; ongroup: (by: Grouping) => void; onsettings: () => void; onhome: () => void }
+  let { wide, rail, aboveKeyboard, settingsOpen, grouping, ongroup, onsettings, onhome }: Props = $props();
   const GROUPINGS: { by: Grouping; label: string; icon: string }[] = [
     { by: 'machine', label: 'Machine', icon: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM2 19.5h20' },
     { by: 'project', label: 'Project', icon: 'M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' },
   ];
 </script>
 
-<div class="list-toolbar" class:pinned={wide} class:rail-stack={rail} role="toolbar" aria-label="List tools">
+<div class="list-toolbar" class:pinned={wide} class:above-keyboard={aboveKeyboard} class:rail-stack={rail} role="toolbar" aria-label="List tools">
   <button type="button" class="list-tool" class:active={settingsOpen} aria-label="Settings" title="Settings" onclick={onsettings}>
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <circle cx="12" cy="12" r="3"/>
@@ -37,6 +37,8 @@
 <style>
   .list-toolbar { container-type:inline-size; flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:8px; padding:5px 0; border-top:1px solid var(--line); }
   .list-toolbar.pinned { margin-top:0; padding:5px var(--sr) max(5px, var(--sb)) var(--sl); background:var(--bg); }
+  /* The keyboard lies over the home indicator, which then needs no room here. */
+  .list-toolbar.pinned.above-keyboard, :global(body.kb) .list-toolbar.pinned { padding-bottom:5px; }
   .list-toolbar.rail-stack { flex-flow:column; gap:6px; padding:6px 0; }
   .list-tool { width:28px; height:28px; display:flex; align-items:center; justify-content:center; border-radius:var(--r-control); background:var(--row); box-shadow:var(--raised); color:var(--dim); }
   .list-tool.active { background:var(--accent-wash); color:var(--work); }
