@@ -24,6 +24,8 @@ pub struct Pane {
     pub window_name: String,
     pub title: String,
     pub bell: u64,
+    /// It or something around it was given a name or a project: only then is it asked for its own.
+    pub labelled: bool,
 }
 
 /// A tmux client that stays: in tests only one of the test's own server.
@@ -116,9 +118,22 @@ fn ensure_bell_hook(server_pid: u64) {
     }
 }
 
+macro_rules! labelled {
+    () => {
+        "#{||:#{!=:#{@overlord_name},},#{!=:#{@overlord_project},}}"
+    };
+}
+
 /// A directory may be named with tabs and line breaks, but no path has two slashes in a row:
 /// they tell where it begins and ends.
-const PANE_FORMAT: &str = "#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_pid}\t#{window_name}\t#{session_id}\t#{pane_top}\t#{pane_left}\t#{@overlord_bell}\t#{pid}\t#{pane_title}\t//#{pane_current_path}//";
+const PANE_FORMAT: &str = concat!(
+    "#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_pid}\t#{window_name}\t#{session_id}\t#{pane_top}\t#{pane_left}\t#{@overlord_bell}\t",
+    labelled!(),
+    "\t#{pid}\t#{pane_title}\t//#{pane_current_path}//"
+);
+/// Whether a pane has a name or a project, be it an inherited one. The values themselves may hold anything.
+#[cfg(test)]
+pub(crate) const LABELLED: &str = labelled!();
 
 /// None at all where tmux gives no answer, too.
 pub fn list_panes() -> Vec<Pane> {
@@ -180,8 +195,8 @@ fn parse_panes(out: &str) -> (Vec<Pane>, Option<u64>) {
 /// One pane, and the process of its server.
 fn parse_pane(record: &str) -> Option<(Pane, Option<u64>)> {
     let (fields, path) = record.rsplit_once("\t//")?;
-    let f: Vec<&str> = fields.splitn(12, '\t').collect();
-    if f.len() < 12 {
+    let f: Vec<&str> = fields.splitn(13, '\t').collect();
+    if f.len() < 13 {
         return None;
     }
     let pane = Pane {
@@ -195,10 +210,11 @@ fn parse_pane(record: &str) -> Option<(Pane, Option<u64>)> {
         pid: f[4].parse().ok()?,
         path: path.into(),
         window_name: f[5].into(),
-        title: f[11].into(),
+        title: f[12].into(),
         bell: f[9].parse().unwrap_or(0),
+        labelled: f[10] == "1",
     };
-    Some((pane, f[10].parse().ok()))
+    Some((pane, f[11].parse().ok()))
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
@@ -494,11 +510,11 @@ mod tests {
     }
     #[test]
     fn panes_parse_titles_with_tabs_and_list_grouped_sessions_once() {
-        let out = "%0\ta\t0\t0\t100\tzsh\t$0\t0\t0\t3\t4200\tReady | one\ttwo\t///tab\tand\nline//\n\
-                   %1\ta\t0\t1\t101\tzsh\t$0\t0\t40\t\t4200\t\t/////\n\
-                   %0\tb\t0\t0\t100\tzsh\t$1\t0\t0\t3\t4200\tReady | one\ttwo\t///x//\n\
+        let out = "%0\ta\t0\t0\t100\tzsh\t$0\t0\t0\t3\t1\t4200\tReady | one\ttwo\t///tab\tand\nline//\n\
+                   %1\ta\t0\t1\t101\tzsh\t$0\t0\t40\t\t0\t4200\t\t/////\n\
+                   %0\tb\t0\t0\t100\tzsh\t$1\t0\t0\t3\t1\t4200\tReady | one\ttwo\t///x//\n\
                    %2\tb\tbad\t////\n\
-                   %3\tb\t1\t0\tnot-a-pid\tzsh\t$1\t0\t0\t0\t4200\t\t///z//\n";
+                   %3\tb\t1\t0\tnot-a-pid\tzsh\t$1\t0\t0\t0\t0\t4200\t\t///z//\n";
         let (panes, server_pid) = parse_panes(out);
         assert_eq!(server_pid, Some(4200));
         assert_eq!(
@@ -509,6 +525,7 @@ mod tests {
             vec![("%0", "a", 0, 3), ("%1", "a", 40, 0)]
         );
         assert_eq!(panes[0].title, "Ready | one\ttwo");
+        assert!(panes[0].labelled && !panes[1].labelled);
         assert_eq!(
             (panes[0].path.as_str(), panes[1].path.as_str()),
             ("/tab\tand\nline", "/")

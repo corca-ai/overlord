@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pickDrop, simulateLayout, type DropRow, type LayoutWindow } from '../web/src/pane-drop';
 import { parseSessions } from '../web/src/protocol';
-import { loopNeighbor, selectionDirection, treeOrder } from '../web/src/tree-order';
+import { groupProjects, loopNeighbor, selectionDirection, treeOrder } from '../web/src/tree-order';
 
 test('desktop clicks rotate according to list order, with no rotation on initial or unchanged selection', () => {
   assert.equal(selectionDirection(0, 3), 1);
@@ -256,4 +256,17 @@ test('in a sidebar too narrow for a drawing the pane under the pointer is the ta
   };
   assert.equal(drop('%4', 'a:1', 145), 'before %2');
   assert.equal(drop('%1', 'a:0', 215), 'after %3');
+});
+
+test('messages held for an ended agent show under its project, even if it was the last one there', () => {
+  const held = [
+    { project: 'shop', count: 2 },
+    { project: '', count: 1 },
+    { project: 'shop', count: 1 },
+  ];
+  const groups = groupProjects([], [], held).map((g) => [g.title, g.held]);
+  assert.deepEqual(groups, [
+    ['shop', 3],
+    ['No project', 1],
+  ]);
 });

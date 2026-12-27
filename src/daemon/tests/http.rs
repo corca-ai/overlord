@@ -15,6 +15,8 @@ use crate::tmux::fake;
 
 const PEER: &str = "https://mac.tail.ts.net:7377";
 
+pub(super) const TRUSTED: [(&str, &str); 2] = [("Host", "localhost:7377"), ("X-Overlord", "1")];
+
 pub(super) struct Daemon(pub(super) Http);
 
 pub(super) struct Answer {
@@ -45,7 +47,7 @@ impl Answer {
     }
 }
 
-fn request(method: Method, path: &str, headers: &[(&str, &str)], body: &'static str) -> Request {
+pub(super) fn request(method: Method, path: &str, headers: &[(&str, &str)], body: &'static str) -> Request {
     // Not a loopback address: who owns the other end of one is looked up on Linux.
     let mut test = TestRequest::new()
         .with_method(method)
@@ -60,11 +62,17 @@ fn request(method: Method, path: &str, headers: &[(&str, &str)], body: &'static 
 
 impl Daemon {
     pub(super) fn new() -> Self {
+        Self::called("mac", "127.0.0.1:7377", vec![("mac".into(), PEER.into())], &[])
+    }
+
+    /// One of several hosts, some of which cannot dial.
+    pub(super) fn called(name: &str, listen: &str, peers: Vec<(String, String)>, one_way: &[&str]) -> Self {
         fake::install(fake::Backend::Model(Box::new(fake::Fake::new())));
         let cfg = Config {
-            listen: "127.0.0.1:7377".into(),
-            name: "mac".into(),
-            peers: vec![("mac".into(), PEER.into())],
+            listen: listen.into(),
+            name: name.into(),
+            peers,
+            one_way: one_way.iter().map(|host| host.to_string()).collect(),
         };
         Self(Http::new(
             cfg,
@@ -77,7 +85,7 @@ impl Daemon {
         self.0.handle(req);
     }
 
-    fn ask(&self, mut req: Request) -> Answer {
+    pub(super) fn ask(&self, mut req: Request) -> Answer {
         let (origin, refusal) = self.0.admit(&req);
         let resp = self.0.answer(&mut req, origin.as_deref(), refusal);
         Answer {
@@ -101,8 +109,7 @@ impl Daemon {
     }
 
     fn post_text(&self, path: &str, body: String) -> Answer {
-        let headers = [("Host", "localhost:7377"), ("X-Overlord", "1")];
-        self.ask(request(Method::Post, path, &headers, body.leak()))
+        self.ask(request(Method::Post, path, &TRUSTED, body.leak()))
     }
 
     fn keys(&self, body: Value) -> (u16, String) {

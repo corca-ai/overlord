@@ -26,6 +26,7 @@ mod quota;
 mod quota_collect;
 mod quota_statusline;
 mod settings;
+mod team;
 #[cfg(test)]
 mod test_dir;
 mod tmux;
@@ -73,6 +74,7 @@ fn short_hostname() -> String {
 }
 
 const USAGE: &str = "usage:
+  overlord list | send NAME@HOST 'message' | wait [--timeout 30m]   (see overlord --help)
   overlord daemon [--listen 127.0.0.1:7377] [--name NAME] [--peer NAME=URL]...
   overlord ext <list|check|add|remove|enable|disable> [arg]
   overlord hook ...                               (no-op kept for hooks cached by running CLIs)
@@ -88,6 +90,7 @@ fn parse_daemon_config(rest: &[String]) -> daemon::Config {
         listen: "127.0.0.1:7377".into(),
         name: short_hostname(),
         peers: Vec::new(),
+        one_way: daemon::one_way_hosts(),
     };
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -126,8 +129,11 @@ fn main() {
         Some("install-quota-statusline") => or_die(quota_statusline::run_install(uninstall)),
         Some("quota-statusline") => quota_statusline::run_statusline(),
         Some("scan") => daemon::print_scan(),
+        Some("list") if rest.is_empty() => std::process::exit(team::cli::list()),
+        Some("send") => std::process::exit(team::cli::send(&rest)),
+        Some("wait") => std::process::exit(team::cli::wait(&rest)),
         Some("version" | "--version" | "-V") => println!("overlord {}", env!("CARGO_PKG_VERSION")),
-        Some("help" | "--help" | "-h") => println!("{USAGE}"),
+        Some("help" | "--help" | "-h") => team::cli::help(USAGE),
         _ => die(USAGE),
     }
 }

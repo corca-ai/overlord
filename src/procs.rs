@@ -11,7 +11,7 @@ mod sys;
 use crate::fs_util::lock;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-pub use sys::{argv, children, cwd, exe_path, open_files_matching};
+pub use sys::{argv, children, cwd, exe_path, open_files_matching, parent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
@@ -38,6 +38,13 @@ pub struct BsdInfo {
 
 pub fn bsd_info(pid: i32) -> Option<BsdInfo> {
     sys::start_secs(pid).map(|start_secs| BsdInfo { start_secs })
+}
+
+/// Whether there is such a process, be it one of another user.
+pub fn exists(pid: i32) -> bool {
+    // SAFETY: signal 0 is sent to nobody; it only asks.
+    let asked = pid > 0 && unsafe { libc::kill(pid, 0) } == 0;
+    asked || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 fn basename(s: &str) -> &str {

@@ -19,7 +19,7 @@ mod watch;
 mod tests;
 
 pub(crate) use activity::{clip_activity, format_activity, short_tool_name};
-pub(crate) use codex::title_state_word;
+pub(crate) use codex::{title_state_word, title_thread};
 pub(crate) use links::sanitize_links;
 pub use overlord_core::RecentLink;
 pub(crate) use parse::request_prefix;

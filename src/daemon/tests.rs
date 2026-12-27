@@ -1,6 +1,7 @@
 mod files;
 mod http;
 mod socket;
+mod team;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -122,10 +123,11 @@ fn test_pane(id: &str) -> tmux::Pane {
         path: "/tmp".into(),
         title: String::new(),
         bell: 0,
+        labelled: false,
     }
 }
 
-fn test_session(pane: &str, agent: Option<procs::Agent>, kind: Option<&'static str>, since: u64) -> Session {
+pub(super) fn test_session(pane: &str, agent: Option<procs::Agent>, kind: Option<&'static str>, since: u64) -> Session {
     Session {
         pane: test_pane(pane),
         pid: 1,
@@ -148,6 +150,7 @@ fn test_session(pane: &str, agent: Option<procs::Agent>, kind: Option<&'static s
         pending_questions: 0,
         recent_links: Vec::new(),
         bell: 0,
+        label: crate::team::Label::default(),
     }
 }
 

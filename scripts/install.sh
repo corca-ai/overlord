@@ -11,11 +11,12 @@
 #      OVERLORD_PORT (public, default 7377), OVERLORD_LOCAL_PORT (default 7378),
 #      OVERLORD_LABEL (LaunchAgent label / systemd unit name, default dev.overlord.daemon),
 #      OVERLORD_SKIP_BUILD=1 (use existing target/release/overlord),
-#      OVERLORD_ALLOWED_LOGINS, OVERLORD_PROXY_UID, OVERLORD_FILE_ROOTS (limits passed on to the daemon; see SECURITY.md)
+#      OVERLORD_ALLOWED_LOGINS, OVERLORD_PROXY_UID, OVERLORD_FILE_ROOTS (limits passed on to the daemon; see SECURITY.md),
+#      OVERLORD_REVERSE_LINKS (hosts that cannot dial the others; the same on every host, see SECURITY.md)
 set -eu
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 
@@ -26,6 +27,7 @@ _env_label=${OVERLORD_LABEL:-}
 _env_logins=${OVERLORD_ALLOWED_LOGINS:-}
 _env_proxy_uid=${OVERLORD_PROXY_UID:-}
 _env_file_roots=${OVERLORD_FILE_ROOTS:-}
+_env_reverse_links=${OVERLORD_REVERSE_LINKS:-}
 # shellcheck source=/dev/null
 [ -f "$HOME/.config/overlord/hosts.env" ] && . "$HOME/.config/overlord/hosts.env"
 [ -n "$_env_hosts" ] && OVERLORD_HOSTS=$_env_hosts
@@ -35,6 +37,7 @@ _env_file_roots=${OVERLORD_FILE_ROOTS:-}
 [ -n "$_env_logins" ] && OVERLORD_ALLOWED_LOGINS=$_env_logins
 [ -n "$_env_proxy_uid" ] && OVERLORD_PROXY_UID=$_env_proxy_uid
 [ -n "$_env_file_roots" ] && OVERLORD_FILE_ROOTS=$_env_file_roots
+[ -n "$_env_reverse_links" ] && OVERLORD_REVERSE_LINKS=$_env_reverse_links
 
 TS=$(command -v tailscale || true)
 for c in /opt/homebrew/bin/tailscale /usr/local/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
@@ -160,7 +163,7 @@ esac
 UNIT_ENV=""
 PLIST_ENV=""
 for setting in "OVERLORD_ALLOWED_LOGINS=${OVERLORD_ALLOWED_LOGINS:-}" "OVERLORD_PROXY_UID=${OVERLORD_PROXY_UID:-}" \
-  "OVERLORD_FILE_ROOTS=${OVERLORD_FILE_ROOTS:-}"; do
+  "OVERLORD_FILE_ROOTS=${OVERLORD_FILE_ROOTS:-}" "OVERLORD_REVERSE_LINKS=${OVERLORD_REVERSE_LINKS:-}"; do
   [ -n "${setting#*=}" ] || continue
   UNIT_ENV="$UNIT_ENV
 Environment=\"$(unit_text "$setting")\""

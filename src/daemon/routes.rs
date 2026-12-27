@@ -20,12 +20,6 @@ use crate::{live, procs, tmux};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct UnsubReq {
-    endpoint: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SeenReq {
     pane: String,
 }
@@ -212,6 +206,13 @@ impl Http {
                 _ => {}
             }
         }
+        if refusal.is_none() && req.method() == &Method::Post {
+            match req.url() {
+                "/api/team/wait" => return self.start_wait(req),
+                "/api/team/link" => return self.take_line(req),
+                _ => {}
+            }
+        }
         if refusal.is_none()
             && let Some(file_resp) = self.try_respond_file(&req, allowed_origin.as_deref())
         {
@@ -282,6 +283,8 @@ impl Http {
             "/api/sessions" => self.api_sessions_get(req, url),
             "/api/sessions/keep" => self.api_sessions_keep(url),
             "/api/screen" => self.api_screen(url),
+            "/api/team" => self.api_team(url),
+            "/api/team/me" => self.api_team_me(req, url),
             p if p.starts_with("/view/") => self.serve_view(p),
             p if p.starts_with("/ext/") => self.serve_ext(p),
             _ => err(404, "not found"),
@@ -309,6 +312,9 @@ impl Http {
             "/api/terminal-create" => self.api_terminal_create(req),
             "/api/pane-move" => self.api_pane_move(req),
             "/api/keys" => self.api_keys(req),
+            "/api/team/send" => self.api_team_send(req),
+            "/api/team/deliver" => self.api_team_deliver(req),
+            "/api/team/printed" => self.api_team_printed(req),
             "/api/image" => super::images::api_image(req),
             _ => err(404, "not found"),
         }
@@ -349,43 +355,17 @@ impl Http {
         self.api_sessions(!is_watcher(&q), client_tag)
     }
 
-    fn api_push_subscribe(&self, req: &mut Request) -> Resp {
-        with_mutation(
-            req,
-            8 * 1024,
-            |sub: crate::push::Subscription| match crate::push::subscribe(sub) {
-                Ok(()) => json_resp(200, &json!({ "ok": true })),
-                Err(e) => err(400, &e),
-            },
-        )
-    }
-
-    fn api_push_unsubscribe(&self, req: &mut Request) -> Resp {
-        with_mutation(req, 4 * 1024, |body: UnsubReq| {
-            crate::push::unsubscribe(&body.endpoint);
-            json_resp(200, &json!({ "ok": true }))
-        })
-    }
-
-    fn api_push_test(&self, req: &mut Request) -> Resp {
-        with_mutation(req, 1024, |_: Value| {
-            let sent = crate::push::send_all(
-                "Overlord",
-                &format!("Push notifications active on {}", self.cfg.name),
-                "/",
-                "overlord:test",
-            );
-            json_resp(200, &json!({ "ok": true, "sent": sent }))
-        })
-    }
-
     pub(super) fn local_session_values(&self) -> Vec<Value> {
         let sessions = self.cached_scan();
+        self.follow_agents(&sessions);
         let settling = lock(&self.idle_settle).update(&sessions, Instant::now());
         let (list, changed) = {
             let mut seen = lock(&self.seen);
             let changed = sync_seen(&mut seen, &sessions);
-            let list: Vec<Value> = sessions.iter().map(|s| session_json(s, &seen, &settling)).collect();
+            let list: Vec<Value> = sessions
+                .iter()
+                .map(|s| self.with_inbox(s, session_json(s, &seen, &settling)))
+                .collect();
             (list, changed)
         };
         if changed {
@@ -416,7 +396,8 @@ impl Http {
             crate::quota::touch();
         }
         let list = self.local_session_values();
-        let tag = serde_json::to_vec(&list)
+        let held = self.inboxes.held();
+        let tag = serde_json::to_vec(&(&list, &held))
             .map(|b| crate::files::etag(&b))
             .unwrap_or_default();
         if !tag.is_empty() && client_tag == Some(tag.as_str()) {
@@ -425,7 +406,7 @@ impl Http {
                 &[("ETag", tag.as_str()), ("Access-Control-Expose-Headers", "ETag")],
             );
         }
-        let body = json!({ "host": self.cfg.name, "now": crate::now_ms(), "sessions": list });
+        let body = json!({ "host": self.cfg.name, "now": crate::now_ms(), "sessions": list, "held": held });
         with_headers(
             json_resp(200, &body),
             &[("ETag", tag.as_str()), ("Access-Control-Expose-Headers", "ETag")],
