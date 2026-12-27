@@ -23,6 +23,7 @@ const IDLE_FLUSH_BATCH: usize = 10;
 const IDLE_CUTOFF_MS: u64 = 5 * 60_000;
 const FLUSH_BATCH: usize = 6;
 const CAPACITY: usize = 720;
+const RECENT_MS: u64 = 5 * 60_000;
 static LAST_DEMAND: AtomicU64 = AtomicU64::new(0);
 static WAKE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
 
@@ -113,6 +114,26 @@ pub fn since(since: u64) -> serde_json::Value {
     let samples: Vec<_> = h.samples.iter().filter(|s| s.seq > since).collect();
     serde_json::json!({ "interval_ms": INTERVAL.as_millis() as u64, "capacity": CAPACITY,
         "mem_total": h.mem_total, "disk": disk, "samples": samples })
+}
+
+/// The mean of the last minutes: a single sample swings too much to judge a machine by.
+fn recent_cpu(samples: &VecDeque<Sample>, now: u64) -> Option<f32> {
+    let recent = samples.iter().filter(|s| now.saturating_sub(s.at) <= RECENT_MS);
+    let (sum, count) = recent
+        .filter_map(|s| s.cpu)
+        .fold((0.0, 0.0), |(sum, n), cpu| (sum + cpu, n + 1.0));
+    (count > 0.0).then_some(sum / count)
+}
+
+/// What this machine is and how much of it is free, for whoever shares out work.
+pub fn capacity() -> serde_json::Value {
+    let disk = std::env::home_dir().and_then(|home| disk_space(&home));
+    let now = crate::now_ms();
+    let h = lock(history());
+    let latest = h.samples.back().filter(|s| now.saturating_sub(s.at) <= RECENT_MS);
+    serde_json::json!({ "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+        "cores": std::thread::available_parallelism().ok(), "cpu": recent_cpu(&h.samples, now),
+        "mem": latest.and_then(|s| s.mem), "mem_total": h.mem_total, "disk": disk })
 }
 
 fn retain_recent(samples: &mut VecDeque<Sample>, now: u64) {
@@ -354,6 +375,21 @@ mod tests {
         assert_eq!(read_history(&path, now).unwrap().samples.len(), CAPACITY);
         assert!(read_history(&path, now + 3_600_001).unwrap().samples.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_load_of_a_machine_is_the_mean_of_the_last_minutes() {
+        let now = 10_000_000;
+        let mut samples = VecDeque::from([make_sample(1, now - RECENT_MS - 1), make_sample(2, now - 60_000)]);
+        samples[0].cpu = Some(99.0);
+        samples.push_back(Sample {
+            cpu: Some(36.0),
+            ..make_sample(3, now)
+        });
+        assert_eq!(recent_cpu(&samples, now), Some(24.0));
+        assert_eq!(recent_cpu(&samples, now + 2 * RECENT_MS), None);
+        let here = capacity();
+        assert!(here["cores"].as_u64().is_some_and(|n| n > 0) && here["disk"]["available"].is_u64());
     }
 
     #[test]

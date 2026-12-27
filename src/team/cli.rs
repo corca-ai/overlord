@@ -1,4 +1,4 @@
-//! The commands agents use: `overlord list`, `send`, `wait` and the help that explains them.
+//! The commands agents use: `overlord list`, `send`, `wait`, and `collab`, which explains them.
 //! All they do is ask the daemon of this host, which knows the agents and the other hosts.
 
 use std::io::Write;
@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::help::{COLLABORATION, identity};
+use super::listing::{listing, text};
 use crate::push_http::HttpClient;
 
 const DONE: i32 = 0;
@@ -20,8 +21,9 @@ const SILENT_DAEMON: &str = "the daemon on this machine does not answer";
 const LIST_PATIENCE_MS: i64 = 10_000;
 /// Longer than the daemon gives another host, so that its word comes first.
 const SEND_PATIENCE_MS: i64 = 20_000;
-/// Help is read also where nothing answers.
-const HELP_PATIENCE_MS: i64 = 1_500;
+/// Longer than the daemon gives Codex to say where a thread is open. Where nothing listens,
+/// there is no wait at all.
+const SELF_PATIENCE_MS: i64 = 5_000;
 /// How long a wait outlives its daemon, which may be starting again.
 const RESTART: Duration = Duration::from_secs(60);
 
@@ -43,52 +45,6 @@ fn daemon_url() -> String {
 
 fn say(problem: &str) {
     eprintln!("overlord: {problem}");
-}
-
-fn text(v: &Value) -> Option<&str> {
-    v.as_str().filter(|s| !s.is_empty())
-}
-
-/// One agent as address, project and state, and what stands in the way of its address.
-fn row(host: &str, agent: &Value) -> [String; 4] {
-    let address = text(&agent["name"]).map_or("—".into(), |name| format!("{name}@{host}"));
-    let place = format!("{} on {host}", agent["pane"].as_str().unwrap_or("?"));
-    let remark = match (text(&agent["problem"]), agent["duplicate"] == true, address == "—") {
-        (Some(problem), ..) => format!("({problem}: {place})"),
-        (_, true, _) => format!("(duplicate name: {place})"),
-        (_, _, true) => format!("(no address: {place})"),
-        _ => String::new(),
-    };
-    let project = text(&agent["project"]).unwrap_or("—").into();
-    [
-        address,
-        project,
-        text(&agent["state"]).unwrap_or("unknown").into(),
-        remark,
-    ]
-}
-
-fn table(rows: &[[String; 4]]) -> String {
-    let width = |column: usize| rows.iter().map(|r| r[column].chars().count()).max().unwrap_or(0);
-    let widths = [width(0), width(1), width(2)];
-    let line = |r: &[String; 4]| {
-        let cells = r.iter().zip(widths).map(|(cell, w)| format!("{cell:<w$}  "));
-        (cells.collect::<String>() + &r[3]).trim_end().to_string() + "\n"
-    };
-    rows.iter().map(line).collect()
-}
-
-/// What `list` prints, and the hosts it knows nothing of.
-fn listing(answer: &Value) -> (String, Vec<&str>) {
-    let (mut rows, mut silent) = (Vec::new(), Vec::new());
-    for host in answer["hosts"].as_array().into_iter().flatten() {
-        let name = host["host"].as_str().unwrap_or("?");
-        match host["agents"].as_array() {
-            Some(agents) => rows.extend(agents.iter().map(|a| row(name, a))),
-            None => silent.push(name),
-        }
-    }
-    (table(&rows), silent)
 }
 
 fn ask(path: &str, timeout_ms: i64) -> Option<Value> {
@@ -127,7 +83,7 @@ pub fn list() -> i32 {
         say(SILENT_DAEMON);
         return FAILED;
     };
-    let (table, silent) = listing(&answer);
+    let (table, silent) = listing(&answer, crate::now_ms());
     print!("{table}");
     if table.is_empty() {
         say("no agents found");
@@ -224,7 +180,7 @@ fn print_messages(answer: &Value) -> i32 {
     if out.write_all(messages.as_bytes()).and_then(|()| out.flush()).is_err() {
         return FAILED;
     }
-    let printed = tell("/api/team/printed", &answer["receipt"], HELP_PATIENCE_MS);
+    let printed = tell("/api/team/printed", &answer["receipt"], SELF_PATIENCE_MS);
     if !matches!(printed, Answer::Said(200, v) if v["ok"] == true) {
         say("these messages may be shown again by the next wait");
     }
@@ -268,18 +224,18 @@ pub fn wait(args: &[String]) -> i32 {
     }
 }
 
-pub fn help(manage: &str) {
+pub fn collab() {
     let thread = std::env::var("CODEX_THREAD_ID")
         .ok()
         .filter(|t| t.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
     let thread = thread.map_or(String::new(), |t| format!("&codex_thread={t}"));
     let me = ask(
         &format!("/api/team/me?pid={}{thread}", std::process::id()),
-        HELP_PATIENCE_MS,
+        SELF_PATIENCE_MS,
     );
     let (who, address) = identity(me.as_ref());
     let start = address.map_or(String::new(), |address| super::help::starting(&address));
-    println!("Collaborate with agents across machines.\n{who}\n{start}{COLLABORATION}\n\nManaging Overlord\n{manage}");
+    println!("Collaborate with agents across machines.\n{who}\n{start}{COLLABORATION}");
 }
 
 #[cfg(test)]

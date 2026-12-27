@@ -104,30 +104,69 @@ unsafe fn vnode_path_matching(
     (!path.is_empty() && pred(p)).then(|| p.to_path_buf())
 }
 
-/// Open regular-file paths matching `pred` via libproc; filters before allocating `PathBuf`.
-pub fn open_files_matching(pid: i32, mut pred: impl FnMut(&std::path::Path) -> bool) -> Vec<std::path::PathBuf> {
+fn open_fds(pid: i32) -> Vec<libc::proc_fdinfo> {
+    let unit = size_of::<libc::proc_fdinfo>();
     unsafe {
         let bytes = libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0);
         if bytes <= 0 {
             return vec![];
         }
-        let count = (bytes as usize / size_of::<libc::proc_fdinfo>() + 32).min(16384);
+        let count = (bytes as usize / unit + 32).min(16384);
         let mut fds: Vec<libc::proc_fdinfo> = (0..count).map(|_| zeroed()).collect();
-        let n = libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDLISTFDS,
-            0,
-            fds.as_mut_ptr().cast(),
-            (count * size_of::<libc::proc_fdinfo>()) as i32,
-        );
-        if n <= 0 {
-            return vec![];
-        }
-        fds.iter()
-            .take(n as usize / size_of::<libc::proc_fdinfo>())
-            .filter_map(|fd| vnode_path_matching(pid, fd, &mut pred))
-            .collect()
+        let size = (count * unit) as i32;
+        let n = libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), size);
+        fds.truncate(usize::try_from(n).unwrap_or(0) / unit);
+        fds
     }
+}
+
+/// Open regular-file paths matching `pred` via libproc; filters before allocating `PathBuf`.
+pub fn open_files_matching(pid: i32, mut pred: impl FnMut(&std::path::Path) -> bool) -> Vec<std::path::PathBuf> {
+    let fds = open_fds(pid);
+    fds.iter()
+        .filter_map(|fd| unsafe { vnode_path_matching(pid, fd, &mut pred) })
+        .collect()
+}
+
+// sys/proc_info.h: socket_fdinfo, of which only these fields are read. Not in the libc crate.
+#[repr(C)]
+struct TcpSocket {
+    before_kind: [u64; 32],
+    kind: i32,
+    reserved: u32,
+    foreign_port: i32,
+    /// In network order, as is the address.
+    local_port: i32,
+    before_address: [u32; 13],
+    local_v4: [u8; 4],
+    before_state: [u32; 4],
+    state: i32,
+    rest: [u32; 111],
+}
+
+const SOCKET_INFO: c_int = 3;
+const TCP: i32 = 2;
+const LISTENING: i32 = 1;
+
+fn tcp_socket(pid: i32, fd: i32) -> Option<TcpSocket> {
+    let size = size_of::<TcpSocket>() as c_int;
+    // SAFETY: every bit pattern is a `TcpSocket`, and the kernel is told its size.
+    unsafe {
+        let mut info: TcpSocket = zeroed();
+        let n = libc::proc_pidfdinfo(pid, fd, SOCKET_INFO, (&mut info as *mut TcpSocket).cast(), size);
+        (n == size && info.kind == TCP).then_some(info)
+    }
+}
+
+/// Whether the process listens on this port of 127.0.0.1.
+pub fn listens_on(pid: i32, port: u16) -> bool {
+    let is_it =
+        |s: TcpSocket| s.state == LISTENING && s.local_port == i32::from(port.to_be()) && s.local_v4 == [127, 0, 0, 1];
+    let fds = open_fds(pid);
+    fds.iter()
+        .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
+        .filter_map(|fd| tcp_socket(pid, fd.proc_fd))
+        .any(is_it)
 }
 
 fn sysctl_procargs(pid: i32, buf: &mut Vec<u8>) -> Option<usize> {
@@ -191,6 +230,18 @@ mod tests {
     use super::*;
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+    #[test]
+    fn a_socket_is_laid_out_as_the_kernel_writes_it() {
+        use std::mem::offset_of;
+        let fields = [
+            offset_of!(TcpSocket, kind),
+            offset_of!(TcpSocket, local_port),
+            offset_of!(TcpSocket, local_v4),
+            offset_of!(TcpSocket, state),
+            size_of::<TcpSocket>(),
+        ];
+        assert_eq!(fields, [256, 268, 324, 344, 792]);
     }
     #[test]
     fn procargs_blocks_parse_argv_only() {

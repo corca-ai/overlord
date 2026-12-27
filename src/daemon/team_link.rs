@@ -218,8 +218,8 @@ impl Http {
     /// Does what the one at the other end asks, for nobody but itself.
     fn obey(&self, host: &str, ask: Ask) -> Said {
         match ask {
-            Ask::List => match self.local_members() {
-                Some(agents) => Said(200, json!({ "agents": agents })),
+            Ask::List => match self.own_report() {
+                Some(report) => Said(200, report),
                 None => Said::refusal(503, crate::tmux::NO_ANSWER),
             },
             Ask::Deliver(letter) if letter.is_from(host) => self.deliver(&letter),

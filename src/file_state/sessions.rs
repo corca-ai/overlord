@@ -23,6 +23,10 @@ pub(super) fn home(var: &str, default: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(default))
 }
 
+pub(crate) fn codex_home() -> PathBuf {
+    home("CODEX_HOME", ".codex")
+}
+
 pub(super) fn is_rollout(p: &Path) -> bool {
     p.file_name()
         .and_then(|s| s.to_str())

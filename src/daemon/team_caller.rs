@@ -1,14 +1,26 @@
 //! Which agent a command was started by. A wrong guess would sign one agent's words with the
 //! name of another, so there is an answer only where it is certain.
 
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::sync::Mutex;
+
 use super::scan::Session;
-use crate::file_state::title_thread;
+use crate::codex_server::{self, Seat};
+use crate::file_state::codex_home;
+use crate::fs_util::lock;
 use crate::procs::{self, Agent};
 
 const NOT_AN_AGENT: &str = "this command was not started by an agent in a tmux pane";
-const NO_THREAD: &str = "no terminal title shows this Codex thread, so its pane is not certain: only the main agent \
-of a pane can do this, and [tui] in ~/.codex/config.toml needs \
-terminal_title = [\"run-state\", \"thread-name\", \"thread-id\"]";
+const NO_THREAD: &str = "CODEX_THREAD_ID is not set, so it is not certain which Codex this command belongs to: \
+tell your user";
+const SUBAGENT: &str = "you are a subagent: leave this to the main agent";
+const NO_ANSWER: &str =
+    "Codex's app server does not answer, so your pane is not certain: try again, then tell your user";
+const NO_SEAT: &str = "Codex does not say which terminal this thread is open in, so your pane is not certain: \
+tell your user, who may have to update Codex or Overlord";
+const NO_PANE: &str = "the terminal that opened this thread is in no tmux pane here. If the thread was open in two, \
+the first was closed: ask your user to quit Codex and go on with `codex resume`";
 
 const MAX_ANCESTORS: usize = 32;
 
@@ -23,7 +35,7 @@ pub(crate) struct Caller {
 enum Origin<'a> {
     Agent(&'a Session),
     /// Every Codex terminal of a host may share one server, which runs their commands: only the
-    /// thread tells them apart. `TMUX_PANE` names the pane that happened to start the server.
+    /// thread tells them apart, and the server knows where it was opened. `TMUX_PANE` names the pane that happened to start the server.
     CodexServer,
     Unknown,
 }
@@ -41,28 +53,81 @@ fn origin<'a>(sessions: &'a [Session], pid: i32, parent: &dyn Fn(i32) -> Option<
     Origin::Unknown
 }
 
-/// The one pane whose title names the thread, whole or cut short by Codex.
-fn by_thread<'a>(sessions: &'a [Session], thread: &str) -> Option<&'a Session> {
-    let shows = |s: &&Session| title_thread(&s.pane.title).is_some_and(|shown| thread.starts_with(shown));
-    let mut found = sessions.iter().filter(|s| s.agent == Some(Agent::Codex)).filter(shows);
-    found.next().filter(|_| found.next().is_none())
-}
-
-fn resolve<'a>(
-    origin: &Origin<'a>,
-    sessions: &'a [Session],
-    thread: Option<&str>,
-) -> Result<&'a Session, &'static str> {
-    match origin {
-        Origin::Agent(session) => Ok(session),
-        Origin::CodexServer => thread.and_then(|t| by_thread(sessions, t)).ok_or(NO_THREAD),
-        Origin::Unknown => Err(NOT_AN_AGENT),
-    }
+/// The pane of the Codex that opened the thread. A thread open in two is that of the first.
+fn by_seat(
+    sessions: &[Session],
+    seat: io::Result<Seat>,
+    listens: impl Fn(i32, u16) -> bool,
+) -> Result<&Session, &'static str> {
+    let port = match seat {
+        Ok(Seat::Port(port)) => port,
+        Ok(Seat::Subagent) => return Err(SUBAGENT),
+        Ok(Seat::Unknown) => return Err(NO_SEAT),
+        Err(_) => return Err(NO_ANSWER),
+    };
+    let mut codex = sessions.iter().filter(|s| s.agent == Some(Agent::Codex));
+    codex.find(|s| listens(s.pid, port)).ok_or(NO_PANE)
 }
 
 pub(super) fn session_of<'a>(sessions: &'a [Session], caller: &Caller) -> Result<&'a Session, &'static str> {
-    let from = origin(sessions, caller.pid, &procs::parent);
-    resolve(&from, sessions, caller.codex_thread.as_deref())
+    match origin(sessions, caller.pid, &procs::parent) {
+        Origin::Agent(session) => Ok(session),
+        Origin::Unknown => Err(NOT_AN_AGENT),
+        Origin::CodexServer => {
+            let thread = caller.codex_thread.as_deref().ok_or(NO_THREAD)?;
+            let session = by_seat(sessions, codex_server::seat(&codex_home(), thread), procs::listens_on)?;
+            remember(session, thread);
+            Ok(session)
+        }
+    }
+}
+
+/// The thread in which each Codex last ran a command of ours, by process.
+static SPOKE: Mutex<Option<HashMap<(i32, u64), String>>> = Mutex::new(None);
+
+fn remember(s: &Session, thread: &str) {
+    let Some(started) = s.started else { return };
+    let mut spoke = lock(&SPOKE);
+    let spoke = spoke.get_or_insert_default();
+    if spoke.len() >= 256 {
+        spoke.clear();
+    }
+    spoke.insert((s.pid, started), thread.into());
+}
+
+pub(super) fn last_spoke_in(s: &Session) -> Option<String> {
+    let key = (s.pid, s.started?);
+    lock(&SPOKE).as_ref()?.get(&key).cloned()
+}
+
+fn opened(pid: i32, thread: &str) -> bool {
+    let is_rollout = |path: &std::path::Path| {
+        let name = path.file_stem().and_then(|name| name.to_str());
+        name.is_some_and(|name| name.starts_with("rollout-") && name.ends_with(thread))
+    };
+    // One that runs without the shared server writes the thread itself.
+    !procs::open_files_matching(pid, is_rollout).is_empty()
+        || matches!(codex_server::seat(&codex_home(), thread), Ok(Seat::Port(port)) if procs::listens_on(pid, port))
+}
+
+/// Whether this Codex certainly opened the thread. That it did stays true, and is asked once.
+pub(super) fn has_opened(s: &Session, thread: &str) -> bool {
+    static KNOWN: Mutex<Option<HashSet<(i32, u64, String)>>> = Mutex::new(None);
+    let Some(started) = s.started else { return false };
+    let key = (s.pid, started, thread.to_string());
+    if lock(&KNOWN).as_ref().is_some_and(|known| known.contains(&key)) {
+        return true;
+    }
+    let sure = opened(s.pid, thread);
+    if sure {
+        let mut known = lock(&KNOWN);
+        let known = known.get_or_insert_default();
+        if known.len() >= 256 {
+            known.clear();
+        }
+        known.insert(key);
+    }
+    sure
 }
 
 #[cfg(test)]
@@ -70,12 +135,9 @@ mod tests {
     use super::super::tests::test_session;
     use super::*;
 
-    const ONE: &str = "01a2b503-6820-7f40-8291-f0a758ea68a0";
-    const TWO: &str = "01a2b503-687a-7620-a37f-5fc12ac7d576";
-
-    fn codex(pane: &str, pid: i32, title: &str) -> Session {
+    fn codex(pane: &str, pid: i32) -> Session {
         let mut s = test_session(pane, Some(Agent::Codex), None, 0);
-        (s.pid, s.pane.title) = (pid, title.into());
+        s.pid = pid;
         s
     }
 
@@ -83,7 +145,7 @@ mod tests {
     fn the_nearest_agent_above_a_command_started_it() {
         let mut claude = test_session("%0", Some(Agent::Claude), None, 0);
         claude.pid = 900_010;
-        let sessions = [claude, codex("%1", 900_020, "Ready")];
+        let sessions = [claude, codex("%1", 900_020)];
         // The command, its shell, Claude Code; and another shell that no agent started.
         let parent = |pid| match pid {
             900_012 => Some(900_011),
@@ -91,29 +153,56 @@ mod tests {
             900_010 | 900_031 => Some(1),
             _ => None,
         };
-        let from = |pid| resolve(&origin(&sessions, pid, &parent), &sessions, Some(ONE)).map(|s| s.pane.id.as_str());
-        assert_eq!(
-            from(900_012),
-            Ok("%0"),
-            "a thread left in the environment does not matter"
-        );
-        assert_eq!(from(900_031), Err(NOT_AN_AGENT));
+        let from = |pid| match origin(&sessions, pid, &parent) {
+            Origin::Agent(s) => Some(s.pane.id.as_str()),
+            _ => None,
+        };
+        assert_eq!(from(900_012), Some("%0"));
+        assert_eq!(from(900_031), None);
     }
 
     #[test]
-    fn terminals_that_share_a_codex_server_are_told_apart_by_the_thread_in_their_title() {
-        let cut = |id: &str| format!("Ready | Run it | {}...", &id[..29]);
-        let mut sessions = vec![codex("%1", 11, &cut(ONE)), codex("%2", 12, &format!("Working | {TWO}"))];
-        let from =
-            |sessions: &[Session], thread| resolve(&Origin::CodexServer, sessions, thread).map(|s| s.pane.id.clone());
-        assert_eq!(from(&sessions, Some(ONE)).as_deref(), Ok("%1"));
-        assert_eq!(from(&sessions, Some(TWO)).as_deref(), Ok("%2"));
-        assert_eq!(
-            from(&sessions, Some("01a2b503-0000-7620-a37f-5fc12ac7d576")),
-            Err(NO_THREAD)
-        );
-        assert_eq!(from(&sessions, None), Err(NO_THREAD));
-        sessions.push(codex("%3", 13, &cut(ONE)));
-        assert_eq!(from(&sessions, Some(ONE)), Err(NO_THREAD), "two show the same thread");
+    fn terminals_that_share_a_codex_server_are_told_apart_by_the_port_they_listen_on() {
+        // Another program with the port of a closed terminal is no Codex in a pane.
+        let mut other = codex("%0", 10);
+        other.agent = Some(Agent::Claude);
+        let sessions = [other, codex("%1", 11), codex("%2", 12)];
+        let listens = |pid, port| matches!((pid, port), (10, 4000) | (11, 4001) | (12, 4002));
+        let from = |seat| by_seat(&sessions, seat, listens).map(|s| s.pane.id.as_str());
+        assert_eq!(from(Ok(Seat::Port(4001))), Ok("%1"));
+        assert_eq!(from(Ok(Seat::Port(4002))), Ok("%2"));
+        assert_eq!(from(Ok(Seat::Port(4000))), Err(NO_PANE));
+        assert_eq!(from(Ok(Seat::Subagent)), Err(SUBAGENT));
+        assert_eq!(from(Ok(Seat::Unknown)), Err(NO_SEAT));
+        assert_eq!(from(Err(io::Error::other("silent"))), Err(NO_ANSWER));
+    }
+
+    #[test]
+    fn the_thread_of_the_last_command_is_kept_for_that_process_only() {
+        let mut s = codex("%1", 900_100);
+        s.started = Some(1);
+        assert_eq!(last_spoke_in(&s), None);
+        remember(&s, "one");
+        remember(&s, "two");
+        assert_eq!(last_spoke_in(&s).as_deref(), Some("two"));
+        s.started = Some(2);
+        assert_eq!(last_spoke_in(&s), None, "another process with the same pid");
+    }
+
+    #[test]
+    fn a_codex_without_the_shared_server_holds_its_thread_open_itself() {
+        let thread = "01a2b503-6820-7f40-8291-f0a758ea68a0";
+        let path = crate::state_file(&format!("rollout-2026-12-27T10-00-29-{thread}.jsonl"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        let mut me = codex("%1", std::process::id() as i32);
+        me.started = Some(1);
+        assert!(!has_opened(&me, "01a2b503-687a-7620-a37f-5fc12ac7d576"));
+        assert!(has_opened(&me, thread));
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+        assert!(has_opened(&me, thread), "known from before");
+        me.pid = i32::MAX;
+        assert!(!has_opened(&me, thread));
     }
 }

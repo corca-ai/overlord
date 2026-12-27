@@ -4,6 +4,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
 
 /// A message this long is none that was asked for.
 const MAX_MESSAGE: u64 = 4 * 1024 * 1024;
@@ -23,6 +24,10 @@ fn random<const N: usize>() -> io::Result<[u8; N]> {
 }
 
 impl Socket {
+    pub(super) fn be_patient(&self, patience: Duration) -> io::Result<()> {
+        self.stream.set_read_timeout(Some(patience))
+    }
+
     pub(super) fn greet(mut stream: UnixStream) -> io::Result<Self> {
         let key = STANDARD.encode(random::<16>()?);
         write!(

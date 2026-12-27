@@ -12,7 +12,6 @@ use super::http_util::{Resp, err, header, json_resp, query, with_mutation};
 use super::scan::Session;
 use super::team_caller::{self, Caller};
 use super::team_link::{Ask, Reply};
-use crate::file_state::title_thread;
 use crate::fs_util::lock;
 use crate::procs::Agent;
 use crate::push_http::HttpClient;
@@ -81,6 +80,7 @@ fn state_word(s: &Session) -> &'static str {
 fn member(s: &Session) -> Value {
     json!({
         "pane": s.pane.id,
+        "agent": s.agent.map(Agent::as_str),
         "name": s.label.name.as_deref().filter(|_| has_address(s)),
         "duplicate": s.label.duplicate,
         "problem": s.label.problem,
@@ -102,13 +102,20 @@ fn was_used(s: &Session) -> bool {
 }
 
 /// The conversation an agent is certainly in, if anything was said there. Some states are
-/// guesses, but a thread that the title of a Codex terminal names is not.
+/// guesses; of Codex it is found out whether the thread was opened there. Where nothing even
+/// suggests a thread, the one in which it last ran a command of ours is known.
 fn conversation(s: &Session) -> Option<String> {
+    seen_conversation(s).or_else(|| team_caller::last_spoke_in(s))
+}
+
+fn seen_conversation(s: &Session) -> Option<String> {
     let state = s.state.as_ref()?;
     let id = state.session_id.as_deref()?;
-    let named = || title_thread(&s.pane.title).is_some_and(|shown| id.starts_with(shown));
-    let certain = !state.approx || (s.agent == Some(Agent::Codex) && named());
-    (certain && was_used(s)).then(|| id.to_string())
+    let certain = || match s.agent {
+        Some(Agent::Codex) => team_caller::has_opened(s, id),
+        _ => !state.approx,
+    };
+    (was_used(s) && certain()).then(|| id.to_string())
 }
 
 fn live(s: &Session) -> Option<Live> {
@@ -125,10 +132,14 @@ fn patience(ms: i64) -> Duration {
     Duration::from_millis(ms.unsigned_abs())
 }
 
-fn members_at(url: &str) -> Option<Value> {
+/// What a host said of itself, if it knows its agents.
+fn report(answer: Value) -> Option<Value> {
+    answer["agents"].is_array().then_some(answer)
+}
+
+fn report_at(url: &str) -> Option<Value> {
     let body = HttpClient::new()?.get(&format!("{url}/api/team"), LIST_PATIENCE_MS)?;
-    let answer: Value = serde_json::from_slice(&body).ok()?;
-    answer["agents"].is_array().then(|| answer["agents"].clone())
+    report(serde_json::from_slice(&body).ok()?)
 }
 
 /// Whether the message was kept is not known: it must not be sent again unasked.
@@ -180,6 +191,9 @@ fn answer_wait(req: Request, outcome: Outcome) {
 impl Http {
     /// Tells the inboxes who is there.
     pub(super) fn follow_agents(&self, sessions: &[Session]) {
+        if self.inboxes.is_empty() {
+            return;
+        }
         let lives: Vec<Live> = sessions.iter().filter_map(live).collect();
         self.inboxes.reconcile(&lives);
     }
@@ -202,19 +216,38 @@ impl Http {
         Ok(sessions)
     }
 
+    /// The agent that runs a command. The command may be the first to tell which conversation
+    /// that agent is in, and with it whose messages it inherits.
+    fn speaker<'a>(&self, sessions: &'a [Session], caller: &Caller) -> Result<&'a Session, Resp> {
+        let session = team_caller::session_of(sessions, caller).map_err(|reason| err(409, reason))?;
+        if caller.codex_thread.is_some() {
+            self.follow_agents(sessions);
+        }
+        Ok(session)
+    }
+
     pub(super) fn local_members(&self) -> Option<Vec<Value>> {
         let sessions = self.cached_scan();
         let known = !self.scan_is_outdated();
         known.then(|| sessions.iter().filter(|s| s.has_agent()).map(member).collect())
     }
 
-    /// The agents of another host, or nothing if it cannot be asked.
-    fn members_of(&self, host: &str, url: &str) -> Option<Value> {
+    /// The agents of this host, what is free of it, and the accounts it is logged in to.
+    pub(super) fn own_report(&self) -> Option<Value> {
+        crate::quota::touch();
+        let agents = self.local_members()?;
+        let accounts = lock(&self.quotas)["accounts"].clone();
+        let capacity = crate::metrics::capacity();
+        Some(json!({ "host": self.cfg.name, "agents": agents, "capacity": capacity, "accounts": accounts }))
+    }
+
+    /// The same of another host, or nothing if it cannot be asked.
+    fn report_of(&self, host: &str, url: &str) -> Option<Value> {
         if !self.cfg.is_called_by(host) {
-            return members_at(url);
+            return report_at(url);
         }
         match self.links.ask(host, Ask::List, patience(LIST_PATIENCE_MS)) {
-            Reply::Said(Said(200, answer)) => answer["agents"].is_array().then(|| answer["agents"].clone()),
+            Reply::Said(Said(200, answer)) => report(answer),
             _ => None,
         }
     }
@@ -233,32 +266,37 @@ impl Http {
         }
     }
 
-    /// Every configured host with its agents, or with `null` where it did not answer. The others
-    /// are asked at the same time, and each for its own agents only.
-    fn all_members(&self) -> Vec<Value> {
+    /// What every configured host says of itself, or `null` for its agents where it did not
+    /// answer. The others are asked at the same time, and each for itself only.
+    fn all_reports(&self) -> Vec<Value> {
         let others: Vec<_> = self.cfg.others().collect();
         let answers: Vec<_> = std::thread::scope(|scope| {
             let asked: Vec<_> = others
                 .iter()
-                .map(|(host, url)| std::thread::Builder::new().spawn_scoped(scope, || self.members_of(host, url)))
+                .map(|(host, url)| std::thread::Builder::new().spawn_scoped(scope, || self.report_of(host, url)))
                 .collect();
-            let own = self.local_members().map(Value::from);
+            let own = self.own_report();
             let answers = asked.into_iter().map(|t| t.ok().and_then(|t| t.join().ok()).flatten());
             std::iter::once(own).chain(answers).collect()
         });
         let names = std::iter::once(&self.cfg.name).chain(others.iter().map(|(name, _)| name));
         names
             .zip(answers)
-            .map(|(host, agents)| json!({ "host": host, "agents": agents }))
+            .map(|(host, report)| {
+                let mut report = report.unwrap_or_else(|| json!({ "agents": null }));
+                // By the name that is used here.
+                report["host"] = host.as_str().into();
+                report
+            })
             .collect()
     }
 
     pub(super) fn api_team(&self, url: &str) -> Resp {
         if query(url).contains_key("all") {
-            return json_resp(200, &json!({ "hosts": self.all_members() }));
+            return json_resp(200, &json!({ "hosts": self.all_reports() }));
         }
-        match self.local_members() {
-            Some(agents) => json_resp(200, &json!({ "host": self.cfg.name, "agents": agents })),
+        match self.own_report() {
+            Some(report) => json_resp(200, &report),
             None => err(503, crate::tmux::NO_ANSWER),
         }
     }
@@ -282,7 +320,7 @@ impl Http {
 
     fn letter(&self, sent: SendReq) -> Result<(String, Letter), Resp> {
         let sessions = self.sessions_now().map_err(|said| said.response())?;
-        let session = team_caller::session_of(&sessions, &sent.caller).map_err(|reason| err(409, reason))?;
+        let session = self.speaker(&sessions, &sent.caller)?;
         let pane = &session.pane.id;
         let name = match (&session.label.name, session.label.duplicate) {
             (Some(name), false) => name,
@@ -383,7 +421,7 @@ impl Http {
         let body = super::http_util::mutation_body(req, 4096)?;
         let asked: WaitReq = serde_json::from_slice(&body).map_err(|_| err(400, "bad json"))?;
         let sessions = self.sessions_now().map_err(|said| said.response())?;
-        let session = team_caller::session_of(&sessions, &asked.caller).map_err(|reason| err(409, reason))?;
+        let session = self.speaker(&sessions, &asked.caller)?;
         if session.label.duplicate {
             return Err(err(409, "another pane here has the same name; rename one of them"));
         }
