@@ -59,9 +59,24 @@ export interface Session {
   activity: string;
   tool: string;
   message: string;
+  /** What its agent is called on its host, and the project it was put to. */
+  name: string;
+  project: string;
+  /** Another pane of that host has the same name. */
+  nameDuplicate: boolean;
+  labelProblem: string;
+  /** Messages of other agents it has not read, and whether it waits for some. */
+  unread: number;
+  waiting: boolean;
+}
+/** Messages kept for an agent that has ended, until its conversation goes on. */
+export interface Held {
+  project: string;
+  count: number;
 }
 export interface Sessions {
   sessions: Session[];
+  held: Held[];
 }
 export interface TailPeer {
   online: boolean | null;
@@ -206,11 +221,32 @@ function parseRecentLinks(raw: unknown): RecentLink[] {
   }
   return out;
 }
+function parseState(r: Record<string, unknown>): Pick<Session, 'state' | 'state_at' | 'state_approx' | 'unseen'> {
+  return {
+    state: text(r['state']),
+    state_at: r['state_at'] == null ? 0 : number(r['state_at']),
+    state_approx: r['state_approx'] === true,
+    unseen: r['unseen'] === true,
+  };
+}
+function parseLabel(
+  r: Record<string, unknown>,
+): Pick<Session, 'name' | 'project' | 'nameDuplicate' | 'labelProblem' | 'unread' | 'waiting'> {
+  return {
+    name: optionalText(r['name']),
+    project: optionalText(r['project']),
+    nameDuplicate: field(r, 'name_duplicate', 'nameDuplicate') === true,
+    labelProblem: optionalText(field(r, 'label_problem', 'labelProblem')),
+    unread: r['unread'] == null ? 0 : number(r['unread']),
+    waiting: r['waiting'] === true,
+  };
+}
 function parseSession(item: unknown): Session {
   const r = record(item);
   const target = text(r['target']);
   const paneIndex = optionalText(field(r, 'pane_index', 'paneIndex')) || (target.split('.').at(-1) ?? '');
   return {
+    ...parseLabel(r),
     position: parsePanePosition(r['position'], paneIndex),
     task: parseSessionTask(r['task']),
     pendingQuestions: parsePendingQuestions(r),
@@ -225,10 +261,7 @@ function parseSession(item: unknown): Session {
     windowName: optionalText(field(r, 'window_name', 'windowName')),
     paneIndex,
     branch: optionalText(r['branch']),
-    state: text(r['state']),
-    state_at: r['state_at'] == null ? 0 : number(r['state_at']),
-    state_approx: r['state_approx'] === true,
-    unseen: r['unseen'] === true,
+    ...parseState(r),
     latestRequest: requestPreview(field(r, 'latest_request', 'latestRequest')),
     latestResponse: optionalText(field(r, 'latest_response', 'latestResponse')),
     activity: optionalText(r['activity']),
@@ -237,7 +270,12 @@ function parseSession(item: unknown): Session {
   };
 }
 export function parseSessions(v: unknown): Sessions {
-  return { sessions: array(record(v)['sessions']).map(parseSession) };
+  const r = record(v);
+  const held = array(r['held'] ?? []).map((item) => {
+    const h = record(item);
+    return { project: optionalText(h['project']), count: number(h['count']) };
+  });
+  return { sessions: array(r['sessions']).map(parseSession), held };
 }
 export function parsePeers(v: unknown): Peer[] {
   const r = record(v);
@@ -276,6 +314,8 @@ export function isTransientError(e: unknown): boolean {
 /** The host has forgotten the viewer that asked, which the screen notices a little later. */
 export const isViewerLost = (e: unknown): boolean => e instanceof ApiError && e.status === 409;
 /** It stopped for its user. */
+/** Its messages lie there: it is idle, and nothing will make it look. */
+export const missesMail = (s: Session): boolean => s.unread > 0 && s.state === 'idle' && !s.waiting;
 export const needsUser = (s: Session): boolean => s.state === 'needs_you' || s.pendingQuestions > 0;
 export async function responseJSON(r: Response): Promise<unknown> {
   if (r.ok) return (await r.json()) as unknown;

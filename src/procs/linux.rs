@@ -32,6 +32,11 @@ pub fn start_secs(pid: i32) -> Option<u64> {
     Some(boot_secs()? + ticks.checked_div(per_sec)?)
 }
 
+pub fn parent(pid: i32) -> Option<i32> {
+    let stat = std::fs::read_to_string(proc_file(pid, "stat")).ok()?;
+    stat_fields(&stat).nth(1)?.parse().ok()
+}
+
 /// Children by scanning every process's parent pid, for kernels without `CONFIG_PROC_CHILDREN`.
 fn children_by_ppid(pid: i32) -> Vec<i32> {
     let parent = pid.to_string();

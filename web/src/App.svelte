@@ -13,7 +13,7 @@
   import { Fleet, type NewTerminal, type Selection } from './fleet.svelte.ts';
   import { QuotaFeed } from './quota-feed.svelte.ts';
   import { chooseTerminal, chooseTheme, loadTerminalChoice, loadThemeChoice } from './theme';
-  import { treeOrder, selectionDirection } from './tree-order';
+  import { loadGrouping, saveGrouping, treeOrder, selectionDirection } from './tree-order';
   import { filePagePath, layListUnder, parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, syncHistory, terminalPath, wentBack, type DrawerRoute, type FileRoute } from './route';
   import { attachSplitHandle, clampSideWidth, DEFAULT_SIDE_WIDTH, loadSideWidth, RAIL_SIDE_WIDTH, saveSideWidth, sidebarMode } from './split-pane';
   import { activeTypography, loadLocalSettings, pushSettingsToHosts, rebaseSettings, saveLocalSettings, syncSettingsAcrossHosts, type AppSettings } from './settings';
@@ -83,7 +83,8 @@
   const hasShortTask = $derived(listVisible && hasShortRunningTask(rows, fleet.now));
   $effect(() => { void hasShortTask; void listVisible; fleet.scheduleClock(); return () => { fleet.stopClock(); }; });
   const knownHosts = $derived(new Set(fleet.hosts.filter((h) => fleet.sessions[h.name] != null).map((h) => h.name))), onlineHosts = $derived(new Set(fleet.hosts.filter(isHostOnline).map((h) => h.name)));
-  const navigation = $derived(treeOrder(rows, fleet.hosts));
+  let grouping = $state(loadGrouping());
+  const navigation = $derived(treeOrder(rows, fleet.hosts, grouping));
   const navigationIndex = $derived(navigation.findIndex((row) => row.h.name === selected?.host.name && row.s.pane === selected?.pane));
   const noticeOf = (target: Selection): string => fleet.notice(target.host) || (fleet.sessions[target.host.name] && !sessionOf(target) ? `${target.host.name}: This terminal has closed` : '');
   const sessionOf = (target: Selection): Session | null => fleet.sessions[target.host.name]?.sessions.find((s) => s.pane === target.pane) ?? null;
@@ -331,7 +332,7 @@
   {/if}
   <div id="list" bind:this={listEl}>
     <div id="rows">
-      <PaneTree {rows} peers={fleet.hosts} {knownHosts} {onlineHosts} now={fleet.now} {codexAccounts} selected={selected ? selected.host.name + selected.pane : ''} busy={fleet.moving} rail={sideMode === 'rail'}
+      <PaneTree {rows} peers={fleet.hosts} {knownHosts} {onlineHosts} now={fleet.now} {codexAccounts} selected={selected ? selected.host.name + selected.pane : ''} busy={fleet.moving} rail={sideMode === 'rail'} {grouping} held={fleet.hosts.flatMap((h) => fleet.sessions[h.name]?.held ?? [])}
         onopen={(peer, pane) => { const host = fleet.byName(peer.name); if (host) open(host,pane); }}
         onmove={(peer, source, target, mode) => fleet.move(peer, { source, target, mode })} oncreate={requestCreate}>
         {#snippet machineStats(peer)}
@@ -349,7 +350,7 @@
     {#if !wide}{@render listToolbar()}{/if}
   </div>
   {#snippet listToolbar()}
-    <ListToolbar {wide} rail={mobileRailActive} {settingsOpen} onsettings={openSettings} onhome={back} />
+    <ListToolbar {wide} rail={mobileRailActive} {settingsOpen} {grouping} ongroup={(by) => { grouping = by; saveGrouping(by); }} onsettings={openSettings} onhome={back} />
   {/snippet}
   {#if wide}{@render listToolbar()}{/if}
 </div>

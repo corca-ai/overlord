@@ -68,6 +68,8 @@ pub(crate) struct Fake {
     pub mode: &'static str,
     /// Format variables of every pane that differ from an idle shell's.
     pub vars: HashMap<&'static str, &'static str>,
+    /// The options of a pane by its number, as `show-options -p` lists them.
+    pub options: HashMap<u32, String>,
     /// The process every pane reports: a live one, the test itself.
     pub pane_pid: u32,
     sessions: Vec<Session>,
@@ -133,6 +135,7 @@ impl Fake {
             before: None,
             mode: "",
             vars: HashMap::new(),
+            options: HashMap::new(),
             pane_pid: std::process::id(),
             sessions: Vec::new(),
             windows: BTreeMap::new(),
@@ -234,6 +237,7 @@ impl Fake {
         match args[0] {
             "list-panes" | "list-windows" | "display-message" => self.show(args[0], &a),
             "list-clients" => Ok(self.clients.clone()),
+            "show-options" if a.has('p') => self.pane_options(a.get('t')?),
             "show-options" => Ok(self.pane_and_window(a.get('t')?)?.1.policy.clone()),
             "set-option" => {
                 self.pane_and_window(a.get('t')?)?.1.policy = a.rest.get(1).copied().unwrap_or_default().into();
@@ -244,6 +248,11 @@ impl Fake {
             "resize-window" | "resize-pane" | "select-layout" => self.reshape(args[0], &a),
             _ => Ok(String::new()),
         }
+    }
+
+    fn pane_options(&self, pane: &str) -> Result<String, String> {
+        let pane = number(pane, '%').ok_or("no pane")?;
+        Ok(self.options.get(&pane).cloned().unwrap_or_default())
     }
 
     fn reshape(&mut self, command: &str, a: &Args) -> Result<String, String> {
@@ -456,6 +465,7 @@ impl Fake {
             ("cursor_y", "0".into()),
             ("cursor_flag", "1".into()),
             ("alternate_on", "0".into()),
+            ("labelled", u8::from(self.options.contains_key(&pane)).to_string()),
         ]);
         out.extend(self.vars.iter().map(|(name, value)| (*name, value.to_string())));
         out
@@ -464,7 +474,8 @@ impl Fake {
 
 fn expand(format: &str, row: &HashMap<&'static str, String>) -> String {
     let mut out = String::new();
-    let mut rest = format;
+    let format = format.replace(super::LABELLED, "#{labelled}");
+    let mut rest = format.as_str();
     while let Some((before, after)) = rest.split_once("#{") {
         let (name, tail) = after.split_once('}').expect("a closed variable");
         out.push_str(before);

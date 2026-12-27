@@ -7,13 +7,21 @@ use std::sync::Mutex;
 
 use crate::fs_util::lock;
 
-pub fn start_secs(pid: i32) -> Option<u64> {
+fn info(pid: i32) -> Option<libc::proc_bsdinfo> {
     unsafe {
         let mut info: libc::proc_bsdinfo = zeroed();
         let size = size_of::<libc::proc_bsdinfo>() as c_int;
         let n = libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, &mut info as *mut _ as *mut c_void, size);
-        (n == size).then_some(info.pbi_start_tvsec)
+        (n == size).then_some(info)
     }
+}
+
+pub fn start_secs(pid: i32) -> Option<u64> {
+    info(pid).map(|i| i.pbi_start_tvsec)
+}
+
+pub fn parent(pid: i32) -> Option<i32> {
+    info(pid).and_then(|i| i32::try_from(i.pbi_ppid).ok())
 }
 
 pub fn children(pid: i32) -> Vec<i32> {

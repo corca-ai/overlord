@@ -34,6 +34,12 @@ function makeSession(partial: Partial<Session> & Pick<Session, 'pane' | 'agent' 
     unseen: false,
     tool: '',
     message: '',
+    name: '',
+    project: '',
+    nameDuplicate: false,
+    labelProblem: '',
+    unread: 0,
+    waiting: false,
     ...partial,
   };
 }

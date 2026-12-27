@@ -3,6 +3,7 @@ import { afterEach, mock, test } from 'node:test';
 import { sight } from './page/browser';
 import { Refusal, session } from './page/host';
 import { Page, pause, until } from './page/page';
+import { loadGrouping } from '../web/src/tree-order';
 
 let page: Page;
 afterEach(async () => {
@@ -338,4 +339,71 @@ test('who reads a file on a page of its own is not taken to look at the terminal
   window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
   await pause(50);
   assert.notEqual(active, '1');
+});
+
+const TEAM = {
+  mac: [
+    session('%1', { name: 'engine', project: 'shop' }),
+    session('%2'),
+    session('%3', { name: 'twin', project: 'tools', name_duplicate: true }),
+  ],
+  mini: [session('%1', { name: 'research', project: 'shop', unseen: true })],
+};
+const headings = (): string[] => [...document.querySelectorAll('.tree-machine h2')].map((h) => h.textContent ?? '');
+
+test('the list divided by project shows who works on it, on whichever machine', async () => {
+  page = new Page({ hosts: TEAM });
+  await until('all rows', () => page.rows().length === 4);
+  assert.deepEqual(headings(), ['mac', 'mini']);
+  await page.click('Group by project');
+  assert.deepEqual(headings(), ['shop', 'tools', 'No project']);
+  assert.deepEqual(page.rows(), ['mac|%1', 'mini|%1', 'mac|%3', 'mac|%2']);
+  assert.match(page.row('mini|%1')!.textContent, /research@mini\s*project1/);
+  assert.match(page.row('mac|%2')!.textContent, /project2\s*mac/, 'without a name it is called as before');
+  assert.match(page.row('mac|%3')!.querySelector('.problem')!.getAttribute('title')!, /called twin too/);
+  assert.equal(loadGrouping(), 'project', 'the next page opens like this');
+  await page.click('Group by project');
+  assert.deepEqual(headings(), ['shop', 'tools', 'No project'], 'it is chosen, not toggled');
+  await page.click('Group by machine');
+  assert.deepEqual(headings(), ['mac', 'mini']);
+  assert.equal(loadGrouping(), 'machine');
+});
+
+test('dividing the list anew keeps the open terminal, and a swipe follows the order in sight', async () => {
+  page = new Page({ hosts: TEAM });
+  await until('all rows', () => page.rows().length === 4);
+  await page.click('mac|%1');
+  await until('the screen', () => page.screen().includes('screen of %1'));
+  const terminal = page.terminal();
+  await page.click('Group by project');
+  assert.equal(page.terminal(), terminal);
+  assert.ok(page.row('mac|%1')!.classList.contains('sel'));
+  page.swipe(300, 100);
+  await until('its neighbour in the project', () => page.row('mini|%1')!.classList.contains('sel'));
+});
+
+test('unread messages are counted, and stand out where the agent will not look by itself', async () => {
+  page = new Page({
+    hosts: {
+      mac: [
+        session('%1', { name: 'engine', unread: 2 }),
+        session('%2', { unread: 1, waiting: true }),
+        session('%3', { unread: 1, state: 'working' }),
+        session('%4', { unread: 0 }),
+      ],
+    },
+  });
+  await until('all rows', () => page.rows().length === 4);
+  const mail = (id: string): HTMLElement | null => page.row(id)!.querySelector<HTMLElement>('.mail');
+  assert.deepEqual(
+    ['mac|%1', 'mac|%2', 'mac|%3', 'mac|%4'].map((id) => mail(id)?.textContent),
+    ['2 new', '1 new', '1 new', undefined],
+  );
+  assert.deepEqual(
+    ['mac|%1', 'mac|%2', 'mac|%3'].map((id) => mail(id)!.classList.contains('stuck')),
+    [true, false, false],
+  );
+  await page.click('mac|%1');
+  await pause(50);
+  assert.equal(mail('mac|%1')?.textContent, '2 new', 'that a person looks is not that the agent has read');
 });

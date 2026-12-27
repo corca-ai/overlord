@@ -16,6 +16,8 @@ const CURLOPT_POSTFIELDSIZE: c_int = 60;
 const CURLOPT_HTTPGET: c_int = 80;
 const CURLOPT_NOSIGNAL: c_int = 99;
 const CURLOPT_TIMEOUT_MS: c_int = 155;
+const CURLOPT_CONNECTTIMEOUT_MS: c_int = 156;
+const CURLINFO_REQUEST_SIZE: c_int = 0x20_000c;
 const CURLINFO_RESPONSE_CODE: c_int = 0x20_0002;
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
@@ -130,6 +132,18 @@ impl HttpClient {
         } else {
             0
         })
+    }
+
+    /// Whether any part of the last request went out. If none did, it certainly had no effect.
+    pub fn was_sent(&mut self) -> bool {
+        let mut size: c_long = 0;
+        let rc = unsafe { curl_easy_getinfo(self.handle, CURLINFO_REQUEST_SIZE, &mut size as *mut c_long) };
+        rc != CURLE_OK || size > 0
+    }
+
+    /// Gives up on a host that cannot be reached sooner than on one that takes its time.
+    pub fn connect_within(&mut self, ms: i64) {
+        let _ = unsafe { curl_easy_setopt(self.handle, CURLOPT_CONNECTTIMEOUT_MS, ms as c_long) };
     }
 
     pub fn get(&mut self, url: &str, timeout_ms: i64) -> Option<Vec<u8>> {

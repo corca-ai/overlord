@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { base } from './format';
   import type { Session } from './protocol';
 
   export interface RailPeek {
@@ -9,6 +8,7 @@
     selected: boolean;
     request: string;
     response: string;
+    place: { main: string; sub: string };
     top: number;
     left: number;
     height: number;
@@ -40,8 +40,8 @@
     aria-live="polite"
   >
     <span class="peek-main">
-      <span class="peek-proj">{base(peek.session.cwd)}</span>
-      <span class="peek-br">{peek.session.branch}</span>
+      <span class="peek-proj">{peek.place.main}</span>
+      <span class="peek-br">{peek.place.sub}</span>
     </span>
     <span class="peek-msgs">
       <span class="peek-req">{peek.request}</span>

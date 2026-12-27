@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 /// Codex emits each title item separated by ` | ` and truncates a UUID to
 /// 29 characters plus `...`. Only accept a UUID-shaped final item, never a
 /// substring of a thread name or directory. The config keeps thread-id last.
-pub(super) fn title_thread(title: &str) -> Option<&str> {
+pub(crate) fn title_thread(title: &str) -> Option<&str> {
     let item = title.rsplit(" | ").next()?.trim();
     let prefix = item.strip_suffix("...").or_else(|| item.strip_suffix('…'));
     let id = prefix.unwrap_or(item);
