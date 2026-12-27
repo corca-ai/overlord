@@ -53,7 +53,8 @@
  .quota-row { width:100%; padding:1px 0; border-radius:var(--r-control); background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
  .quota-row:hover { background:var(--veil-soft); }
  .quota-row.selected { background:oklch(from var(--ind-check) l c h / 0.12); }
- .headings { font-size:calc(11px * var(--ui-scale, 1)); }
+ /* As small as the unit in a figure below. */
+ .headings { font-size:calc(9px * var(--ui-scale, 1)); }
  .label { display:flex; align-items:center; gap:6px; min-width:0; padding-right:9px; color:var(--fg); }
  .name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:calc(11px * var(--ui-scale, 1)); color:var(--fg-muted); }
  .window { display:flex; gap:3px; min-width:0; padding-right:4px; align-items:baseline; overflow:hidden; font-size:calc(11px * var(--ui-scale, 1)); }

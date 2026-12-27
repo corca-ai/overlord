@@ -23,8 +23,8 @@ const TOLERANCE_PX = 1;
 /** Below this OKLab distance two fills read as one color. */
 const JUST_NOTICEABLE = 0.02;
 const MIN_TEXT_PX = 10;
-/** Marks inside charts, badges, and keycaps, plus unit suffixes: read as glyphs, not text. */
-const MICRO_LABELS = '.spark, .disk, .account, .frac, .unit, .vkb-hint';
+/** Marks inside charts, badges, and keycaps, plus unit suffixes and the column names over them: read as glyphs, not text. */
+const MICRO_LABELS = '.spark, .disk, .account, .frac, .unit, .quota.headings, .vkb-hint';
 const MIN_MICRO_PX = 6;
 const near = (a: number, b: number): boolean => Math.abs(a - b) <= TOLERANCE_PX;
 

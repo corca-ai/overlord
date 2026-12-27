@@ -112,7 +112,7 @@ export function attachQuotaAlignment(
   const alignNow = (): void => {
     frame = 0;
     if (!isVisible()) return;
-    const stats = listpane.querySelector('.machine-stats');
+    const stats = listpane.querySelector('.machine-stats, .messages');
     measured = syncObservedCells(sizes, measured, stats ? [stats] : []);
     const width = quotaLabelWidth(listpane.querySelector('.quota')?.getBoundingClientRect(), stats);
     onColumns(width >= 24 ? `${width}px repeat(4, minmax(0, 1fr))` : '');
