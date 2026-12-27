@@ -1,10 +1,10 @@
 use super::{
     append, assert_turn_in_progress, event, hours_of_work, rollout_with_a_request_only_a_live_log_can_know,
-    saved_checkpoint, saved_copy, write_filler,
+    saved_checkpoint, saved_copy, work_record, write_filler,
 };
 use crate::file_state::log::Log;
 use crate::file_state::parse::timestamp;
-use crate::file_state::{CHECKPOINT_VERSION, KEEP_UNUSED, SAVE_EVERY, Tracker};
+use crate::file_state::{CHECKPOINT_VERSION, KEEP_UNUSED, SAVE_EVERY, TAIL, Tracker, UNIT};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::Write;
@@ -19,7 +19,7 @@ fn a_long_task_recovers_its_start_and_duration_after_restart() {
     file.write_all(&event("task_started", "2026-12-02T01:00:00Z")).unwrap();
     file.write_all(b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"long request\"}}\n")
         .unwrap();
-    write_filler(&mut file, 3600);
+    write_filler(&mut file);
     drop(file);
     let mut running = Log::default();
     running.refresh(&path).unwrap();
@@ -51,7 +51,7 @@ fn write_claude_two_requests(path: &Path) {
         )
         .unwrap();
     }
-    write_filler(&mut file, 3600);
+    write_filler(&mut file);
 }
 
 #[test]
@@ -84,13 +84,7 @@ fn write_hours_rollout(path: &Path) {
     file.write_all(&event("task_complete", "2026-12-02T01:05:00Z")).unwrap();
     file.write_all(&event("task_started", "2026-12-03T04:43:11Z")).unwrap();
     writeln!(file, "{}", json!({"type":"response_item","timestamp":"2026-12-03T04:43:11Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"keep going until it is done"}]}})).unwrap();
-    let filler = format!(
-        "{{\"type\":\"response_item\",\"payload\":{{\"type\":\"reasoning\",\"encrypted_content\":\"{}\"}}}}\n",
-        "x".repeat(64 * 1024)
-    );
-    for _ in 0..560 {
-        file.write_all(filler.as_bytes()).unwrap();
-    }
+    file.write_all(work_record().repeat(560).as_bytes()).unwrap();
     writeln!(file, "{}", json!({"type":"response_item","timestamp":"2026-12-03T11:07:27Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"progress so far"}]}})).unwrap();
 }
 
@@ -98,7 +92,7 @@ fn write_hours_rollout(path: &Path) {
 fn a_turn_that_has_run_for_hours_keeps_its_request_after_restart() {
     let path = std::env::temp_dir().join(format!("rollout-overlord-hours-{}.jsonl", std::process::id()));
     write_hours_rollout(&path);
-    assert!(std::fs::metadata(&path).unwrap().len() > 34 * 1024 * 1024);
+    assert!(std::fs::metadata(&path).unwrap().len() > 34 * UNIT);
     let mut restarted = Log::default();
     restarted.refresh(&path).unwrap();
     assert_eq!(restarted.latest_request.as_deref(), Some("keep going until it is done"));
@@ -262,7 +256,7 @@ fn write_pending_question_rollout(path: &Path) {
         json!({"type":"event_msg","payload":{"type":"user_message","message":"original request"}})
     )
     .unwrap();
-    write_filler(&mut file, 3600);
+    write_filler(&mut file);
 }
 
 fn question_reply_line() -> String {
@@ -316,9 +310,9 @@ fn requests_before_state_tail_survive_restart_partial_append_and_truncation() {
         "{}\n",
         json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":"x".repeat(2000)}})
     );
-    for _ in 0..3600 {
-        f.write_all(filler.as_bytes()).unwrap();
-    }
+    let count = 7 * UNIT as usize / filler.len();
+    f.write_all(filler.repeat(count).as_bytes()).unwrap();
+    assert!(f.metadata().unwrap().len() > TAIL);
     drop(f);
     let mut log = Log::default();
     log.refresh(&path).unwrap();

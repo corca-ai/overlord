@@ -286,7 +286,9 @@ fn a_question_told_again_is_not_a_new_one() {
     let write = || std::fs::write(&drop, r#"{"state":"needs_you"}"#).unwrap();
     let since = || agent::observe_external_agent("%7", own, "/repo").and_then(|seen| Some(seen.obs.state?.since));
     write();
-    std::thread::sleep(std::time::Duration::from_millis(2100));
+    let before = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    let file = std::fs::File::options().write(true).open(&drop).unwrap();
+    file.set_modified(before).unwrap();
     let mut program = std::process::Command::new("sleep").arg("61.5").spawn().unwrap();
     let earlier = since();
     write();

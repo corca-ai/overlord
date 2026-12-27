@@ -209,6 +209,10 @@ pub fn wait(args: &[String]) -> i32 {
         match wait_once(until) {
             Answer::Said(200, answer) if answer["timed_out"] == true => return TIMED_OUT,
             Answer::Said(200, answer) => return print_messages(&answer),
+            Answer::Lost if until.is_some_and(|at| at.elapsed() >= RESTART) => {
+                say(SILENT_DAEMON);
+                return FAILED;
+            }
             Answer::Lost => gone = Some(Instant::now()),
             Answer::Said(503, _) | Answer::Absent if returning => {}
             Answer::Said(_, answer) => {

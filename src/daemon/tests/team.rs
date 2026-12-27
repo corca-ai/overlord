@@ -143,6 +143,22 @@ fn only_commands_of_this_host_speak_for_its_agents() {
     assert_eq!(daemon.post("/api/team/deliver", &letter("a\tb@m2")).status, 400);
 }
 
+#[test]
+fn an_agent_learns_who_it_is_and_a_stranger_why_not() {
+    let daemon = Daemon::new();
+    let (engine, session) = agent("%1", Some("engine"));
+    daemon.0.pretend(vec![session]);
+    let me = |pid: u32| daemon.get(&format!("/api/team/me?pid={pid}")).json();
+    let known = me(engine.0.id());
+    assert_eq!(
+        (&known["host"], &known["me"]["name"]),
+        (&json!("mac"), &json!("engine"))
+    );
+    assert!(me(1)["reason"].as_str().unwrap().contains("not started by an agent"));
+    let forwarded = daemon.get_with("/api/team/me?pid=1", &[("X-Forwarded-For", "100.64.0.9")]);
+    assert_eq!(forwarded.status, 403);
+}
+
 /// Asks a daemon that has only so many workers.
 #[derive(Clone, Copy)]
 struct Address(std::net::SocketAddr);
@@ -204,6 +220,12 @@ fn waiting_takes_no_worker_and_ends_with_the_first_message() {
     let http = Arc::new(daemon.0);
     Address::serve(&server, &http, 1);
     let wait = |ms: Option<u64>| json!({ "caller": { "pid": engine.0.id() }, "timeout_ms": ms });
+    let refused = |body: &Value| address.post("/api/team/wait", body).0;
+    assert_eq!(
+        (refused(&json!({})), refused(&json!({ "caller": { "pid": 1 } }))),
+        (400, 409)
+    );
+    assert_eq!(address.post_from("100.64.0.9", "/api/team/wait", &wait(Some(0))).0, 403);
     let looked = address.post("/api/team/wait", &wait(Some(0)));
     assert_eq!(looked, (200, json!({ "timed_out": true })));
     let forever = wait(None);
@@ -271,7 +293,10 @@ fn what_never_left_is_told_from_what_may_have_arrived() {
     assert!(matches!(ask(20), Reply::NotAsked), "no line is open");
     // This one hears the question, and never answers.
     let line = std::thread::spawn(move || address.post("/api/team/link", &json!({ "host": "mac", "answer": null })));
-    assert!(matches!(ask(3_000), Reply::Lost));
+    while !far.links.has_line("mac") {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(ask(100), Reply::Lost));
     assert_eq!(line.join().unwrap().1["ask"], "list");
 }
 
@@ -312,4 +337,41 @@ fn a_session_carries_the_name_and_project_of_its_pane() {
         (&json!("engine"), &json!("shop"))
     );
     assert_eq!(session["name_duplicate"], false);
+}
+
+fn words(line: &[&str]) -> Vec<String> {
+    line.iter().map(|w| w.to_string()).collect()
+}
+
+/// This process is both the agent and the command it runs.
+#[test]
+fn the_commands_find_the_daemon_and_say_by_their_status_what_came_of_it() {
+    use crate::team::cli::{announce, list, send, wait};
+    let (server, address) = Address::new();
+    let daemon = Daemon::called("mac", &address.0.to_string(), Vec::new(), &[]);
+    let (_program, mut me) = agent("%1", Some("me"));
+    me.pid = i32::try_from(std::process::id()).unwrap();
+    me.started = procs::bsd_info(me.pid).map(|i| i.start_secs);
+    let (_engine, engine) = agent("%2", Some("engine"));
+    daemon.0.pretend(vec![me, engine]);
+    let http = Arc::new(daemon.0);
+    assert_eq!(send(&words(&["engine@mac", "no daemon yet"])), 1);
+    assert_eq!((list(), wait(&[])), (1, 1));
+    announce(&address.0.to_string());
+    Address::serve(&server, &http, 2);
+    assert_eq!(list(), 0);
+    let now = words(&["--timeout", "0"]);
+    assert_eq!(wait(&now), 3, "there is nothing");
+    assert_eq!(send(&words(&["me@mac", "note to myself"])), 0);
+    assert_eq!(wait(&now), 0);
+    assert_eq!(wait(&now), 3, "it was printed, and is gone");
+    assert_eq!(send(&words(&["nobody@mac", "x"])), 1);
+    assert_eq!(send(&words(&["engine@mac", "two\nlines"])), 1);
+    let misused = [
+        send(&words(&["engine", "x"])),
+        send(&words(&["engine@mac"])),
+        wait(&words(&["30m"])),
+    ];
+    assert_eq!(misused, [2; 3]);
+    assert_eq!(http.local_session_values()[1]["unread"], 0);
 }

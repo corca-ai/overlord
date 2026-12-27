@@ -13,6 +13,8 @@ export interface PageOptions {
   hosts: Record<string, FakeSession[]>;
   path?: string;
   desktop?: boolean;
+  /** Touched, and wide enough for the list beside the terminal. */
+  tablet?: boolean;
   /** The hosts send their sessions as they change. */
   feeds?: boolean;
   /** Terminals turn as they are switched. Off, as if the reader had asked for less motion. */
@@ -42,7 +44,10 @@ export class Page {
   constructor(options: PageOptions) {
     device.touch = !options.desktop;
     device.motion = options.motion ?? false;
-    Object.assign(screenSize, options.desktop ? { width: 1400, height: 900 } : { width: 390, height: 800 });
+    Object.assign(
+      screenSize,
+      options.desktop || options.tablet ? { width: 1400, height: 900 } : { width: 390, height: 800 },
+    );
     localStorage.clear();
     history.replaceState(null, '', options.path ?? '/');
     Object.entries(options.hosts).forEach(([name, sessions], index) => {

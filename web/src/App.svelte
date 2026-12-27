@@ -60,8 +60,8 @@
     saveSideWidth(next);
   }
   // The quota summary's 5h, 7d and month columns stand exactly above the CPU, GPU and
-  // MEM columns of the machines below, or over the messages where those are listed
-  // above. Both belong to the tree's own grid, whose
+  // MEM columns of the machines below, or in line with the messages where the machines are
+  // listed up here. Both belong to the tree's own grid, whose
   // tracks depend on its content, so their place is measured rather than repeated.
   let listpane = $state<HTMLDivElement>(), listEl = $state<HTMLDivElement>(), quotaColumns = $state('');
   let listFromBottom: number | null = null;

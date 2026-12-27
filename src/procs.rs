@@ -42,8 +42,11 @@ pub fn bsd_info(pid: i32) -> Option<BsdInfo> {
 
 /// Whether there is such a process, be it one of another user.
 pub fn exists(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
     // SAFETY: signal 0 is sent to nobody; it only asks.
-    let asked = pid > 0 && unsafe { libc::kill(pid, 0) } == 0;
+    let asked = unsafe { libc::kill(pid, 0) } == 0;
     asked || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 

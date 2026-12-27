@@ -4,7 +4,6 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, TestRequest};
@@ -42,7 +41,7 @@ impl Answer {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
     }
 
-    fn error(&self) -> (u16, String) {
+    pub(super) fn error(&self) -> (u16, String) {
         (self.status, self.json()["error"].as_str().unwrap_or_default().into())
     }
 }
@@ -474,7 +473,7 @@ fn terminals_stay_in_the_list_while_tmux_does_not_answer() {
     let listed = || daemon.get("/api/sessions").json()["sessions"].as_array().unwrap().len();
     assert_eq!(listed(), 1);
     fake::with(|t| t.silent = Some("list-panes"));
-    std::thread::sleep(Duration::from_millis(850));
+    daemon.0.invalidate_scan();
     assert_eq!(listed(), 1);
 }
 

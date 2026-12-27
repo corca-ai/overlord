@@ -345,6 +345,8 @@ impl Inboxes {
     pub(crate) fn wait(&self, waiter: Waiter) -> Result<(), &'static str> {
         let mut state = lock(&self.state);
         state.drop_gone_waiters();
+        // A command waits once: asking again, it has lost the line on which it asked before.
+        state.waiters.retain(|w| w.command != waiter.command);
         if state.waiters.iter().any(|w| w.owner == waiter.owner) {
             return Err("another `overlord wait` of this agent is still running");
         }

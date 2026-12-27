@@ -1,9 +1,10 @@
 //! Which agent a command was started by. A wrong guess would sign one agent's words with the
 //! name of another, so there is an answer only where it is certain.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use super::scan::Session;
 use crate::codex_server::{self, Seat};
@@ -23,6 +24,9 @@ const NO_PANE: &str = "the terminal that opened this thread is in no tmux pane h
 the first was closed: ask your user to quit Codex and go on with `codex resume`";
 
 const MAX_ANCESTORS: usize = 32;
+/// How long a Codex that did not open a thread is not asked again. The question is part of every
+/// look at the sessions while messages wait, and the server may take seconds over it.
+const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 /// What the command says of itself.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -110,24 +114,37 @@ fn opened(pid: i32, thread: &str) -> bool {
         || matches!(codex_server::seat(&codex_home(), thread), Ok(Seat::Port(port)) if procs::listens_on(pid, port))
 }
 
+/// What was found out of a process and a thread: it did open it, or did not when last asked.
+#[derive(Default)]
+struct Findings(HashMap<(i32, u64, String), Option<Instant>>);
+
+impl Findings {
+    fn of(&self, key: &(i32, u64, String), now: Instant) -> Option<bool> {
+        match self.0.get(key)? {
+            None => Some(true),
+            Some(asked) => (now.saturating_duration_since(*asked) < ASK_AGAIN).then_some(false),
+        }
+    }
+
+    fn note(&mut self, key: (i32, u64, String), sure: bool, now: Instant) {
+        if self.0.len() >= 256 {
+            self.0.clear();
+        }
+        self.0.insert(key, (!sure).then_some(now));
+    }
+}
+
 /// Whether this Codex certainly opened the thread. That it did stays true, and is asked once.
 pub(super) fn has_opened(s: &Session, thread: &str) -> bool {
-    static KNOWN: Mutex<Option<HashSet<(i32, u64, String)>>> = Mutex::new(None);
+    static KNOWN: Mutex<Option<Findings>> = Mutex::new(None);
     let Some(started) = s.started else { return false };
     let key = (s.pid, started, thread.to_string());
-    if lock(&KNOWN).as_ref().is_some_and(|known| known.contains(&key)) {
-        return true;
-    }
-    let sure = opened(s.pid, thread);
-    if sure {
-        let mut known = lock(&KNOWN);
-        let known = known.get_or_insert_default();
-        if known.len() >= 256 {
-            known.clear();
-        }
-        known.insert(key);
-    }
-    sure
+    let known = lock(&KNOWN).as_ref().and_then(|known| known.of(&key, Instant::now()));
+    known.unwrap_or_else(|| {
+        let sure = opened(s.pid, thread);
+        lock(&KNOWN).get_or_insert_default().note(key, sure, Instant::now());
+        sure
+    })
 }
 
 #[cfg(test)]
@@ -187,6 +204,21 @@ mod tests {
         assert_eq!(last_spoke_in(&s).as_deref(), Some("two"));
         s.started = Some(2);
         assert_eq!(last_spoke_in(&s), None, "another process with the same pid");
+    }
+
+    #[test]
+    fn a_codex_that_did_not_open_a_thread_is_asked_again_only_after_a_while() {
+        let (mut findings, start) = (Findings::default(), Instant::now());
+        let (yes, no) = ((1, 1, "a".to_string()), (2, 1, "a".to_string()));
+        assert_eq!(findings.of(&yes, start), None);
+        findings.note(yes.clone(), true, start);
+        findings.note(no.clone(), false, start);
+        assert_eq!(
+            (findings.of(&yes, start), findings.of(&no, start)),
+            (Some(true), Some(false))
+        );
+        let later = start + ASK_AGAIN;
+        assert_eq!((findings.of(&yes, later), findings.of(&no, later)), (Some(true), None));
     }
 
     #[test]

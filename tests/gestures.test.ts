@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gestures } from '../web/src/gestures';
 import type { Snapshot } from '../web/src/protocol';
+import { pass, useClock } from './page/clock';
+
+useClock();
 
 test('touch taps still click mouse-enabled TUIs and swipes scroll', async () => {
   const node = new EventTarget(),
@@ -24,17 +27,17 @@ test('touch taps still click mouse-enabled TUIs and swipes scroll', async () => 
   try {
     pointer('pointerdown');
     pointer('pointerup');
-    await new Promise((resolve) => setTimeout(resolve, 70));
+    await pass(70);
     assert.deepEqual(actions, ['tap']);
     pointer('pointerdown');
     pointer('pointermove', 10, 50);
     pointer('pointerup', 10, 50);
-    await new Promise((resolve) => setTimeout(resolve, 70));
+    await pass(70);
     assert.deepEqual(actions, ['tap', 'wheel']);
     snapshot.mouse = false;
     pointer('pointerdown');
     pointer('pointerup');
-    await new Promise((resolve) => setTimeout(resolve, 70));
+    await pass(70);
     assert.deepEqual(actions, ['tap', 'wheel'], 'plain-terminal taps never send remote input');
   } finally {
     controller.destroy();
@@ -63,13 +66,13 @@ test('queued input from the old terminal size is reset instead of sent', async (
     event('pointerdown');
     event('pointerup');
     snapshot.height = 25;
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(actions, ['reset']);
     actions.length = 0;
     event('pointerdown');
     snapshot.height = 30;
     event('pointerup');
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(actions, ['reset'], 'mid-contact resize must not relabel old coordinates with new dimensions');
   } finally {
     controller.destroy();
@@ -111,23 +114,23 @@ test('edge swipes preserve browser Back while edge taps and vertical scrolling s
       assert.equal(pointer('pointermove', start === 5 ? 150 : 240).defaultPrevented, false);
       assert.equal(pointer('pointerup', start === 5 ? 160 : 230).defaultPrevented, false);
     }
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(actions, []);
     assert.deepEqual(directions, []);
     assert.deepEqual(previews, []);
     pointer('pointerdown', 5);
     pointer('pointermove', 18);
     pointer('pointerup', 18);
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(actions, [], 'a short cancelled edge swipe cannot click the terminal');
     pointer('pointerdown', 5);
     pointer('pointerup', 5);
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(actions, ['tap']);
     pointer('pointerdown', 5);
     pointer('pointermove', 5, 150);
     pointer('pointerup', 5, 150);
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(actions, ['tap', 'wheel']);
   } finally {
     swipe.destroy();
@@ -162,12 +165,12 @@ test('terminal input taps keep the browser default focus action while swipes rem
       'tap jitter must not block native keyboard focus',
     );
     assert.equal(pointer('pointerup').defaultPrevented, false, 'tap click must not be suppressed');
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(actions, ['tap']);
     pointer('pointerdown');
     assert.equal(pointer('pointermove', 140).defaultPrevented, true, 'scroll stays with terminal');
     pointer('pointerup', 140);
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(actions, ['tap', 'wheel']);
   } finally {
     controller.destroy();
@@ -202,10 +205,10 @@ test('a shallow diagonal navigates without first scrolling the terminal', async 
   try {
     pointer('pointerdown', 200, 100);
     pointer('pointermove', 185, 112);
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     pointer('pointermove', 100, 130);
     pointer('pointerup', 80, 130);
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(directions, [1]);
     assert.deepEqual(actions, [], 'horizontal intent must not leak an earlier wheel event');
   } finally {
@@ -242,10 +245,10 @@ test('a gesture that starts vertically stays scrolling even when the finger curv
   try {
     pointer('pointerdown', 200, 100);
     pointer('pointermove', 195, 130);
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     pointer('pointermove', 80, 150);
     pointer('pointerup', 80, 150);
-    await new Promise((r) => setTimeout(r, 70));
+    await pass(70);
     assert.deepEqual(directions, [], 'vertical intent must not later turn into a terminal switch');
     assert.ok(actions.length > 0 && actions.every((a) => a === 'wheel'));
   } finally {
@@ -288,7 +291,7 @@ test('moving touch capture from the native editor to its terminal surface does n
     pointer('pointerdown', 100);
     for (let y = 115; y <= 250; y += 15) pointer('pointermove', y);
     pointer('pointerup', 250);
-    await new Promise((r) => setTimeout(r, 300));
+    await pass(300);
     assert.equal(
       deltas.reduce((a, b) => a + b, 0),
       -12,
@@ -323,7 +326,7 @@ test('fast drags retain their full scroll distance while each transmitted wheel 
     pointer('pointermove', 340);
     pointer('pointermove', 580);
     pointer('pointerup', 580);
-    await new Promise((r) => setTimeout(r, 600));
+    await pass(600);
     assert.equal(
       deltas.reduce((a, b) => a + b, 0),
       -40,
@@ -361,7 +364,7 @@ test('scroll distance uses displayed row height and includes the last movement a
     pointer('pointerdown', 100);
     pointer('pointermove', 196);
     pointer('pointerup', 220);
-    await new Promise((r) => setTimeout(r, 250));
+    await pass(250);
     assert.equal(
       deltas.reduce((a, b) => a + b, 0),
       -20,
@@ -395,7 +398,7 @@ test('losing capture on the terminal itself still cancels the active contact', a
     pointer('lostpointercapture', 112);
     pointer('pointermove', 300);
     pointer('pointerup', 300);
-    await new Promise((r) => setTimeout(r, 100));
+    await pass(100);
     assert.deepEqual(deltas, [-1]);
   } finally {
     action.destroy();
@@ -425,7 +428,7 @@ test('a failed send releases a held button; a failed scroll or reset sends nothi
     Object.assign(e, { pointerId: 1, pointerType, button: 0, clientX: 10, clientY: y });
     node.dispatchEvent(e);
   };
-  const pause = (): Promise<void> => new Promise((r) => setTimeout(r, 260));
+  const pause = (): Promise<void> => pass(260);
   try {
     // The pane saw the button go down; the drag's later requests are lost.
     failing = 'move';
@@ -492,7 +495,7 @@ test('a tap on a link runs the link action instead of reaching the pane; a drag 
     node.dispatchEvent(event);
     return event;
   };
-  const wait = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 70));
+  const wait = (): Promise<void> => pass(70);
   const editor = { tagName: 'TEXTAREA' };
   try {
     // A mouse press on a mouse-enabled pane would normally send down/up at once.
@@ -513,7 +516,7 @@ test('a tap on a link runs the link action instead of reaching the pane; a drag 
     assert.ok(end.defaultPrevented);
     // A long press on a link does not become a held button either.
     pointer('pointerdown', 'touch', 10, editor);
-    await new Promise((resolve) => setTimeout(resolve, 420));
+    await pass(420);
     pointer('pointerup', 'touch', 10, editor);
     await wait();
     assert.deepEqual(actions, []);
@@ -527,7 +530,7 @@ test('a tap on a link runs the link action instead of reaching the pane; a drag 
     assert.equal(taps.length, 3);
     // Away from links, presses reach the pane as before and keep their native focus.
     linked = false;
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await pass(500);
     const plain = pointer('pointerdown', 'mouse', 10, editor);
     pointer('pointerup', 'mouse', 10, editor);
     await wait();
@@ -579,7 +582,7 @@ test('a link that asks for a long press opens only by one; a tap on it stays an 
     node.dispatchEvent(event);
     return event;
   };
-  const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+  const wait = (ms: number): Promise<void> => pass(ms);
   const touchEnd = (): Event => {
     const end = new Event('touchend', { cancelable: true });
     node.dispatchEvent(end);
@@ -662,7 +665,7 @@ test('a touch that WebKit ends without a position is judged by where the finger 
     Object.defineProperty(event, 'target', { value: { tagName: 'TEXTAREA' } });
     node.dispatchEvent(event);
   };
-  const wait = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 120));
+  const wait = (): Promise<void> => pass(120);
   try {
     // Mobile Safari: pointerup at (0,0) after a touch that never moved from (200,600).
     pointer('pointerdown', 200, 600);
@@ -675,7 +678,7 @@ test('a touch that WebKit ends without a position is judged by where the finger 
     await wait();
     assert.deepEqual(opened, [200], 'and a tap on a link opens it, where the finger was');
     linked = false;
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await pass(500);
     // A swipe of 80px (10 rows) must scroll 10 rows, not jump by the distance to the corner.
     actions.length = 0;
     pointer('pointerdown', 200, 600);
@@ -727,7 +730,7 @@ test('a mouse drag selects text here with Shift held, or when the pane has no us
     pointer('pointermove', 12, 11, more);
     pointer('pointermove', 60, 50, more);
     pointer('pointerup', 60, 50, more);
-    await new Promise((resolve) => setTimeout(resolve, 70));
+    await pass(70);
     return [...log];
   };
   const selection = ['clear', 'begin 10,10', 'extend 60,50', 'finish'];
@@ -740,7 +743,7 @@ test('a mouse drag selects text here with Shift held, or when the pane has no us
     assert.deepEqual(await drag(), selection, 'scrolled back');
     snapshot.mode = '';
     assert.deepEqual(await drag(), ['clear', 'released', 'down'], 'the pane gets a drag that began on a link');
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await pass(150);
     assert.deepEqual(log.slice(2), ['down', 'move', 'up']);
     snapshot.mode = 'copy-mode';
 
@@ -752,7 +755,7 @@ test('a mouse drag selects text here with Shift held, or when the pane has no us
     log.length = 0;
     pointer('pointerdown', 10, 10, { shiftKey: true });
     pointer('pointerup', 10, 10, { shiftKey: true });
-    await new Promise((resolve) => setTimeout(resolve, 70));
+    await pass(70);
     assert.deepEqual(log, ['clear'], 'a click with Shift reaches neither the link nor the pane');
 
     log.length = 0;
@@ -824,7 +827,7 @@ test('a mouse button let go outside the terminal is let go inside it too', async
     mouse('pointerdown', 1);
     mouse('pointermove', 0);
     mouse('pointermove', 0);
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await pass(150);
     assert.deepEqual(actions, ['down', 'up']);
   } finally {
     controller.destroy();

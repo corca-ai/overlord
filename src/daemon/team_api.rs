@@ -475,6 +475,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_clear_answer_tells_what_became_of_a_message() {
+        let judged = |status, answer: Value| {
+            let Said(status, answer) = judge("m2", Said(status, answer));
+            (status, answer["unconfirmed"] == true)
+        };
+        assert_eq!(judged(200, json!({ "saved": true })), (200, false));
+        assert_eq!(judged(409, json!({ "error": "their inbox is full" })), (409, false));
+        assert_eq!(
+            judged(404, json!({ "error": "not found" })),
+            (409, false),
+            "an old daemon"
+        );
+        // A proxy that lost the daemon behind it, or something else altogether.
+        for (status, answer) in [
+            (200, Value::Null),
+            (404, Value::Null),
+            (502, json!({ "error": "bad gateway" })),
+        ] {
+            assert_eq!(judged(status, answer), (502, true));
+        }
+    }
+
+    #[test]
     fn a_conversation_that_only_began_with_clear_has_nobody_to_resume_it() {
         let used = |request: Option<&str>, response: Option<&str>| {
             let mut s = test_session("%0", Some(Agent::Claude), Some("idle"), 0);

@@ -117,7 +117,7 @@ fn a_wait_ends_with_the_first_message_and_the_sender_learns_of_it() {
 fn a_killed_wait_counts_no_more_and_a_second_one_is_refused() {
     let (inboxes, agent, mut command) = (Inboxes::default(), Program::start(), Program::start());
     let live = agent.live("a");
-    let _waiting = wait_as(&inboxes, live.owner, command.owner(), None);
+    let waiting = wait_as(&inboxes, live.owner, command.owner(), None);
     let second = Waiter {
         owner: live.owner,
         command: agent.owner(),
@@ -125,6 +125,9 @@ fn a_killed_wait_counts_no_more_and_a_second_one_is_refused() {
         reply: Box::new(|_| {}),
     };
     assert!(inboxes.wait(second).is_err());
+    let again = wait_as(&inboxes, live.owner, command.owner(), None);
+    assert!(waiting.recv().is_err(), "the same command takes its own place");
+    assert!(again.try_recv().is_err());
     command.end();
     assert_eq!(inboxes.badge(live.owner), (0, false));
     assert_eq!(inboxes.deliver(&live, "x@m2", "kept"), Ok(false));

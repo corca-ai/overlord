@@ -122,6 +122,14 @@ impl Links {
         rx.try_recv().map_or(Reply::Lost, Reply::Said)
     }
 
+    #[cfg(test)]
+    pub(super) fn has_line(&self, host: &str) -> bool {
+        lock(&self.lines)
+            .by_host
+            .get(host)
+            .is_some_and(|line| line.open.is_some())
+    }
+
     fn open(&self, hello: Hello, req: Request) {
         let mut lines = lock(&self.lines);
         let line = lines.by_host.entry(hello.host).or_default();

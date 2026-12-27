@@ -269,4 +269,12 @@ test('messages held for an ended agent show under its project, even if it was th
     ['shop', 3],
     ['No project', 1],
   ]);
+  const h = { name: 'host-a', url: '' };
+  const agent = { target: 'a:0.0', agent: 'codex', cwd: '/', state: 'idle' };
+  const at = (project: string) => {
+    const { sessions } = parseSessions({ sessions: [{ ...agent, pane: `%${project}`, project }] });
+    return { h, live: true, s: sessions[0]! };
+  };
+  const order = groupProjects([h], [at('zoo'), at('')], held).map((g) => g.title);
+  assert.deepEqual(order, ['shop', 'zoo', 'No project'], 'in its place among those with agents');
 });

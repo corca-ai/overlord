@@ -52,12 +52,11 @@ fn table(rows: &[Vec<String>]) -> Vec<String> {
     rows.iter().map(line).collect()
 }
 
-fn bytes(n: f64, unit: f64) -> String {
-    let n = n / unit;
-    if n < 1000.0 {
-        return format!("{n:.0} GB");
+fn disk_size(bytes: f64) -> String {
+    match (bytes / 1e9).round() {
+        gb if gb < 1000.0 => format!("{gb} GB"),
+        gb => format!("{:.1} TB", gb / 1000.0),
     }
-    format!("{:.1} TB", n / 1000.0)
 }
 
 /// What is free of a machine; nothing from one whose Overlord does not tell yet.
@@ -80,7 +79,7 @@ fn capacity(c: &Value) -> Option<String> {
         parts.push(format!("memory {free:.0} of {:.0} GB free", total / gib));
     }
     if let Some(free) = c["disk"]["available"].as_f64() {
-        parts.push(format!("disk {} free", bytes(free, 1e9)));
+        parts.push(format!("disk {} free", disk_size(free)));
     }
     Some(parts.join(", "))
 }
