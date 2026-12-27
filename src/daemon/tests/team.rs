@@ -286,7 +286,9 @@ fn the_team_lists_agents_and_says_which_host_did_not_answer() {
         "no agents run here"
     );
     let all = daemon.get("/api/team?all=1").json();
-    assert_eq!(all["hosts"][0], json!({ "host": "mac", "agents": [] }));
+    let own = &all["hosts"][0];
+    assert_eq!((&own["host"], &own["agents"]), (&json!("mac"), &json!([])));
+    assert!(own["capacity"]["cores"].is_u64() && own["accounts"].is_array(), "{own}");
     assert_eq!(all["hosts"][1], json!({ "host": "away", "agents": null }));
     fake::with(|t| t.silent = Some("list-panes"));
     daemon.0.invalidate_scan();

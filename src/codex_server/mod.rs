@@ -4,14 +4,16 @@
 //! `--no-daemon` or a setting of its own (`-c`) does. Only reads: a thread is neither resumed nor followed, so nothing is sent for it and
 //! no approval is ever asked of Overlord.
 
+mod seat;
 mod socket;
 
+pub use seat::{Seat, seat};
 use serde_json::{Value, json};
 use socket::Socket;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -24,6 +26,10 @@ const RETRY: Duration = Duration::from_secs(20);
 const MAX_SKIPPED: usize = 200;
 /// Sent to every client and of no use here.
 const UNWANTED: [&str; 3] = ["account/updated", "remoteControl/status/changed", "thread/goal/updated"];
+
+fn address(codex_home: &Path) -> PathBuf {
+    codex_home.join("app-server-control/app-server-control.sock")
+}
 
 struct Server {
     socket: Socket,
@@ -123,7 +129,7 @@ pub fn thread_state(codex_home: &Path, id: &str) -> Option<&'static str> {
         if slot.retry.is_some_and(|at| at > Instant::now()) {
             return None;
         }
-        slot.server = Server::connect(&codex_home.join("app-server-control/app-server-control.sock")).ok();
+        slot.server = Server::connect(&address(codex_home)).ok();
     }
     let state = slot.server.as_mut().map(|server| server.thread_state(id));
     let Some(Ok(state)) = state else {
@@ -147,6 +153,7 @@ mod tests {
     use std::io::{Read, Write};
 
     const ID: &str = "01a2a172-aaaa-7bbb-8ccc-0123456789ab";
+    const CHILD: &str = "01a2a172-cccc-7bbb-8ccc-0123456789ab";
 
     /// Reads one masked message of a client.
     fn heard(stream: &mut UnixStream) -> Option<Value> {
@@ -172,6 +179,22 @@ mod tests {
         stream.write_all(&frame).unwrap();
     }
 
+    fn result(method: &str, thread: &Value, status: &Value) -> Value {
+        match method {
+            "thread/loaded/list" => json!({ "data": [ID] }),
+            "thread/read" if *thread == ID => json!({ "thread": { "status": status } }),
+            "thread/read" if *thread == CHILD => {
+                json!({ "thread": { "parentThreadId": ID } })
+            }
+            "thread/read" => Value::Null,
+            "mcpServerStatus/list" if *thread == ID => {
+                json!({ "data": [{ "name": "codex_tui", "httpOrigin": "http://127.0.0.1:49444" }] })
+            }
+            "mcpServerStatus/list" => Value::Null,
+            _ => json!({}),
+        }
+    }
+
     /// A server with one thread, which it reports in `status`.
     fn serve(mut stream: UnixStream, status: &Value) {
         let mut head = Vec::new();
@@ -185,12 +208,7 @@ mod tests {
             let Some(method) = request["method"].as_str().filter(|_| request.get("id").is_some()) else {
                 continue;
             };
-            let result = match method {
-                "thread/loaded/list" => json!({ "data": [ID] }),
-                "thread/read" if request["params"]["threadId"] == ID => json!({ "thread": { "status": status } }),
-                "thread/read" => Value::Null,
-                _ => json!({}),
-            };
+            let result = result(method, &request["params"]["threadId"], status);
             say(&mut stream, 0x89, "still there?");
             say(&mut stream, 0x81, r#"{"method":"configWarning","params":{}}"#);
             let answer = json!({ "id": request["id"], "result": result }).to_string();
@@ -200,13 +218,24 @@ mod tests {
         }
     }
 
-    fn ask(status: Value, id: &str) -> Option<&'static str> {
+    fn with_server<T>(status: &Value, ask: impl FnOnce(&mut Server) -> io::Result<T>) -> T {
         let (ours, theirs) = UnixStream::pair().unwrap();
         std::thread::scope(|s| {
-            s.spawn(|| serve(theirs, &status));
-            let mut server = Server::greet(ours).unwrap();
-            server.thread_state(id).unwrap()
+            s.spawn(|| serve(theirs, status));
+            ask(&mut Server::greet(ours).unwrap()).unwrap()
         })
+    }
+
+    fn ask(status: Value, id: &str) -> Option<&'static str> {
+        with_server(&status, |server| server.thread_state(id))
+    }
+
+    #[test]
+    fn a_thread_is_open_where_its_terminal_listens() {
+        let seat = |id: &str| with_server(&Value::Null, |server| server.seat(id));
+        assert_eq!(seat(ID), Seat::Port(49444));
+        assert_eq!(seat(CHILD), Seat::Subagent);
+        assert_eq!(seat("ffffffff-aaaa-7bbb-8ccc-0123456789ab"), Seat::Unknown);
     }
 
     #[test]

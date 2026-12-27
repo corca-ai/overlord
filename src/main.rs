@@ -73,16 +73,24 @@ fn short_hostname() -> String {
     s.split('.').next().unwrap_or(&s).to_string()
 }
 
-const USAGE: &str = "usage:
-  overlord list | send NAME@HOST 'message' | wait [--timeout 30m]   (see overlord --help)
+const USAGE: &str = "\
+Overlord shows the coding agents in tmux on all your machines in one web page, and lets them work together.
+
+Agents working together
+  overlord collab                                 how to: agents read this first
+  overlord list                                   machines, their load, agents and account usage
+  overlord send NAME@HOST 'message'               leave an agent a message
+  overlord wait [--timeout 30m]                   read messages, or wait for one
+
+Managing Overlord
   overlord daemon [--listen 127.0.0.1:7377] [--name NAME] [--peer NAME=URL]...
   overlord ext <list|check|add|remove|enable|disable> [arg]
-  overlord hook ...                               (no-op kept for hooks cached by running CLIs)
-  overlord install-hooks --uninstall [claude] [codex]   (remove hooks installed by old versions)
   overlord install-pi-link [--uninstall]
   overlord install-quota-statusline [--uninstall]
-  overlord quota-statusline                       (Claude Code statusLine wrapper)
-  overlord scan                                   (print detected sessions)
+  overlord quota-statusline                       Claude Code statusLine wrapper
+  overlord scan                                   print detected sessions
+  overlord hook ...                               no-op kept for hooks cached by running CLIs
+  overlord install-hooks --uninstall [claude] [codex]   remove hooks installed by old versions
   overlord version";
 
 fn parse_daemon_config(rest: &[String]) -> daemon::Config {
@@ -133,7 +141,8 @@ fn main() {
         Some("send") => std::process::exit(team::cli::send(&rest)),
         Some("wait") => std::process::exit(team::cli::wait(&rest)),
         Some("version" | "--version" | "-V") => println!("overlord {}", env!("CARGO_PKG_VERSION")),
-        Some("help" | "--help" | "-h") => team::cli::help(USAGE),
+        Some("collab") => team::cli::collab(),
+        None | Some("help" | "--help" | "-h") => println!("{USAGE}"),
         _ => die(USAGE),
     }
 }

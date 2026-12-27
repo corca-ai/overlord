@@ -1,26 +1,6 @@
 use super::*;
 
 #[test]
-fn a_list_tells_an_empty_host_from_one_that_could_not_be_asked() {
-    let answer = json!({ "hosts": [
-        { "host": "m4", "agents": [
-            { "pane": "%7", "name": "engine", "project": "tools", "state": "working" },
-            { "pane": "%8", "name": null, "project": null, "state": "idle" },
-            { "pane": "%9", "name": "twin", "duplicate": true, "project": "shop", "state": "idle" },
-        ] },
-        { "host": "m2", "agents": [] },
-        { "host": "lap", "agents": null },
-    ] });
-    let (table, silent) = listing(&answer);
-    let expected = "\
-engine@m4  tools  working
-—          —      idle     (no address: %8 on m4)
-twin@m4    shop   idle     (duplicate name: %9 on m4)
-";
-    assert_eq!((table.as_str(), silent), (expected, vec!["lap"]));
-}
-
-#[test]
 fn a_timeout_is_a_number_with_a_unit_or_nothing_at_all() {
     let parse = |args: &[&str]| timeout(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
     assert_eq!(parse(&[]), Some(None));

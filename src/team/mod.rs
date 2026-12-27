@@ -4,6 +4,7 @@ pub mod cli;
 mod help;
 mod inbox;
 mod label;
+mod listing;
 
 pub(crate) use inbox::{Inboxes, Live, MAX_TEXT, Outcome, Owner, Receipt, Waiter};
 pub(crate) use label::{Label, is_name, mark_duplicates};

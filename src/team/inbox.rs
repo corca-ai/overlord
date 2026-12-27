@@ -378,6 +378,10 @@ impl Inboxes {
         true
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        lock(&self.state).inboxes.is_empty()
+    }
+
     pub(crate) fn reconcile(&self, lives: &[Live]) {
         let mut state = lock(&self.state);
         if state.inboxes.is_empty() {
