@@ -46,6 +46,8 @@ export interface Session {
   agent: string;
   cwd: string;
   branch: string;
+  /** Its agent prints elsewhere than to the terminal. */
+  headless: boolean;
   position: { top: number; left: number };
   task: Task | null;
   state: string;
@@ -261,6 +263,7 @@ function parseSession(item: unknown): Session {
     windowName: optionalText(field(r, 'window_name', 'windowName')),
     paneIndex,
     branch: optionalText(r['branch']),
+    headless: r['headless'] === true,
     ...parseState(r),
     latestRequest: requestPreview(field(r, 'latest_request', 'latestRequest')),
     latestResponse: optionalText(field(r, 'latest_response', 'latestResponse')),

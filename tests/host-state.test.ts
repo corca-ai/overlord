@@ -31,6 +31,7 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     state_at: 1000,
     state_approx: false,
     pendingQuestions: 0,
+    headless: false,
     recentLinks: [],
     unseen: false,
     latestRequest: '',

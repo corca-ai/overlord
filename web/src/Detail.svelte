@@ -16,6 +16,7 @@
   import { typeWithoutAlt } from './field-typing';
   import { KnownFiles, ScreenLinks } from './file-links.svelte.ts';
   import { FilePanel } from './file-panel.svelte.ts';
+  import HeadlessNote from './HeadlessNote.svelte';
   import Preview from './Preview.svelte';
   import FileDrawer from './FileDrawer.svelte';
   import type { DrawerRoute, FileRoute } from './route'; import { resumeRoute } from './drawer-memory';
@@ -86,6 +87,7 @@
   let terminal: typeof import('./terminal') | null = null, viewRatio = 0;
   let generation = 0, lastPaint: PaintFrame | null = null, mounted = false, sizeTimer: ReturnType<typeof setTimeout> | undefined;
   let needsLayout = false, flushLayout: (() => void) | null = null;
+  const plainText = $derived(snapshot?.text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '') ?? '');
   const present = $derived(session !== null), enabled = $derived(online && present);
   const remote = $derived(!parked && !preview && !sliding && !swiping && !promoting && revealed && enabled && status === 'live' && aligned);
   function setMessage(text: string): void { message = text; }
@@ -447,8 +449,9 @@
   <div class="terminal-surface" class:remote class:on-link={links.hovered !== null} use:bindNavigation use:bindGestures>
   <div id="screen" bind:this={box} class:remote class:preparing={!revealed} aria-busy={!revealed}>
     <div id="term" bind:this={root} hidden={!view}><canvas bind:this={canvas} aria-hidden="true"></canvas>{#each (links.hovered && view?.linkBoxes(links.hovered)) || [] as box}<div class="link-underline" style:left={box.left + 'px'} style:top={box.top + 'px'} style:width={box.width + 'px'} style:height={box.height + 'px'}></div>{/each}{#each marks as mark}<div class="selected-text" style:left={mark.left + 'px'} style:top={mark.top + 'px'} style:width={mark.width + 'px'} style:height={mark.height + 'px'}></div>{/each}</div>
-    {#if !view}<pre id="plain" style:white-space={wrap ? 'pre-wrap' : 'pre'}>{snapshot?.text.replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, '') ?? ''}</pre>{/if}
+    {#if !view}<pre id="plain" style:white-space={wrap ? 'pre-wrap' : 'pre'}>{plainText}</pre>{/if}
   </div>
+  {#if session?.headless && snapshot && !plainText.trim()}<HeadlessNote {session} />{/if}
   <textarea id="terminal-input" aria-label="Terminal input" bind:this={textarea} use:bindKeyboard rows="1" inputmode={virtualKeyboard ? 'none' : undefined} enterkeyhint="enter" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false} disabled={!enabled || preview} onclick={() => { if (virtualKeyboard && !vkbOpen && enabled && !preview) onvkbopen?.(); }}></textarea>
   {#if terminalFocused && compositionText && !preeditInline}
     <div class="ime-fallback" aria-hidden="true"><span>{compositionText}</span></div>
