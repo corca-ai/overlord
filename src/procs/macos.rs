@@ -5,6 +5,7 @@ use std::mem::{size_of, zeroed};
 use std::os::raw::{c_int, c_void};
 use std::sync::Mutex;
 
+use super::Output;
 use crate::fs_util::lock;
 
 fn info(pid: i32) -> Option<libc::proc_bsdinfo> {
@@ -126,6 +127,25 @@ pub fn open_files_matching(pid: i32, mut pred: impl FnMut(&std::path::Path) -> b
     fds.iter()
         .filter_map(|fd| unsafe { vnode_path_matching(pid, fd, &mut pred) })
         .collect()
+}
+
+/// Where the standard output goes; nothing if that cannot be told.
+pub fn writes_to(pid: i32) -> Option<Output> {
+    let fd = open_fds(pid).into_iter().find(|fd| fd.proc_fd == libc::STDOUT_FILENO)?;
+    if fd.proc_fdtype != libc::PROX_FDTYPE_VNODE as u32 {
+        return Some(Output::Nameless);
+    }
+    // SAFETY: `fd` is one of this process, as the kernel listed it.
+    unsafe { vnode_path_matching(pid, &fd, &mut |_| true) }.map(Output::Path)
+}
+
+/// Whether it has such a file open beside its standard input and outputs.
+pub fn opened_besides(pid: i32, mut pred: impl FnMut(&std::path::Path) -> bool) -> bool {
+    open_fds(pid)
+        .iter()
+        .filter(|fd| fd.proc_fd > libc::STDERR_FILENO)
+        // SAFETY: each is one of this process, as the kernel listed it.
+        .any(|fd| unsafe { vnode_path_matching(pid, fd, &mut pred) }.is_some())
 }
 
 // sys/proc_info.h: socket_fdinfo, of which only these fields are read. Not in the libc crate.

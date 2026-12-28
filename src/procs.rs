@@ -10,8 +10,9 @@ mod sys;
 
 use crate::fs_util::lock;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-pub use sys::{argv, children, cwd, exe_path, listens_on, open_files_matching, parent};
+pub use sys::{argv, children, cwd, exe_path, listens_on, open_files_matching, opened_besides, parent, writes_to};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
@@ -30,6 +31,13 @@ impl Agent {
             Agent::Pi => "pi",
         }
     }
+}
+
+/// Where the standard output of a process goes.
+pub enum Output {
+    Path(PathBuf),
+    /// A pipe or a socket.
+    Nameless,
 }
 
 pub struct BsdInfo {
@@ -162,9 +170,60 @@ pub fn is_codex_server(pid: i32) -> bool {
     ok
 }
 
+fn is_terminal(path: &Path) -> bool {
+    let path = path.to_string_lossy();
+    ["/dev/tty", "/dev/pts/", "/dev/console"]
+        .iter()
+        .any(|t| path.starts_with(t))
+}
+
+/// Whether what the process prints certainly goes elsewhere than to a terminal. Antigravity turns
+/// its standard output to a log and draws on a terminal that it opened besides.
+pub fn is_headless(pid: i32) -> bool {
+    let elsewhere = match writes_to(pid) {
+        Some(Output::Path(path)) => !is_terminal(&path),
+        Some(Output::Nameless) => true,
+        None => false,
+    };
+    elsewhere && !opened_besides(pid, is_terminal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_process_is_headless_if_its_output_goes_to_a_file_or_a_pipe() {
+        use std::process::{Command, Stdio};
+        let headless = |script: &str, out: Stdio| {
+            let mut shell = Command::new("/bin/sh");
+            let mut child = shell
+                .args(["-c", script])
+                .stdout(out)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // Until the script has turned its output.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let found = is_headless(child.id() as i32);
+            let _ = child.kill();
+            let _ = child.wait();
+            found
+        };
+        let waits = "read x; :";
+        assert!(headless(waits, Stdio::null()) && headless(waits, Stdio::piped()));
+        let (mut ours, mut theirs) = (0, 0);
+        let null = std::ptr::null_mut();
+        // SAFETY: both ends are written by the call and owned here from then on.
+        let terminal = unsafe {
+            assert_eq!(libc::openpty(&mut ours, &mut theirs, null, null.cast(), null.cast()), 0);
+            use std::os::fd::FromRawFd;
+            (std::fs::File::from_raw_fd(ours), std::fs::File::from_raw_fd(theirs))
+        };
+        let theirs = || terminal.1.try_clone().unwrap().into();
+        assert!(!headless(waits, theirs()));
+        assert!(!headless("exec 5>&1 >/dev/null; read x; :", theirs()), "it draws there");
+        assert!(!is_headless(i32::MAX), "nobody knows");
+    }
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
     }

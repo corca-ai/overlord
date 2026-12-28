@@ -4,6 +4,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use super::Output;
+
 fn proc_file(pid: i32, name: &str) -> PathBuf {
     PathBuf::from(format!("/proc/{pid}/{name}"))
 }
@@ -98,6 +100,30 @@ pub fn open_files_matching(pid: i32, mut pred: impl FnMut(&Path) -> bool) -> Vec
         .filter_map(|fd| link_path(&fd.path()))
         .filter(|path| pred(path))
         .collect()
+}
+
+/// Where the standard output goes; nothing if that cannot be told.
+pub fn writes_to(pid: i32) -> Option<Output> {
+    let link = std::fs::read_link(proc_file(pid, "fd/1")).ok()?;
+    // Others read `pipe:[123]`.
+    Some(if link.is_absolute() {
+        Output::Path(link)
+    } else {
+        Output::Nameless
+    })
+}
+
+/// Whether it has such a file open beside its standard input and outputs.
+pub fn opened_besides(pid: i32, pred: impl Fn(&Path) -> bool) -> bool {
+    let besides = |name: &std::ffi::OsStr| name.to_str().and_then(|n| n.parse().ok()).is_some_and(|fd: i32| fd > 2);
+    std::fs::read_dir(proc_file(pid, "fd"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(16384)
+        .filter(|fd| besides(&fd.file_name()))
+        .filter_map(|fd| link_path(&fd.path()))
+        .any(|path| pred(&path))
 }
 
 /// Inodes of the sockets that listen on this port of 127.0.0.1.

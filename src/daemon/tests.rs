@@ -137,6 +137,7 @@ pub(super) fn test_session(pane: &str, agent: Option<procs::Agent>, kind: Option
         cwd: "/tmp".into(),
         branch: None,
         started: None,
+        headless: false,
         state: kind.map(|k| crate::file_state::State {
             kind: k,
             since,
@@ -357,6 +358,7 @@ const REQUIRED_SESSION_KEYS: &[&str] = &[
     "agent",
     "cwd",
     "branch",
+    "headless",
     "state",
     "state_at",
     "state_approx",

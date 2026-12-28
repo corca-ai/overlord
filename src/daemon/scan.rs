@@ -60,6 +60,8 @@ pub(super) struct Session {
     pub(super) cwd: String,
     pub(super) branch: Option<String>,
     pub(super) started: Option<u64>,
+    /// The agent prints elsewhere than to its terminal.
+    pub(super) headless: bool,
     /// Read-only state derived from the live agent’s own files.
     pub(super) state: Option<crate::file_state::State>,
     pub(super) latest_request: Option<String>,
@@ -119,6 +121,7 @@ fn build_session(pane: tmux::Pane, enabled: &BuiltinAgentFlags) -> Session {
         cwd,
         branch: None,
         started,
+        headless: agent.is_some() && procs::is_headless(pid),
         state: None,
         latest_request: None,
         latest_response: None,
@@ -394,6 +397,7 @@ pub(super) fn session_json(s: &Session, seen: &HashMap<String, String>, settling
         "cwd": &s.cwd,
         "branch": &s.branch,
         "started": s.started,
+        "headless": s.headless,
         "name": s.label.name,
         "project": s.label.project,
         "name_duplicate": s.label.duplicate,

@@ -222,6 +222,29 @@ test('at a desk the terminal has the keyboard and lies beside the list', async (
   await until('the other pane', () => page.screen().includes('screen of %2'));
 });
 
+test('an agent that prints elsewhere is told by its own log, until its terminal shows something', async () => {
+  const more = {
+    agent: 'codex',
+    headless: true,
+    state: 'working',
+    latest_request: 'Compare them',
+    activity: 'Reading on',
+    latest_response: 'Half is **done**',
+  };
+  page = new Page({ hosts: { mac: [session('%1', more), session('%2')] }, path: '/t/mac/1', feeds: true });
+  mac = page.hosts['mac']!;
+  mac.text.set('%1', '');
+  const note = (): string => page.terminal()?.querySelector('.headless')?.textContent ?? '';
+  await until('the note', () => note().includes('Running without a screen'));
+  for (const words of ['Compare them', 'Half is done', '⋯ Reading on']) assert.ok(note().includes(words), note());
+  mac.show('%1', 'piped through tee');
+  await until('the screen instead', () => !note());
+  mac.show('%1', ' \n ');
+  await until('the note again', () => note());
+  mac.update([session('%1'), session('%2')]);
+  await until('an empty screen is one', () => !note());
+});
+
 test('a pane that ended leaves its terminal', async () => {
   await open();
   mac.sessions = [session('%2')];
