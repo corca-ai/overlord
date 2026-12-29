@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import './page/browser';
 import './page/host';
 
 test('the terminal engine is asked for again when the connection was gone for a moment', async (t) => {

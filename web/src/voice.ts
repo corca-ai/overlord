@@ -136,7 +136,7 @@ export async function discoverVoiceHosts(
   );
 }
 
-interface EditResult {
+export interface EditResult {
   value: string;
   caret: number;
 }

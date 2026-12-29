@@ -56,3 +56,31 @@ test('text with other line breaks goes in, and the cursor stays behind it', asyn
   assert.equal(late.getValue(), 'a\nb\nc');
   late.destroy();
 });
+
+test('a file that may only be read takes no keys from the keyboard of the page', async () => {
+  const parent = document.createElement('div');
+  const none = (): void => {};
+  const opts = { parent, doc: 'x', path: 'x.txt', wrap: true, touch: true, onOpenWikilink: none };
+  const handle = await createCodeEditor({ ...opts, readOnly: true, onChange: none, onSave: none });
+  handle.text('q');
+  handle.compose('ㅎ');
+  handle.key('C-x');
+  assert.equal(handle.getValue(), 'x');
+  handle.destroy();
+});
+
+test('text selected in a file stays when the keyboard goes to another field', async () => {
+  const parent = document.createElement('div');
+  const none = (): void => {};
+  const handlers = { onOpenWikilink: none, onChange: none, onSave: none };
+  const handle = await createCodeEditor({ parent, doc: 'alpha', path: 'x.txt', wrap: true, touch: true, ...handlers });
+  EditorView.findFromDOM(parent.querySelector<HTMLElement>('.cm-editor')!)!.dispatch({
+    selection: { anchor: 0, head: 3 },
+  });
+  handle.compose('');
+  assert.equal(handle.getValue(), 'alpha');
+  handle.compose('ㅎ');
+  handle.compose('');
+  assert.equal(handle.getValue(), 'ha');
+  handle.destroy();
+});

@@ -10,29 +10,43 @@
   import MachineOverview from './MachineOverview.svelte';
   import MachineStats from './MachineStats.svelte';
   import QuotaBar from './QuotaBar.svelte';
-  import { Deck, same } from './deck.svelte.ts';
-  import { Fleet, type NewTerminal, type Selection } from './fleet.svelte.ts';
+  import { Deck } from './deck.svelte.ts';
+  import { Fleet, type Selection } from './fleet.svelte.ts';
   import { QuotaFeed } from './quota-feed.svelte.ts';
   import { chooseTerminal, chooseTheme, loadTerminalChoice, loadThemeChoice } from './theme';
-  import { loadGrouping, saveGrouping, treeOrder, selectionDirection } from './tree-order';
-  import { filePagePath, layListUnder, parseDrawerQuery, parseFilePage, parseFileQuery, parseRoute, syncHistory, terminalPath, wentBack, type DrawerRoute, type FileRoute } from './route';
+  import { loadGrouping, saveGrouping, treeOrder } from './tree-order';
+  import { Pages } from './pages.svelte.ts';
+  import { SettingsSync } from './settings-sync.svelte.ts';
   import { attachSplitHandle, clampSideWidth, DEFAULT_SIDE_WIDTH, loadSideWidth, RAIL_SIDE_WIDTH, saveSideWidth, sidebarMode } from './split-pane';
-  import { activeTypography, loadLocalSettings, pushSettingsToHosts, rebaseSettings, saveLocalSettings, syncSettingsAcrossHosts, type AppSettings } from './settings';
+  import { activeTypography } from './settings';
   import { attachQuotaAlignment, attachViewportFit } from './viewport';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
   import { codexAccountNumbers } from './quotas';
-  import { record, type Peer, type Session } from './protocol';
+  import type { Peer, Session } from './protocol';
   import { onNotificationTap, renewPush } from './push';
   import { updateFavicon } from './favicon';
-  import { countUnreadSessions, hasShortRunningTask, isHostFailed, isHostOnline, loadInitialPeers, type Host } from './host-state';
+  import { countUnreadSessions, hasShortRunningTask, isHostFailed, isHostOnline, loadInitialPeers } from './host-state';
   const touch = isCoarsePointer();
-  let selected = $state<Selection | null>(null), wide = $state(false), focused = $state(document.hasFocus());
-  const fleet: Fleet = new Fleet({ touch, selected: () => selected, listVisible: () => listVisible, statsVisible: () => statsVisible, focused: () => focused, counting: () => hasShortTask, apart: () => filePage !== null });
+  let wide = $state(false), focused = $state(document.hasFocus());
+  const fleet: Fleet = new Fleet({ touch, selected: () => pages.selected, listVisible: () => listVisible, statsVisible: () => statsVisible, focused: () => focused, counting: () => hasShortTask, apart: () => pages.alone !== null });
+  const deck: Deck = new Deck(fleet, { selected: () => pages.selected, navigation: () => navigation, index: () => navigationIndex });
+  const pages: Pages = new Pages({
+    fleet, deck, navigation: () => navigation, index: () => navigationIndex, wide: () => wide,
+    turns: () => (wide || mobileRailActive) && !prefersReducedMotion(),
+    left: (from, switching) => {
+      flushVkb();
+      vkbControl = false;
+      if (from) detailClosers.get(from.host.url + '|' + from.pane)?.(switching);
+    },
+    listed: () => { fleet.askAll(); void quotas.poll(); },
+    dialogClosed: giveBack,
+  });
+  const { selected, dialogOpen } = $derived(pages);
   const quotas: QuotaFeed = new QuotaFeed(fleet, () => listVisible);
   const metricsNow = $derived(Math.floor(fleet.now / 5000) * 5000);
   const quotaNow = $derived(Math.floor(fleet.now / 30_000) * 30_000);
-  let filePage = $state.raw<{ url: string; name: string; file: FileRoute } | null>(null), routeFile = $state<FileRoute | null>(null), routeDrawer = $state<DrawerRoute | null>(null); const paneFiles = new Map<string, FileRoute>(), savedFile = (h: string, p: string): FileRoute | null => paneFiles.get(h + '|' + p) ?? null;
-  let settings = $state<AppSettings>(loadLocalSettings()), settingsOpen = $state(false), syncNote = $state('');
+  const sync = new SettingsSync(() => fleet.hosts.map((h) => h.url), () => fleet.stopped);
+  const settings = $derived(sync.current);
   const hostSummaries = $derived(fleet.hosts.map((h) => ({ name: h.name, url: h.url, online: isHostOnline(h) })));
   const mobileRailActive = $derived(!wide && settings.mobileRail && selected !== null);
   const listVisible = $derived(wide || mobileRailActive || selected === null);
@@ -90,24 +104,11 @@
   const navigationIndex = $derived(navigation.findIndex((row) => row.h.name === selected?.host.name && row.s.pane === selected?.pane));
   const noticeOf = (target: Selection): string => fleet.notice(target.host) || (fleet.sessions[target.host.name] && !sessionOf(target) ? `${target.host.name}: This terminal has closed` : '');
   const sessionOf = (target: Selection): Session | null => fleet.sessions[target.host.name]?.sessions.find((s) => s.pane === target.pane) ?? null;
-  const deck = new Deck(fleet, { selected: () => selected, navigation: () => navigation, index: () => navigationIndex });
   const unread = $derived(countUnreadSessions(fleet.hosts.map((h) => ({ online: isHostOnline(h), sessions: fleet.sessions[h.name]?.sessions }))));
   $effect(() => { updateFavicon(unread); });
-  let creation = $state<{ host: Host; kind: 'window' | 'pane'; basis: Session | null } | null>(null);
   function requestCreate(peer: Peer, kind: 'window' | 'pane', basis: Session | null): void {
-    const host = fleet.byName(peer.name);
-    if (host && isHostOnline(host) && !fleet.moving) { noteOpener(); creation = { host, kind, basis }; }
-  }
-  async function createTerminal(options: NewTerminal): Promise<void> {
-    const asked = creation;
-    if (!asked) return;
-    const { host } = asked, before = selected;
-    if (before?.host.name === host.name) select(null);
-    const pane = await fleet.create(host, options).catch((e: unknown) => { if (!selected && creation === asked) select(before); throw e; });
-    // Whoever has gone elsewhere meanwhile is not called back.
-    if (creation !== asked) return;
-    creation = null;
-    open(host, pane);
+    noteOpener();
+    pages.askToCreate(fleet.byName(peer.name), kind, basis);
   }
   const detailClosers = new Map<string, (keepSize?: boolean) => void>();
   function registerClose(key: string, close: (keepSize?: boolean) => void): () => void {
@@ -122,100 +123,10 @@
     return () => { if (vkbHandlers.get(key) === handler) vkbHandlers.delete(key); };
   }
   const activeVkb = (): VkbHandler | undefined => (selected ? vkbHandlers.get(selected.host.url + '|' + selected.pane) : undefined);
-  function select(next: Selection | null, direction: -1 | 0 | 1 = 0): void {
-    if (selected?.host.url === next?.host.url && selected?.pane === next?.pane) return;
-    flushVkb();
-    vkbControl = false;
-    const switching = next !== null;
-    if (selected) detailClosers.get(selected.host.url + '|' + selected.pane)?.(switching);
-    if (!switching) fleet.releaseViewports();
-    deck.enter(next, direction);
-    selected = next;
-    if (next) fleet.markSeen(next.host, next.pane);
-    else if (!document.hidden) { fleet.askAll(); void quotas.poll(); }
-  }
-  function updateFileUrl(target: { host: Host; pane: string }, file: FileRoute | null, replace = false): void {
-    if (!same(target, selected)) return;
-    // A file opened from the file browser remembers the listing it came from, so that closing it returns there.
-    const key = target.host.name + '|' + target.pane, held = record(history.state ?? {})['drawer'], from = routeDrawer ? location.search : typeof held === 'string' ? held : '';
-    if (file) { paneFiles.set(key, file); routeDrawer = null; } else { paneFiles.delete(key); routeDrawer = parseDrawerQuery(from); }
-    routeFile = file;
-    syncHistory(terminalPath(target.host.name, target.pane, file, file ? null : routeDrawer), { detail: true, host: target.host.name, pane: target.pane, ...(file && from ? { drawer: from } : {}) }, replace);
-  }
-  function updateDrawerUrl(target: { host: Host; pane: string }, drawer: DrawerRoute | null, replace = false): void {
-    if (!same(target, selected)) return;
-    if (drawer) { routeFile = null; paneFiles.delete(target.host.name + '|' + target.pane); }
-    routeDrawer = drawer;
-    syncHistory(terminalPath(target.host.name, target.pane, null, drawer), { detail: true, host: target.host.name, pane: target.pane }, replace);
-  }
-  function open(h: Host, pane: string): void {
-    const target = { host: h, pane }, from = selected;
-    if (!same(from, target)) { routeDrawer = null; routeFile = savedFile(h.name, pane); }
-    const targetIndex = navigation.findIndex((row) => row.h.name === h.name && row.s.pane === pane);
-    const direction = selectionDirection(navigationIndex, targetIndex);
-    const animate = (wide || mobileRailActive) && from && direction !== 0 && !prefersReducedMotion();
-    select(target, animate ? direction : 0);
-    if (animate) deck.turnTo(from, target, direction);
-    syncHistory(terminalPath(h.name, pane, routeFile, routeDrawer), { detail: true, host: h.name, pane });
-  }
-  /** Goes where a notification leads, if this page can by itself. */
-  function openPath(path: string): boolean {
-    const route = parseRoute(path), host = route ? fleet.byName(route.host) : undefined;
-    if (!route || !host || filePage) return false;
-    closeDialog();
-    open(host, route.pane);
-    return true;
-  }
-  function navigate(direction: -1 | 1): void {
-    const next = deck.neighbor(direction);
-    if (!next) return;
-    routeDrawer = null; routeFile = savedFile(next.host.name, next.pane);
-    deck.commit(next);
-    select(next, direction);
-    syncHistory(terminalPath(next.host.name, next.pane, routeFile), { detail: true, host: next.host.name, pane: next.pane });
-  }
-  /** On the way to the list, past the terminals that were open before. */
-  let leaving = false;
-  let leavingTimer: ReturnType<typeof setTimeout> | undefined;
-  function goList(): void { leaving = false; clearTimeout(leavingTimer); select(null); syncHistory('/', { list: true }, true); }
-  function back(): void {
-    routeFile = null; routeDrawer = null;
-    if (record(history.state ?? {})['detail'] !== true) { goList(); return; }
-    leaving = true;
-    history.back();
-    clearTimeout(leavingTimer);
-    leavingTimer = setTimeout(() => { if (leaving && !fleet.stopped) goList(); }, 1000);
-  }
-
-  let settingsPushSeq = 0;
-  /** When this page made its own changes, which a slow host may still tell of after the next one. */
-  const ownStamps = new Set<number>();
-  let base: AppSettings | undefined, syncing = 0;
-  /** A change is sent as a whole, so it has to start from what the other devices last chose. */
-  async function syncSettings(): Promise<void> {
-    // Runs that overlap share it: what one has adopted is no change of this page to the other.
-    if (!syncing++) base = $state.snapshot(settings);
-    const adopt = (found: AppSettings): void => {
-      if (!base || fleet.stopped || found.updatedAt <= base.updatedAt || ownStamps.has(found.updatedAt)) return;
-      const mine = $state.snapshot(settings), changed = mine.updatedAt !== base.updatedAt;
-      const next = changed ? rebaseSettings(base, mine, found) : found;
-      base = found;
-      if (changed) { updateSettings(next); return; }
-      settings = next;
-      saveLocalSettings(next);
-    };
-    try {
-      adopt(await syncSettingsAcrossHosts(fleet.hosts.map((h) => h.url), () => settings, adopt));
-    } finally {
-      syncing--;
-    }
-  }
   /** What had the keyboard when a dialog opened. */
   let dialogFrom: HTMLElement | null = null;
-  const dialogOpen = $derived(settingsOpen || creation !== null);
   function noteOpener(): void { dialogFrom = document.activeElement instanceof HTMLElement ? document.activeElement : null; }
-  function closeDialog(): void {
-    settingsOpen = false; creation = null;
+  function giveBack(): void {
     const from = dialogFrom;
     void tick().then(() => {
       if (selected) activeVkb()?.focus();
@@ -225,49 +136,7 @@
       if (document.activeElement !== from) from?.closest('.swipe-row')?.querySelector<HTMLElement>('.swipe-content button')?.focus();
     });
   }
-  /** The browser went back or forward. From a dialog that leads out of it, not to another page behind it. */
-  function traveled(): void {
-    const back = wentBack(), dialog = settingsOpen || creation !== null;
-    if (leaving) { goList(); return; }
-    if (dialog) closeDialog();
-    if (dialog && back) history.forward(); else applyRoute(false);
-  }
-  function openSettings(): void { noteOpener(); settingsOpen = true; void syncSettings(); }
-  function updateSettings(next: AppSettings): void {
-    settings = next;
-    ownStamps.add(next.updatedAt);
-    saveLocalSettings(next);
-    const urls = fleet.hosts.map((h) => h.url);
-    if (!urls.length) return;
-    const seq = ++settingsPushSeq;
-    syncNote = 'Syncing…';
-    void pushSettingsToHosts(urls, next).then((ok) => {
-      if (seq === settingsPushSeq) syncNote = `Synced to ${ok}/${urls.length} hosts`;
-    });
-  }
-  /** `/f/<host>?file=…`: a file of a known host, on a page that belongs to no terminal. */
-  function routedFilePage(): { url: string; name: string; file: FileRoute } | null {
-    const name = parseFilePage(location.pathname), host = name === null ? undefined : fleet.byName(name);
-    const file = host ? parseFileQuery(location.search) : null;
-    return host && file ? { url: host.url, name: host.name, file } : null;
-  }
-  function applyRoute(pushBase = false): void {
-    filePage = routedFilePage();
-    const route = parseRoute(location.pathname);
-    const found = route ? fleet.byName(route.host) : undefined;
-    if (!route || !found) {
-      if (!pushBase) { routeFile = null; routeDrawer = null; select(null); }
-      return;
-    }
-    if (pushBase && !wide && record(history.state ?? {})['detail'] !== true) {
-      layListUnder({ detail: true, host: found.name, pane: route.pane });
-    }
-    routeFile = parseFileQuery(location.search);
-    const key = found.name + '|' + route.pane;
-    if (routeFile) paneFiles.set(key, routeFile); else paneFiles.delete(key);
-    routeDrawer = routeFile ? null : parseDrawerQuery(location.search);
-    select({ host: found, pane: route.pane });
-  }
+  function openSettings(): void { noteOpener(); pages.settings = true; void sync.sync(); }
   onMount(() => {
     const ctrl = new AbortController();
     const { signal } = ctrl;
@@ -287,22 +156,22 @@
     const wake = (): void => { fleet.askAll(); fleet.scheduleClock(); void quotas.poll(); };
     const release = (): void => { fleet.releaseViewports(); };
     const visibility = (): void => {
-      if (!document.hidden) { wake(); void syncSettings(); return; }
+      if (!document.hidden) { wake(); void sync.sync(); return; }
       fleet.pause(); quotas.stop(); release();
     };
     const keydown = (e: KeyboardEvent): void => {
       const editing = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement;
-      if (!e.defaultPrevented && e.key === 'Escape' && selected && !editing && !hasOpenModal()) back();
+      if (!e.defaultPrevented && e.key === 'Escape' && selected && !editing && !hasOpenModal()) pages.back();
     };
     fleet.presence.attach(signal);
-    onNotificationTap(openPath, signal);
+    onNotificationTap(pages.openPath, signal);
     document.addEventListener('visibilitychange', visibility, { signal });
     document.addEventListener('keydown', keydown, { signal });
     window.addEventListener('pagehide', release, { signal });
     window.addEventListener('pageshow', (e) => { if (e.persisted) wake(); }, { signal });
     window.addEventListener('focus', () => { focused = true; if (!document.hidden) { fleet.presence.note(); wake(); } }, { signal });
     window.addEventListener('blur', () => { focused = false; fleet.lookedAway(); }, { signal });
-    window.addEventListener('popstate', traveled, { signal });
+    window.addEventListener('popstate', pages.traveled, { signal });
     const detachViewport = attachViewportFit({
       onFit: () => {
         viewportWidth = window.innerWidth;
@@ -313,12 +182,12 @@
       const peers = await loadInitialPeers(() => fleet.stopped);
       if (fleet.stopped) return;
       fleet.add(peers); quotas.restore();
-      void syncSettings();
-      applyRoute(true);
+      void sync.sync();
+      pages.follow(true);
       void quotas.publish(); wake(); void renewPush();
     })();
     return () => {
-      fleet.stop(); quotas.stop(); deck.cancelTurn();
+      fleet.stop(); quotas.stop(); deck.cancelTurn(); pages.stop();
       ctrl.abort(); detachViewport();
     };
   });
@@ -338,7 +207,7 @@
   <div id="list" bind:this={listEl}>
     <div id="rows">
       <PaneTree {rows} peers={fleet.hosts} {knownHosts} {onlineHosts} now={fleet.now} {codexAccounts} selected={selected ? selected.host.name + selected.pane : ''} busy={fleet.moving} rail={sideMode === 'rail'} {grouping} held={fleet.hosts.flatMap((h) => fleet.sessions[h.name]?.held ?? [])}
-        onopen={(peer, pane) => { const host = fleet.byName(peer.name); if (host) open(host,pane); }}
+        onopen={(peer, pane) => { const host = fleet.byName(peer.name); if (host) pages.open(host, pane); }}
         onmove={(peer, source, target, mode) => fleet.move(peer, { source, target, mode })} oncreate={requestCreate}>
         {#snippet machineStats(peer)}
           {@const host = fleet.byName(peer.name)}
@@ -355,21 +224,23 @@
     {#if !wide}{@render listToolbar()}{/if}
   </div>
   {#snippet listToolbar()}
-    <ListToolbar {wide} rail={mobileRailActive} aboveKeyboard={vkbShown} {settingsOpen} {grouping} ongroup={(by) => { grouping = by; saveGrouping(by); }} onsettings={openSettings} onhome={back} />
+    <ListToolbar {wide} rail={mobileRailActive} aboveKeyboard={vkbShown} settingsOpen={pages.settings} {grouping} ongroup={(by) => { grouping = by; saveGrouping(by); }} onsettings={openSettings} onhome={() => { pages.back(); }} />
   {/snippet}
   {#if wide}{@render listToolbar()}{/if}
 </div>
 {#if wide}
   <button type="button" class="split-handle" inert={dialogOpen} aria-label="Resize sidebar" title="Drag to resize · Double-click to reset" use:bindSplit ondblclick={() => { sideWidth = null; saveSideWidth(null); }} onkeydown={(e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); stepSplit(-20); } else if (e.key === 'ArrowRight') { e.preventDefault(); stepSplit(20); } }}></button>
 {/if}
-{#if creation}
-  <CreateTerminal host={creation.host.name} kind={creation.kind} basis={creation.basis} panes={fleet.sessions[creation.host.name]?.sessions ?? []} onclose={closeDialog} oncreate={createTerminal} />
+{#if pages.creation}
+  {@const { host, kind, basis } = pages.creation}
+  <CreateTerminal host={host.name} {kind} {basis} panes={fleet.sessions[host.name]?.sessions ?? []} onclose={() => { pages.closeDialog(); }} oncreate={(options) => pages.create(options)} />
 {/if}
-{#if filePage}
-  <FilePage url={filePage.url} file={filePage.file} onopen={(file) => { if (filePage) { syncHistory(filePagePath(filePage.name, file), { file: true }); filePage = { ...filePage, file }; } }} onpreview={(preview) => { if (filePage) syncHistory(filePagePath(filePage.name, { ...filePage.file, preview }), { file: true }, true); }} onclose={() => { filePage = null; syncHistory('/', { list: true }); fleet.askAll(); }} />
+{#if pages.alone}
+  {@const { url, file } = pages.alone}
+  <FilePage {url} {file} onopen={(next) => { pages.turnPage(next); }} onpreview={(preview) => { pages.turnPage({ ...file, preview }, true); }} onclose={() => { pages.closePage(); }} />
 {/if}
-{#if settingsOpen}
-  <SettingsModal {settings} theme={loadThemeChoice()} onthemechange={chooseTheme} terminal={loadTerminalChoice()} onterminalchange={chooseTerminal} {syncNote} hosts={hostSummaries} desktop={wide} onchange={updateSettings} onclose={closeDialog} />
+{#if pages.settings}
+  <SettingsModal {settings} theme={loadThemeChoice()} onthemechange={chooseTheme} terminal={loadTerminalChoice()} onterminalchange={chooseTerminal} syncNote={sync.note} hosts={hostSummaries} desktop={wide} onchange={sync.change} onclose={() => { pages.closeDialog(); }} />
 {/if}
 {#if listVisible && fleet.moveError}
   <div id="alerts" class="connection-notice" role="status" aria-live="polite">
@@ -382,14 +253,14 @@
   <Detail url={target.host.url} host={target.host.name} pane={target.pane} session={sessionOf(target)} online={isHostOnline(target.host)} connectionNotice={noticeOf(target)} {wide}
     preview={deck.preview(target)} parked={deck.parked(target)} sliding={deck.sliding(target)} entryDirection={deck.entryDirection(target)}
     rotationOffset={deck.rotationOffset(target)} slideOffset={deck.slideOffset(target)} slideDragging={deck.slideDragging(target)}
-    onback={back} onnavigate={navigate}
+    onback={() => { pages.back(); }} onnavigate={(direction) => { pages.turn(direction); }}
     onswipe={(offset,width,dragging) => { deck.drag(target,offset,width,dragging); }} onarrived={() => { deck.arrived(target); }}
     canPrevious={current && navigationIndex >= 0 && navigation.length > 1} canNext={current && navigationIndex >= 0 && navigation.length > 1} {registerClose}
     vkbOpen={vkbShown} {vkbControl}
     onvkbcontrol={(next) => { vkbControl = next; }} onvkbopen={() => { vkbOpen = true; }} onvkbflush={flushVkb} {registerVkb}
     onreading={(reading) => { const key = target.host.name + '|' + target.pane; if (reading) readingIn = key; else if (readingIn === key) readingIn = ''; }}
     termFontSize={typo.termFontSize} termLineHeight={typo.termLineHeight}
-    routeFile={current ? routeFile : null} routeDrawer={current ? routeDrawer : null} onfilechange={(file, replace) => { updateFileUrl(target, file, replace); }} ondrawerchange={(drawer, replace) => { updateDrawerUrl(target, drawer, replace); }} />
+    routeFile={current ? pages.file : null} routeDrawer={current ? pages.drawer : null} onfilechange={(file, replace) => { pages.showFile(target, file, replace); }} ondrawerchange={(drawer, replace) => { pages.showDrawer(target, drawer, replace); }} />
 {/each}
 </div>
 </div>

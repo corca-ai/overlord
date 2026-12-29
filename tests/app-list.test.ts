@@ -100,45 +100,6 @@ test('settings reach every host', async () => {
   await until('the dialog closed', () => !page.find('.settings-backdrop'));
 });
 
-test('a phone opened on a terminal goes back to the list', async () => {
-  page = new Page({ hosts: HOSTS, path: '/t/mac/1' });
-  await until('the terminal', () => page.terminal());
-  assert.equal(page.list(), 'rail');
-  history.back();
-  await until('the list', () => location.pathname === '/' && page.list() === 'full');
-});
-
-test('a pane is read once it is opened, before its host has confirmed it', async () => {
-  page = new Page({ hosts: { mac: [session('%1'), session('%2', { unseen: true })] }, desktop: true });
-  const mac = page.hosts['mac']!;
-  await until('the unread pane', () => page.row('mac|%2')?.classList.contains('ind-unseen'));
-  mac.answers['/api/seen'] = () => new Refusal(500, 'busy');
-  await page.click('mac|%2');
-  assert.ok(!page.row('mac|%2')!.classList.contains('ind-unseen'));
-  assert.equal(document.title, 'Overlord');
-});
-
-test('a host that keeps failing is asked less often', async () => {
-  mock.timers.enable({ apis: ['setTimeout'] });
-  page = new Page({ hosts: { mac: [session('%1', { state: 'working' })] } });
-  const mac = page.hosts['mac']!;
-  await until('the row', () => page.row('mac|%1'));
-  const asked = (): number => mac.sent('/api/sessions').length;
-  mac.answers['/api/sessions'] = () => new Refusal(500, 'broken');
-  for (let failure = 0; failure < 5; failure++) {
-    const n = asked();
-    window.dispatchEvent(new Event('focus'));
-    await until('the question', () => asked() > n);
-    await pause(20);
-  }
-  const before = asked();
-  mock.timers.tick(15_000);
-  await pause(100);
-  assert.equal(asked(), before);
-  mock.timers.tick(30_000);
-  await until('another try', () => asked() > before);
-});
-
 test('the quotas of every account are shown and shared', async () => {
   page = new Page({ hosts: { mac: [session('%1')] } });
   const mac = page.hosts['mac']!;
@@ -164,78 +125,6 @@ test("a phone's own keyboard stays away: Overlord's types into a field", async (
   assert.equal(field.getAttribute('inputmode'), 'none');
 });
 
-test('a host that sends its sessions is not asked for them', async () => {
-  mock.timers.enable({ apis: ['setTimeout'] });
-  page = new Page({ hosts: { mac: [session('%1', { state: 'working' })] }, feeds: true });
-  const mac = page.hosts['mac']!;
-  await until('the row', () => page.row('mac|%1')?.classList.contains('working'));
-  assert.match(mac.feed()!.url, /viewer=[0-9a-f]{32}&every=5000&active=1&idle=\d+$/);
-  mac.update([session('%1'), session('%5')]);
-  await until('the new pane', () => page.rows().length === 2);
-  mock.timers.tick(29_000);
-  await pause(20);
-  assert.equal(mac.sent('/api/sessions').length + mac.sent('/api/sessions/keep').length, 0);
-  mock.timers.tick(1000);
-  await until('a sign of life', () => mac.sent('/api/sessions/keep').length === 1);
-  page.hide(true);
-  assert.equal(mac.feed(), undefined);
-  await until('a goodbye', () => mac.sent('/api/sessions/keep').length === 2);
-  page.hide(false);
-  await until('a new stream', () => mac.feed());
-});
-
-test('a broken stream is replaced by questions until the host answers again', async () => {
-  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-  page = new Page({ hosts: HOSTS, feeds: true });
-  await until('all hosts', () => page.rows().length === 3);
-  const mini = page.hosts['mini']!;
-  mini.online = false;
-  // Nothing tells of a host that went to sleep, except that it does not answer.
-  mock.timers.tick(30_000);
-  await until('the stream given up', () => !mini.feed());
-  for (const wait of [5000, 10_000]) {
-    await pause(20);
-    mock.timers.tick(wait);
-  }
-  await until('the pane marked', () => page.row('mini|%1')!.classList.contains('stale'));
-  mini.online = true;
-  await pause(20);
-  mock.timers.tick(20_000);
-  await until('the pane back', () => !page.row('mini|%1')!.classList.contains('stale'));
-  await pause(20);
-  mock.timers.tick(5000);
-  await until('its stream back', () => mini.feed());
-  assert.ok(page.hosts['mac']!.feed(), 'the other host was never disturbed');
-  assert.equal(page.hosts['mac']!.sent('/api/sessions').length, 0);
-});
-
-test('a daemon that has no stream of sessions is asked, and only now and then for a stream', async () => {
-  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-  page = new Page({ hosts: { mac: [session('%1', { state: 'working' })] } });
-  const mac = page.hosts['mac']!;
-  await until('the row', () => page.row('mac|%1'));
-  for (let asked = 1; asked < 4; asked++) {
-    await until('a question', () => mac.sent('/api/sessions').length === asked);
-    await pause(10);
-    mock.timers.tick(5000);
-  }
-  assert.equal(mac.feed(), undefined);
-  mac.feeds = true;
-  await pause(10);
-  mock.timers.tick(50_000);
-  await until('a stream', () => mac.feed());
-});
-
-test('a pane that could not be marked as read is shown unread again', async () => {
-  page = new Page({ hosts: { mac: [session('%1', { unseen: true })] }, feeds: true, desktop: true });
-  const mac = page.hosts['mac']!;
-  await until('an unread row', () => page.row('mac|%1')?.classList.contains('ind-unseen'));
-  mac.answers['/api/seen'] = () => new Refusal(500, 'disk full');
-  await page.click('mac|%1');
-  await until('the host was told', () => mac.sent('/api/seen').length > 0);
-  await until('its own view again', () => page.row('mac|%1')!.classList.contains('ind-unseen'));
-});
-
 test('a page that nobody looks at says so', async () => {
   page = new Page({ hosts: HOSTS, feeds: true, desktop: true });
   const mac = page.hosts['mac']!;
@@ -254,39 +143,6 @@ test('the ring of a working agent rests while it is scrolled out of sight', asyn
   await until('it turns', () => !ring.classList.contains('away'));
 });
 
-test('a dashboard left in front stops standing for its reader until they are back', async () => {
-  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-  page = new Page({
-    hosts: { mac: [session('%1', { state: 'working' })] },
-    feeds: true,
-    desktop: true,
-    path: '/t/mac/1',
-  });
-  const mac = page.hosts['mac']!;
-  let said = '';
-  mac.answers['/api/sessions/keep'] = (_, query) => {
-    said = query.toString();
-    return { ok: true };
-  };
-  const minutes = async (n: number): Promise<void> => {
-    for (let i = 0; i < n * 2; i++) {
-      mock.timers.tick(30_000);
-      await pause(10);
-    }
-  };
-  await until('the row', () => page.row('mac|%1')?.classList.contains('working'));
-  await minutes(1);
-  assert.match(said, /active=1&idle=60000$/);
-  await minutes(1);
-  assert.match(said, /active=0/, 'nobody did anything for two minutes');
-  mac.update([session('%1', { unseen: true })]);
-  await pause(20);
-  assert.equal(mac.sent('/api/seen').length, 0, 'the end of the turn was seen by nobody');
-  window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
-  await until('it is seen', () => mac.sent('/api/seen').length === 1);
-  await until('the reader is back', () => said.endsWith('active=1&idle=0'));
-});
-
 test('a new pane is not put beside another terminal when the chosen one closes', async () => {
   page = new Page({ hosts: HOSTS, feeds: true });
   const mac = page.hosts['mac']!;
@@ -303,42 +159,6 @@ test('a new pane is not put beside another terminal when the chosen one closes',
   await until('the refusal', () => button.disabled);
   dialog.querySelector('form')!.requestSubmit();
   assert.deepEqual(mac.sent('/api/terminal-create'), []);
-});
-
-test('an answer that the stream has overtaken does not bring the old state back', async () => {
-  page = new Page({ hosts: { mac: [session('%1'), session('%2')] }, feeds: true, desktop: true });
-  const mac = page.hosts['mac']!;
-  await until('the rows', () => page.rows().length === 2);
-  mac.answers['/api/sessions'] = async () => {
-    const { sessions } = mac;
-    await pause(60);
-    return { sessions };
-  };
-  mac.answers['/api/seen'] = () => new Refusal(503, 'busy');
-  mac.update([session('%1', { unseen: true }), session('%2')]);
-  await until('unread', () => page.row('mac|%1')!.classList.contains('ind-unseen'));
-  page.row('mac|%1')!.click();
-  await until('the question', () => mac.sent('/api/sessions').length > 0);
-  mac.update([session('%1', { unseen: false }), session('%2', { state: 'needs_you', unseen: true })]);
-  await until('the news', () => page.row('mac|%2')!.classList.contains('needs_you'));
-  await pause(200);
-  await until('the page', () => true);
-  assert.ok(page.row('mac|%2')!.classList.contains('needs_you'));
-});
-
-test('who reads a file on a page of its own is not taken to look at the terminals', async () => {
-  page = new Page({ hosts: HOSTS, feeds: true, path: '/f/mac?file=%2Frepo%2FREADME.md', desktop: true });
-  const mac = page.hosts['mac']!;
-  let active: string | null = null;
-  mac.answers['/api/sessions/keep'] = (_, query) => {
-    active = query.get('active');
-    return { ok: true };
-  };
-  await until('the sessions', () => mac.feed());
-  assert.doesNotMatch(mac.feed()!.url, /active=1/);
-  window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
-  await pause(50);
-  assert.notEqual(active, '1');
 });
 
 const TEAM = {

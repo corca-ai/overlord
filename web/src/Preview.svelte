@@ -2,6 +2,7 @@
   // The panel over the terminal that shows a file from the host, or the terminal's
   // own text for selecting. Everything is built from data: Markdown from a tree,
   // never from HTML.
+  import { onDestroy } from 'svelte';
   import CopyButton from './CopyButton.svelte';
   import { parseMarkdown } from './markdown';
   import { wikilinkPath } from './markdown-inline';
@@ -13,7 +14,7 @@
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import { attachMarkdownInspect } from './md-inspect';
   import type { EditorHandle, Place } from './cm-editor';
-  import { draftOf, dropDraft, keepDraft } from './drafts';
+  import { FileEdit } from './file-edit.svelte.ts';
   import { findPreviewerExtension, getHostCapabilities, linkedPaths, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
   import PanelBar from './PanelBar.svelte';
   import ExtPreviewFrame from './ExtPreviewFrame.svelte';
@@ -48,12 +49,11 @@
     onrefocus?: (() => void) | undefined;
   }
   let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, full = false, onfull, onclose, onbrowse, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
-  let copied = $state(''), previewing = $state(false), draft = $state(''), savedText = $state(''), saving = $state(false), saveState = $state('');
-  let etag = $state(''), conflict = $state(false), confirm = $state<'' | 'close' | 'reload'>(''), iframeRestoring = $state(false);
-  let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false, reloadNonce = $state(Date.now());
+  let copied = $state(''), iframeRestoring = $state(false);
+  let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false;
   let localEditor: EditorHandle | null = null;
-  let zoom = $state.raw<Zoom>(FIT), selecting = $state(false), copyTimer: ReturnType<typeof setTimeout> | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
-  let caps = $state.raw<Capabilities | null>(null), userToggledPreview = false;
+  let zoom = $state.raw<Zoom>(FIT), selecting = $state(false), copyTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
+  let caps = $state.raw<Capabilities | null>(null);
   $effect(() => {
     const base = hostUrl;
     caps = null;
@@ -64,124 +64,68 @@
     return () => { cancelled = true; unsub(); };
   });
   const touch = isCoarsePointer();
-  const ready = $derived(shown.status === 'ready');
+  const file = new FileEdit({
+    shown: () => shown,
+    host: () => hostUrl,
+    touch,
+    preview: () => initialPreview,
+    drawn: (): boolean => extFrameUrl !== null,
+    save: () => onsave,
+    reload: () => onreload,
+    reopen: (path) => onopenfile?.(path),
+    close: () => { clearSavedScroll(); onclose(); },
+  });
+  onDestroy(() => { file.destroy(); });
+  const { ready, previewing, editable, showCode, readingCode, editing, otherView, dirty, draft } = $derived(file);
   const extPreviewer = $derived(ready && shown.path && shown.view !== 'image' && shown.view !== 'pdf' ? findPreviewerExtension(caps, shown.path) : null);
   const extFrameUrl = $derived(extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null);
   const extRendered = $derived(extFrameUrl !== null && previewing);
-  const htmlSourceAllowed = $derived(shown.view === 'html' && ready && (shown.blob?.size ?? shown.text.length) <= 2 * 1024 * 1024);
-  const codeViewable = $derived(ready && !!shown.path && (shown.view === 'markdown' || shown.view === 'code' || shown.view === 'text' || htmlSourceAllowed));
-  const editable = $derived(codeViewable && Boolean(onsave) && !shown.locked);
-  const canRender = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed || extFrameUrl !== null));
-  const showCode = $derived(codeViewable && !(previewing && canRender));
-  /** Code has no other look to be read in. Under a finger it is shown as in the editor, but without the keyboard. */
-  const readingCode = $derived(touch && editable && showCode && previewing);
-  const editing = $derived(editable && showCode && !readingCode);
-  const otherView = $derived(previewing ? 'Edit' : canRender ? 'Preview' : 'Read');
-  const dirty = $derived(editable && draft !== savedText);
   // Not before the text has arrived: the place a document was left at is restored when its body mounts, which needs the text to scroll.
   const rendered = $derived(!extRendered && shown.view === 'markdown' && ready && previewing && draft ? parseMarkdown(draft) : null);
   const htmlRendered = $derived(!extRendered && shown.view === 'html' && ready && previewing);
   const canInspect = $derived(htmlRendered || rendered !== null);
   const htmlSrcdoc = $derived(htmlRendered && (dirty || !shown.tabUrl) ? injectInspectShim(draft) : '');
   const textual = $derived(ready && shown.view !== 'image' && shown.view !== 'pdf' && !htmlRendered);
-  let trackedSrc = '';
   $effect(() => {
-    const opened = shown.src !== trackedSrc;
-    if (opened) startOver();
-    // While a save is on its way, its answer decides what counts as saved.
-    if (ready && savedText !== shown.text && !dirty && (opened || !saving || !shown.path)) {
-      draft = shown.text;
-      savedText = shown.text;
-      etag = shown.etag ?? '';
-      // Read again while something was typed that has been undone since: the editor still has the old text.
-      if (!opened && localEditor && localEditor.getValue() !== shown.text) localEditor.setValue(shown.text);
-    }
-    if (opened) restoreDraft();
-  });
-  /** Which save or refresh is waited for: that of a file left before must not hold up this one. */
-  let job = 0;
-  function begin(): () => void {
-    const own = ++job;
-    saving = true;
-    return () => { if (own === job) saving = false; };
-  }
-  function startOver(): void {
-    job++;
-    saving = false;
-    trackedSrc = shown.src;
-    userToggledPreview = false;
+    if (!file.follow()) return;
     zoom = FIT;
-    selecting = false;
-    previewing = initialPreview ?? shown.view === 'html';
-    draft = '';
-    savedText = '';
-    etag = shown.etag ?? '';
-    saveState = '';
+    selecting = inspecting = false;
     editorError = '';
-    conflict = false;
-    confirm = '';
-    inspecting = false;
-    reloadNonce = Date.now();
-    const savedY = shown.path ? (previewScrolls.get(`${shown.path}|${previewing ? 'p' : 'e'}`) ?? 0) : 0;
-    iframeRestoring = shown.view === 'html' && previewing && savedY > 0;
-  }
-  /** What was typed into this file before the panel showed something else. */
-  function restoreDraft(): void {
-    const kept = editable ? draftOf(hostUrl, shown.path) : undefined;
-    if (!kept) return;
-    if (kept.text === shown.text) { dropDraft(hostUrl, shown.path); return; }
-    draft = kept.text;
-    savedText = shown.text;
-    etag = kept.etag;
-    keepDraft(hostUrl, shown.path, { text: kept.text, etag: kept.etag });
-    flashSaveState('Unsaved changes restored', 2500);
-  }
-  function edited(next: string): void {
-    if (!editable) return;
-    draft = next;
-    if (dirty) keepDraft(hostUrl, shown.path, { text: next, etag }); else dropDraft(hostUrl, shown.path);
-  }
-  function discard(): void {
-    confirm = '';
-    if (editable) dropDraft(hostUrl, shown.path);
-    clearSavedScroll();
-    onclose();
-  }
-  $effect(() => {
-    if (initialPreview === undefined && extFrameUrl !== null && !userToggledPreview && !dirty) previewing = true;
+    const savedY = shown.path ? (previewScrolls.get(`${shown.path}|${file.previewing ? 'p' : 'e'}`) ?? 0) : 0;
+    iframeRestoring = shown.view === 'html' && file.previewing && savedY > 0;
   });
+  $effect(() => { file.preferDrawn(); });
   function handleExtOpenFile(reqPath: string): void {
-    if (dirty) { confirm = 'close'; return; }
-    const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
-    if (safe) onopenfile?.(safe, previewing);
-  }
-  /** From the path of this file to a folder, or to a file beside it. */
-  function moveTo(go: () => void): void {
-    if (dirty) confirm = 'close'; else go();
+    file.leave(() => {
+      const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
+      if (safe) onopenfile?.(safe, previewing);
+    });
   }
   /** To the folder the file lies in, or to the changes. */
   function toList(tab: DrawerRoute['tab']): void {
-    moveTo(() => onbrowse?.(tab === 'files' ? parentDir(placeOf(cwd, shown.path).dir) : '', tab));
+    file.leave(() => onbrowse?.(tab === 'files' ? parentDir(placeOf(cwd, shown.path).dir) : '', tab));
   }
-  const mdImageUrl = (path: string): string => `${hostUrl}${fileQuery(pane, path)}&r=${reloadNonce}`;
-  async function openResolvedFile(path: string, line = 0, fallbackCwd = false): Promise<void> {
-    if (dirty) { confirm = 'close'; return; }
+  const mdImageUrl = (path: string): string => `${hostUrl}${fileQuery(pane, path)}&r=${file.revision}`;
+  function openResolvedFile(path: string, line = 0, fallbackCwd = false): void {
+    file.leave(() => { void openFirst(path, line, fallbackCwd); });
+  }
+  async function openFirst(path: string, line: number, fallbackCwd: boolean): Promise<void> {
     const paths = linkedPaths(path, shown.path, cwd, fallbackCwd);
-    if (!paths.length) { flashSaveState('Outside this project', 2000); return; }
+    if (!paths.length) { file.say('Outside this project', 2000); return; }
     for (const safe of paths) {
       const found = await onopenfile?.(safe, line === 0 && PREVIEW_DOC_EXT.test(safe) ? previewing : undefined, line);
       if (found !== false) return;
     }
-    flashSaveState(`Not found: ${baseName(paths[0]!)}`, 2000);
+    file.say(`Not found: ${baseName(paths[0]!)}`, 2000);
   }
   function openWikilink(target: string): void {
-    void openResolvedFile(wikilinkPath(target), 0, true);
+    openResolvedFile(wikilinkPath(target), 0, true);
   }
   /** A Markdown link to a file of the host: opened in this panel, rendered when it is a document. */
-  async function openFileLink(e: MouseEvent, path: string, line: number, fallbackCwd = false): Promise<void> {
+  function openFileLink(e: MouseEvent, path: string, line: number, fallbackCwd = false): void {
     if (e.metaKey || e.ctrlKey || e.shiftKey || !onopenfile) return;
     e.preventDefault();
-    await openResolvedFile(path, line, fallbackCwd);
+    openResolvedFile(path, line, fallbackCwd);
   }
   function setInspect(next: boolean, fromTerminal = false): void {
     if (!canInspect) { inspecting = false; return; }
@@ -215,7 +159,7 @@
       if (document.activeElement?.id === 'terminal-input' || document.activeElement?.closest('.cm-search')) return;
       e.preventDefault();
       e.stopPropagation();
-      if (full) onfull?.(false); else requestClose();
+      if (full) onfull?.(false); else file.requestClose();
     });
     const onInspectKey = (e: KeyboardEvent): void => {
       if (!active || !canInspect) return;
@@ -242,77 +186,6 @@
     previewScrolls.delete(`${shown.path}|p`);
     previewScrolls.delete(`${shown.path}|e`);
   }
-  function requestClose(): void {
-    if (dirty && confirm !== 'close') { confirm = 'close'; return; }
-    discard();
-  }
-  function flashSaveState(msg: string, ms = 1400): void {
-    saveState = msg;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { saveState = ''; }, ms);
-  }
-  let closed = false;
-  $effect(() => () => { closed = true; });
-  /** An answer may come when the file has been left, or the whole panel. */
-  const showing = (path: string): boolean => !closed && shown.path === path;
-  function answered(path: string, content: string, result: SaveResult): void {
-    if (result.ok) dropDraft(hostUrl, path, content);
-    if (!showing(path)) return;
-    if (!result.ok) {
-      conflict = true;
-      saveState = 'Changed on disk';
-      return;
-    }
-    conflict = false; confirm = '';
-    savedText = content;
-    etag = result.etag;
-    // Typed while the save was on its way.
-    if (dirty) keepDraft(hostUrl, path, { text: draft, etag });
-    flashSaveState('Saved');
-  }
-  async function saveDraft(force = false): Promise<void> {
-    const path = shown.path;
-    const content = draft;
-    if (!onsave || !path || saving || (!dirty && !force)) return;
-    saveState = '';
-    const end = begin();
-    try {
-      answered(path, content, await onsave(path, content, etag || undefined, force));
-    } catch (e: unknown) {
-      if (showing(path)) saveState = e instanceof Error ? e.message : 'Save failed';
-    } finally {
-      end();
-    }
-  }
-  function takeFresh(fresh: { text: string; etag: string }): void {
-    draft = savedText = fresh.text;
-    etag = fresh.etag;
-    conflict = false; confirm = '';
-    localEditor?.setValue(fresh.text);
-    reloadNonce = Date.now();
-    flashSaveState('Reloaded');
-  }
-  async function reloadFromDisk(): Promise<void> {
-    if (!shown.path || saving) return;
-    if (shown.view === 'image' || shown.view === 'pdf') await onopenfile?.(shown.path);
-    else if (onreload) await reloadText(shown.path, onreload);
-  }
-  async function reloadText(path: string, onreload: (path: string) => Promise<{ text: string; etag: string }>): Promise<void> {
-    if (dirty && !conflict && confirm !== 'reload') { confirm = 'reload'; return; }
-    const before = draft;
-    saveState = 'Reloading…';
-    const end = begin();
-    try {
-      const fresh = await onreload(path);
-      if (showing(path) && draft !== before) { confirm = ''; flashSaveState('Edited meanwhile, not reloaded', 2500); return; }
-      dropDraft(hostUrl, path);
-      if (showing(path)) takeFresh(fresh);
-    } catch (e: unknown) {
-      if (showing(path)) saveState = e instanceof Error ? e.message : 'Reload failed';
-    } finally {
-      end();
-    }
-  }
   /** Where the editor of a file was when it was last switched between reading and editing. */
   let leftAt: { src: string; place: Place } | null = null;
   function mountEditor(node: HTMLElement): { destroy: () => void } {
@@ -331,15 +204,15 @@
         line: shown.line,
         place,
         readOnly: !editing,
-        onChange: edited,
-        onSave: () => { void saveDraft(); },
+        onChange: file.edited,
+        onSave: () => { void file.save(); },
         onOpenWikilink: openWikilink,
       });
     }).then((created) => {
       if (!created) return;
       if (!active) { created.destroy(); return; }
       handle = created;
-      localEditor = created;
+      localEditor = file.editor = created;
       // Read again from the disk while the editor was on its way.
       if (editable && created.getValue() !== draft) created.setValue(draft);
       editorLoading = false;
@@ -360,7 +233,7 @@
       destroy() {
         active = false;
         editorLoading = false;
-        localEditor = null;
+        localEditor = file.editor = null;
         oneditor?.(null);
         handle?.destroy();
         handle = null;
@@ -406,7 +279,7 @@
     window.focus();
     if (inspectRefocus) { inspectRefocus = false; onrefocus?.(); }
     void copy('inspect', formatted);
-    flashSaveState('Copied element', 1600);
+    file.say('Copied element', 1600);
   }
   function trackScroll(node: HTMLElement): { destroy: () => void } {
     node.focus({ preventScroll: true });
@@ -462,7 +335,7 @@
   }
 </script>
 
-{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { void openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'image'}{@const paths = n.external || !pane ? [] : linkedPaths(n.src, shown.path, cwd, true)}{#if paths.length}<MdImage {paths} alt={n.alt} title={n.alt || n.src} srcOf={mdImageUrl} hrefOf={(path) => fileHref(path, 0)} onopen={(e, path) => { void openFileLink(e, path, 0); }} />{:else if n.external}<img class="md-img" src={n.src} alt={n.alt} loading="lazy" referrerpolicy="no-referrer" />{:else}{n.alt ? `[${n.alt}]` : '[image]'}{/if}{:else if n.t === 'wikilink'}<a class="md-wikilink" href={fileHref(wikilinkPath(n.target), 0, true)} title={wikilinkPath(n.target)} onclick={(e) => { void openFileLink(e, wikilinkPath(n.target), 0, true); }}>{n.label}</a>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
+{#snippet inlines(nodes: Inline[])}{#each nodes as n}{#if n.t === 'text'}{n.v}{:else if n.t === 'code'}<code>{n.v}</code>{:else if n.t === 'math'}<span class="md-math-inline" class:block={n.display} use:math={{ tex: n.v, display: Boolean(n.display) }}><code>{n.v}</code></span>{:else if n.t === 'br'}<br />{:else if n.t === 'link'}<a href={n.href} target="_blank" rel="noopener noreferrer">{@render inlines(n.c)}</a>{:else if n.t === 'file'}<a href={fileHref(n.path, n.line)} title={n.path} onclick={(e) => { openFileLink(e, n.path, n.line); }}>{@render inlines(n.c)}</a>{:else if n.t === 'image'}{@const paths = n.external || !pane ? [] : linkedPaths(n.src, shown.path, cwd, true)}{#if paths.length}<MdImage {paths} alt={n.alt} title={n.alt || n.src} srcOf={mdImageUrl} hrefOf={(path) => fileHref(path, 0)} onopen={(e, path) => { openFileLink(e, path, 0); }} />{:else if n.external}<img class="md-img" src={n.src} alt={n.alt} loading="lazy" referrerpolicy="no-referrer" />{:else}{n.alt ? `[${n.alt}]` : '[image]'}{/if}{:else if n.t === 'wikilink'}<a class="md-wikilink" href={fileHref(wikilinkPath(n.target), 0, true)} title={wikilinkPath(n.target)} onclick={(e) => { openFileLink(e, wikilinkPath(n.target), 0, true); }}>{n.label}</a>{:else if n.t === 'strong'}<strong>{@render inlines(n.c)}</strong>{:else if n.t === 'em'}<em>{@render inlines(n.c)}</em>{:else}<del>{@render inlines(n.c)}</del>{/if}{/each}{/snippet}
 {#snippet items(list: Item[])}{#each list as item}<li class:task={item.checked !== null}>{#if item.checked !== null}<input type="checkbox" checked={item.checked} disabled />{/if}{@render blocks(item.c)}</li>{/each}{/snippet}
 {#snippet blocks(list: Block[])}{#each list as b}
   {#if b.t === 'heading'}<svelte:element this={'h' + b.level}>{@render inlines(b.c)}</svelte:element>
@@ -486,11 +359,11 @@
       <ExtPreviewFrame src={extFrameUrl} title={shown.title} path={shown.path} content={editable ? draft : shown.text} mime={shown.mime ?? 'text/plain'} {active} oncopy={(text) => { void copy('text', text); }} onopenfile={handleExtOpenFile} />
     </div>
   {:else if shown.view === 'image'}
-    <ImageView src={shown.src} title={shown.title} vector={shown.mime === 'image/svg+xml'} bind:zoom bind:selecting onnote={(note) => { flashSaveState(note, 1600); }} />
+    <ImageView src={shown.src} title={shown.title} vector={shown.mime === 'image/svg+xml'} bind:zoom bind:selecting onnote={(note) => { file.say(note, 1600); }} />
   {:else if shown.view === 'pdf'}<div class="file-body"><iframe src={shown.src} title={shown.title}></iframe></div>
   {:else if htmlRendered}
     <div class="file-body">
-      {#key reloadNonce}
+      {#key file.revision}
         {#if !dirty && shown.tabUrl}<iframe bind:this={htmlFrame} src={shown.tabUrl} title={shown.title} style:opacity={iframeRestoring ? 0 : undefined} onload={(e) => { restoreIframeScroll(e.currentTarget); if (inspecting) setInspect(true); }}></iframe>{:else}<iframe bind:this={htmlFrame} sandbox="allow-scripts" srcdoc={htmlSrcdoc} title={shown.title} onload={() => { if (inspecting) setInspect(true); }}></iframe>{/if}
       {/key}
     </div>
@@ -504,33 +377,33 @@
     {/key}
   {:else}<div class="file-body" use:place onscroll={onBodyScroll}><pre>{shown.text}</pre></div>
   {/if}
-  {#if conflict}
+  {#if file.conflict}
     <div class="file-banner warn" role="alert">
       <span>File changed on disk by another process.</span>
       <div class="banner-actions">
-        {#if onreload}<button type="button" onclick={() => { void reloadFromDisk(); }}>Reload</button>{/if}
-        <button type="button" class="danger" onclick={() => { void saveDraft(true); }}>Overwrite</button>
+        {#if onreload}<button type="button" onclick={() => { void file.reload(); }}>Reload</button>{/if}
+        <button type="button" class="danger" onclick={() => { void file.save(true); }}>Overwrite</button>
       </div>
     </div>
-  {:else if confirm}
+  {:else if file.confirm}
     <div class="file-banner warn" role="alert">
       <span>Discard unsaved changes?</span>
       <div class="banner-actions">
-        <button type="button" onclick={() => { confirm = ''; }}>Keep</button>
-        <button type="button" class="danger" onclick={() => { if (confirm === 'reload') void reloadFromDisk(); else discard(); }}>Discard</button>
+        <button type="button" onclick={() => { file.confirm = ''; }}>Keep</button>
+        <button type="button" class="danger" onclick={() => { file.confirmed(); }}>Discard</button>
       </div>
     </div>
   {/if}
-  <PanelBar tab="files" ontab={onbrowse && shown.path ? toList : undefined} changes={pane ? drawerMemory(hostUrl, pane).changes : 0} {full} {onfull} onclose={requestClose}>
+  <PanelBar tab="files" ontab={onbrowse && shown.path ? toList : undefined} changes={pane ? drawerMemory(hostUrl, pane).changes : 0} {full} {onfull} onclose={() => { file.requestClose(); }}>
     {#snippet path()}
       <FilePath path={shown.path} title={shown.title} {cwd} url={hostUrl} {pane} {dirty}
-        note={(saveState || shown.detail) + (shown.view === 'image' && zoom.scale > 1 ? ` · ${Math.round(zoom.scale * 100)}%` : '')}
-        onbrowse={onbrowse && ((dir) => { moveTo(() => onbrowse(dir)); })} onopen={(path) => { moveTo(() => { void onopenfile?.(path); }); }}
-        refreshing={saving} onrefresh={shown.path && (onreload || ((shown.view === 'image' || shown.view === 'pdf') && onopenfile)) ? () => { void reloadFromDisk(); } : undefined} />
+        note={(file.note || shown.detail) + (shown.view === 'image' && zoom.scale > 1 ? ` · ${Math.round(zoom.scale * 100)}%` : '')}
+        onbrowse={onbrowse && ((dir) => { file.leave(() => onbrowse(dir)); })} onopen={(path) => { file.leave(() => { void onopenfile?.(path); }); }}
+        refreshing={file.saving} onrefresh={shown.path && (onreload || ((shown.view === 'image' || shown.view === 'pdf') && onopenfile)) ? () => { void file.reload(); } : undefined} />
     {/snippet}
     {#snippet actions()}
-      {#if canRender || (touch && editable)}
-        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={otherView} title={otherView} onclick={() => { if (localEditor) leftAt = { src: shown.src, place: localEditor.place() }; userToggledPreview = true; previewing = !previewing; if (previewing) reloadNonce = Date.now(); onpreviewchange?.(previewing); }}>
+      {#if otherView}
+        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={otherView} title={otherView} onclick={() => { if (localEditor) leftAt = { src: shown.src, place: localEditor.place() }; file.toggleView(); onpreviewchange?.(file.previewing); }}>
           {#if previewing}
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
           {:else}
@@ -539,7 +412,7 @@
         </button>
       {/if}
       {#if editable && onsave && (dirty || editing)}
-        <button type="button" class="icon-btn" class:primary={dirty} disabled={!dirty || saving} aria-label={saving ? 'Saving' : 'Save'} title={saving ? 'Saving…' : 'Save (⌘S)'} onclick={() => { void saveDraft(); }}>
+        <button type="button" class="icon-btn" class:primary={dirty} disabled={!dirty || file.saving} aria-label={file.saving ? 'Saving' : 'Save'} title={file.saving ? 'Saving…' : 'Save (⌘S)'} onclick={() => { void file.save(); }}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
         </button>
       {/if}

@@ -6,11 +6,12 @@ const { setImmediate: soon } = globalThis;
 const STEP = 5;
 let now = 0;
 
-/** Every test of the file runs on such a clock. */
-export function useClock(): void {
+/** Every test of the file runs on such a clock. With `dates`, the time of day goes with it. */
+export function useClock(dates = false): void {
   beforeEach(() => {
     now = 1000;
-    mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    if (dates) mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+    else mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
     mock.method(performance, 'now', () => now);
   });
   afterEach(() => {
@@ -19,11 +20,11 @@ export function useClock(): void {
   });
 }
 
-/** No time at all still lets through what was only put off. */
-export async function pass(ms: number): Promise<void> {
+/** No time at all still lets through what was only put off. Minutes pass sooner in larger steps. */
+export async function pass(ms: number, stride = STEP): Promise<void> {
   let left = ms;
   do {
-    const step = Math.min(STEP, left);
+    const step = Math.min(stride, left);
     left -= step;
     now += step;
     mock.timers.tick(step);

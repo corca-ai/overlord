@@ -1,300 +1,47 @@
-<script lang="ts" module>
-  /** Whose turn it is among the voice hosts. The composer itself lasts for one dictation. */
-  let turn = 0;
-</script>
-
 <script lang="ts">
+  // A dictation as it looks. The words themselves are in `Dictation`.
+  import { onDestroy, tick, untrack } from 'svelte';
   import CloseIcon from './CloseIcon.svelte';
-  import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { errorMessage, type Session } from './protocol';
+  import type { Dictation } from './dictation.svelte.ts';
   import { isCoarsePointer } from './dom-guards';
-  import {
-    applyComposerKey,
-    applyComposerText,
-    buildVoiceContext,
-    discoverVoiceHosts,
-    pickVoiceTargets,
-    type VoiceTarget,
-  } from './voice';
-  import { mergeStreamText, takeLate, startVoiceStream, type VoiceStreamHandle } from './voice-stream';
-
-  interface HostEntry {
-    name: string;
-    url: string;
-    online: boolean;
-  }
 
   interface Props {
-    hosts: readonly HostEntry[];
-    voiceHosts: string;
-    language: string;
-    keywords: string;
-    recentSent?: string;
-    session: Session | null;
-    onflush?: () => void;
-    onsend: (text: string) => void;
+    dictation: Dictation;
+    onflush: () => void;
+    onsend: () => void;
     onclose: () => void;
-    /** The terminal this is for, and what was dictated to it before somebody went to another. */
-    terminal?: string;
-    unsent?: string;
-    /** The composer goes. `text` is what nobody has sent or discarded. */
-    onleft?: (terminal: string, text: string) => void;
-    /** The rest was recognized after that: `text` takes the place of what was left. */
-    onlate?: (terminal: string, left: string, text: string) => void;
   }
-
-  let { hosts, voiceHosts, language, keywords, recentSent = '', session, onflush, onsend, onclose, terminal = '', unsent = '', onleft, onlate }: Props = $props();
-
-  type Phase = 'idle' | 'recording' | 'finalizing';
-  let phase = $state<Phase>('idle');
-  const place = untrack(() => terminal);
-  let draft = $state(untrack(() => unsent));
-  /** The draft as it is now: a component being removed reads its state as it was before that. */
-  let latest = untrack(() => unsent);
-  let done = false;
-  let left = '';
-  let streamPrefix = '';
-  let composing = $state('');
-  let activeHost = $state('');
-  let status = $state('');
-  let error = $state('');
-  let seconds = $state(0);
+  let { dictation, onflush, onsend, onclose }: Props = $props();
+  // Gone from the page, it still has to let go of the one it showed.
+  const own = untrack(() => dictation);
+  const { phase, draft, composing, error, status } = $derived(dictation);
   let textarea = $state<HTMLTextAreaElement>();
   let mirror = $state<HTMLDivElement>();
-  let streamHandle: VoiceStreamHandle | null = null;
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let destroyed = false;
-  /** The microphone is on. */
-  let hearing = $state(false);
-  let caretStart = $state(0);
-  let caretEnd = $state(0);
-  let syncing = false;
+  let placing = false;
 
   function syncScroll(): void {
     if (mirror && textarea) mirror.scrollTop = textarea.scrollTop;
   }
 
-  function handleTextareaPointerDown(): void {
-    if (composing) onflush?.();
+  function syncCaret(): void {
+    if (!placing && textarea) dictation.shown(textarea.value, textarea.selectionStart, textarea.selectionEnd);
   }
 
-  function stopTimer(): void {
-    clearInterval(timer);
-    timer = undefined;
-  }
-
-  function syncCaretFromDom(): void {
-    if (syncing || !textarea) return;
-    caretStart = textarea.selectionStart ?? draft.length;
-    caretEnd = textarea.selectionEnd ?? caretStart;
-  }
-
-  function selectionRange(): [number, number] {
-    const max = draft.length;
-    return [Math.max(0, Math.min(max, caretStart)), Math.max(0, Math.min(max, caretEnd))];
-  }
-
-  function focusCaret(start: number, end = start): void {
+  /** The field shows the words, and the caret where it belongs. */
+  function place(focus: boolean): void {
     if (!textarea) return;
-    syncing = true;
-    textarea.setSelectionRange(start, end);
-    if (document.activeElement !== textarea) textarea.focus({ preventScroll: true });
-    textarea.setSelectionRange(start, end);
-    syncing = false;
+    placing = true;
+    if (textarea.value !== dictation.draft) textarea.value = dictation.draft;
+    if (focus && document.activeElement !== textarea) textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(...dictation.caret);
+    placing = false;
+    syncScroll();
   }
-
-  function applyEdit(nextValue: string, caret: number, focus = false): void {
-    syncing = true;
-    draft = latest = nextValue;
-    caretStart = caret;
-    caretEnd = caret;
-    if (textarea) {
-      textarea.value = nextValue;
-      if (focus) focusCaret(caret);
-      else textarea.setSelectionRange(caret, caret);
-      syncScroll();
-    }
-    syncing = false;
-    void tick().then(() => {
-      if (!textarea) return;
-      if (focus) focusCaret(caretStart, caretEnd);
-      else {
-        syncing = true;
-        textarea.setSelectionRange(caretStart, caretEnd);
-        syncing = false;
-      }
-      syncScroll();
-    });
-  }
-
-  // What is recognized replaces all that was said since the recording began, and would take
-  // an edit with it.
-  export function text(value: string): void {
-    if (phase !== 'idle') return;
-    composing = '';
-    const res = applyComposerText(draft, selectionRange(), value);
-    applyEdit(res.value, res.caret, true);
-  }
-
-  export function key(k: string): void {
-    if (phase !== 'idle' && k !== 'Escape') return;
-    composing = '';
-    const res = applyComposerKey(draft, selectionRange(), k);
-    if (res === 'cancel') {
-      close();
-      return;
-    }
-    if (res) applyEdit(res.value, res.caret, true);
-  }
-
-  export function compose(value: string): void {
-    if (phase !== 'idle') return;
-    composing = value;
-    if (value) focusCaret(caretStart);
-  }
-
-  /** What was dictated here before somebody left and came back. */
-  export function late(was: string, words: string): void {
-    streamPrefix = takeLate(streamPrefix, was, words);
-    const next = takeLate(draft, was, words);
-    applyEdit(next, next.length);
-  }
-
-  export function paste(): void {
-    void navigator.clipboard?.readText().then((clip) => {
-      if (clip) text(clip);
-    }).catch(() => {});
-  }
-
-  let recordSeq = 0;
-
-  /** Back to typing. What the keyboard was composing meanwhile goes the way of all that was typed then. */
-  function rest(): void {
-    if (destroyed || phase === 'idle') return;
-    onflush?.();
-    phase = 'idle';
-  }
-
-  function startRecording(): void {
-    if (phase !== 'idle') return;
-    // The syllable being composed belongs before what is about to be said.
-    onflush?.();
-    const seq = ++recordSeq;
-    const current = (): boolean => !destroyed && seq === recordSeq;
-    error = '';
-    status = '';
-    activeHost = '';
-    hearing = false;
-    seconds = 0;
-    composing = '';
-    streamPrefix = draft;
-    phase = 'recording';
-    const context = buildVoiceContext(keywords, session, recentSent);
-    const targets = async (): Promise<VoiceTarget[]> => pickVoiceTargets(await discoverVoiceHosts(hosts), voiceHosts, turn++);
-    streamHandle = startVoiceStream(targets, { language, context }, {
-      onHearing: () => {
-        if (!current()) return;
-        hearing = true;
-        timer = setInterval(() => { seconds += 1; }, 1000);
-      },
-      onReady: (host) => { if (current()) activeHost = host; },
-      onPartial: (liveText) => {
-        if (!current()) return;
-        const merged = mergeStreamText(streamPrefix, liveText);
-        applyEdit(merged, merged.length);
-      },
-      onError: (msg) => { if (current()) error = msg; },
-      onLost: (msg) => { if (current()) void stopAndFinalize().then(() => { if (!destroyed && phase === 'idle') error = msg; }); },
-      onFailed: (e) => {
-        if (!current()) return;
-        stopTimer();
-        streamHandle = null;
-        rest();
-        error = errorMessage(e);
-      },
-    });
-  }
-
-  async function stopAndFinalize(): Promise<void> {
-    if (phase !== 'recording') return;
-    // Without a microphone nothing was said yet.
-    if (!hearing) { cancelRecording(); return; }
-    recordSeq += 1;
-    focusCaret(draft.length);
-    const active = streamHandle;
-    streamHandle = null;
-    stopTimer();
-    if (!active) {
-      rest();
-      return;
-    }
-    phase = 'finalizing';
-    error = '';
-    status = 'Finalizing…';
-    try {
-      const res = await active.finish();
-      const merged = mergeStreamText(streamPrefix, res.text);
-      if (destroyed) {
-        if (!done) onlate?.(place, left, merged.trim());
-        return;
-      }
-      applyEdit(merged, merged.length, true);
-      status = `${res.host} · ${(res.elapsedMs / 1000).toFixed(2)}s`;
-      if (res.incomplete) error = 'Some speech may be missing: check the text';
-    } catch (e: unknown) {
-      if (!destroyed) {
-        error = errorMessage(e);
-        status = '';
-      }
-    } finally {
-      rest();
-    }
-  }
-
-  function cancelRecording(): void {
-    recordSeq += 1;
-    stopTimer();
-    streamHandle?.cancel();
-    streamHandle = null;
-    rest();
-  }
-
-  // Whatever the keyboard is composing belongs here, not to the terminal that gets the keys next.
-  function close(): void {
-    onflush?.();
-    cancelRecording();
-    done = true;
-    onclose();
-  }
-
-  function submit(): void {
-    onflush?.();
-    const final = (draft + composing).trim();
-    if (!final) return;
-    cancelRecording();
-    done = true;
-    onsend(final);
-  }
-
-  const recordingLabel = $derived.by(() => {
-    if (!hearing) return 'Starting the microphone…';
-    return activeHost ? `Live (${activeHost}) ${formatDuration(seconds)}` : `Listening, connecting… ${formatDuration(seconds)}`;
-  });
-
-  function formatDuration(sec: number): string {
-    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-  }
-
-  onMount(() => {
-    startRecording();
-  });
-
-  onDestroy(() => {
-    destroyed = true;
-    cancelRecording();
-    left = done ? '' : latest.trim();
-    onleft?.(place, left);
-  });
+  own.onedit = (focus) => {
+    place(focus);
+    void tick().then(() => { place(focus); });
+  };
+  onDestroy(() => { own.onedit = () => {}; });
 </script>
 
 <div class="voice-composer" role="region" aria-label="Voice input">
@@ -303,7 +50,7 @@
       {#if phase === 'recording'}
         <span class="voice-dot" aria-hidden="true"></span>
         <span class="voice-label">
-          {recordingLabel}
+          {dictation.label}
         </span>
         {#if error}<span class="voice-err" role="alert">{error}</span>{/if}
       {:else if phase === 'finalizing'}
@@ -316,9 +63,9 @@
     </div>
     <div class="voice-actions">
       {#if phase === 'recording'}
-        <button type="button" class="voice-btn stop" onclick={() => { void stopAndFinalize(); }}>Done</button>
+        <button type="button" class="voice-btn stop" onclick={() => { void dictation.finish(); }}>Done</button>
       {:else}
-        <button type="button" class="voice-btn" disabled={phase === 'finalizing'} aria-label="Record voice" onclick={startRecording}>
+        <button type="button" class="voice-btn" disabled={phase === 'finalizing'} aria-label="Record voice" onclick={dictation.record}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="9" y="2" width="6" height="12" rx="3" />
             <path d="M5 10a7 7 0 0 0 14 0" />
@@ -326,28 +73,28 @@
           </svg>
         </button>
       {/if}
-      <button type="button" class="voice-btn send" disabled={phase !== 'idle' || !(draft + composing).trim()} onclick={submit}>Send</button>
-      <button type="button" class="voice-btn close" aria-label="Close voice input" onclick={close}><CloseIcon /></button>
+      <button type="button" class="voice-btn send" disabled={phase !== 'idle' || !(draft + composing).trim()} onclick={onsend}>Send</button>
+      <button type="button" class="voice-btn close" aria-label="Close voice input" onclick={onclose}><CloseIcon /></button>
     </div>
   </div>
   <div class="voice-input-wrap">
     <div bind:this={mirror} class="voice-mirror" aria-hidden="true">
-      {draft.slice(0, caretStart)}{#if composing}<mark class="voice-ime">{composing}</mark>{/if}{#if phase === 'idle'}<span class="voice-caret"></span>{/if}{draft.slice(caretStart)}{'\n'}
+      {draft.slice(0, dictation.caret[0])}{#if composing}<mark class="voice-ime">{composing}</mark>{/if}{#if phase === 'idle'}<span class="voice-caret"></span>{/if}{draft.slice(dictation.caret[0])}{'\n'}
     </div>
     <textarea
       bind:this={textarea}
-      bind:value={draft}
+      value={draft}
       readonly={phase !== 'idle'}
       class="voice-textarea"
       rows="2"
       inputmode={isCoarsePointer() ? 'none' : 'text'}
-      placeholder={phase === 'recording' && hearing ? 'Speak now — text streams live…' : 'Recognized text appears here…'}
+      placeholder={phase === 'recording' && dictation.hearing ? 'Speak now — text streams live…' : 'Recognized text appears here…'}
       aria-label="Voice transcript"
-      onpointerdown={handleTextareaPointerDown}
-      onclick={syncCaretFromDom}
-      onkeyup={syncCaretFromDom}
-      onselect={syncCaretFromDom}
-      oninput={(e) => { latest = e.currentTarget.value; syncCaretFromDom(); }}
+      onpointerdown={() => { if (composing) onflush(); }}
+      onclick={syncCaret}
+      onkeyup={syncCaret}
+      onselect={syncCaret}
+      oninput={syncCaret}
       onscroll={syncScroll}
     ></textarea>
   </div>

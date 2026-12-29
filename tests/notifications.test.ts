@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { afterEach, test } from 'node:test';
+import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { session } from './page/host';
-import { Page, until } from './page/page';
+import { onNotificationTap } from '../web/src/push';
 
 const SOURCE = readFileSync(new URL('../src/daemon/sw.js', import.meta.url), 'utf8');
 
@@ -91,29 +90,19 @@ test('nothing is shown over a page that is looked at, and a push without words i
   assert.deepEqual(hidden.shown, ['Overlord']);
 });
 
-let page: Page | undefined;
-afterEach(async () => {
-  await page?.close();
-  page = undefined;
-});
-
-test('the page goes to the terminal of a notification, and refuses one it does not know', async () => {
+test('the page goes to the terminal of a notification, and refuses one it does not know', () => {
   const container = new EventTarget();
   Object.defineProperty(navigator, 'serviceWorker', { value: container, configurable: true });
-  page = new Page({ hosts: { mac: [session('%1'), session('%2')] }, path: '/t/mac/1' });
-  await until('the terminal', () => page!.screen().includes('screen of %1'));
-  const tap = (open: string): boolean => {
+  const leaving = new AbortController();
+  onNotificationTap((path) => path === '/t/mac/2', leaving.signal);
+  const tap = (open: unknown): boolean => {
     let answered = false;
     const ports = [{ postMessage: () => (answered = true) }];
     container.dispatchEvent(Object.assign(new Event('message'), { data: { open }, ports }));
     return answered;
   };
-  assert.equal(tap('/t/elsewhere/2'), false);
-  await page.click('Settings');
-  await until('the settings', () => page!.find('.settings-backdrop'));
-  assert.equal(tap('/t/mac/2'), true);
-  await until('the other terminal', () => page!.screen().includes('screen of %2'));
-  assert.equal(location.pathname, '/t/mac/2');
-  assert.equal(page.find('.settings-backdrop'), null);
+  assert.deepEqual([tap('/t/elsewhere/2'), tap('/t/mac/2'), tap(undefined)], [false, true, false]);
+  leaving.abort();
+  assert.equal(tap('/t/mac/2'), false);
   Reflect.deleteProperty(navigator, 'serviceWorker');
 });

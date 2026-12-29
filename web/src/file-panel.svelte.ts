@@ -75,6 +75,11 @@ export class FilePanel {
     this.over = over;
   }
 
+  /** The file is only read. On its way, it is taken to be if it was asked for that way: the keyboard must not come and go. */
+  get read(): boolean {
+    return this.shown !== null && !this.editing && (this.shown.status !== 'loading' || this.preview === true);
+  }
+
   /** What is being asked for is not wanted any more. */
   forget(): void {
     this.seq++;

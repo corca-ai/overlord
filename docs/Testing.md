@@ -12,10 +12,11 @@ Verification combines fast Rust and TypeScript unit tests that run the real daem
 ## Frontend tests
 
 - Run `npm test` or `npm run test:coverage` for all frontend unit tests covering terminal input/swipe gestures, virtual keyboard/Hangul composition, pane trees, protocol parsing, extension capabilities, and file drawer logic.
-- `tests/app-*.test.ts` mount the whole `App.svelte` in Node with a virtual DOM and the real terminal engine: [`tests/page/svelte-loader.ts`](../tests/page/svelte-loader.ts) compiles the components, [`tests/page/host.ts`](../tests/page/host.ts) plays the daemons, and [`tests/page/page.ts`](../tests/page/page.ts) is the user, who opens, types, swipes, and reads what the canvas was asked to draw. They cover the list, opening and switching terminals, typing, resizing, lost connections, and files.
+- Decisions live in plain modules and classes, not in components, so most tests need no document. A class in a `.svelte.ts` file holds the state of a view, and what it needs from the page comes in through its constructor. Its test imports [`tests/page/plain.ts`](../tests/page/plain.ts), which has history, storage, and media queries but no elements, and [`tests/page/host.ts`](../tests/page/host.ts), which plays the daemons.
+- `tests/app-*.test.ts` mount the whole `App.svelte` in Node with a virtual DOM and the real terminal engine: [`tests/page/svelte-loader.ts`](../tests/page/svelte-loader.ts) compiles the components, and [`tests/page/page.ts`](../tests/page/page.ts) is the user, who opens, types, swipes, and reads what the canvas was asked to draw. They are slow, so they only show that the parts are connected: one test for each connection, and none for a case that a class can be asked about.
 - The compiled components are kept in `node_modules/.cache/overlord-page/` and compiled anew when their source, Svelte, or the loader changes.
-- Test code that waits, such as a long press, on the clock of [`tests/page/clock.ts`](../tests/page/clock.ts): after `useClock()`, time passes only with `pass(ms)`, so nothing is really waited for.
-- Write a unit test first. A virtual DOM has no layout and no GPU, so only questions of layout belong in a browser, and `npm run check:design` is the one check that opens one.
+- Test code that waits, such as a long press, on the clock of [`tests/page/clock.ts`](../tests/page/clock.ts): after `useClock()`, time passes only with `pass(ms)`, so nothing is really waited for. `useClock(true)` stops the time of day too.
+- Write a unit test without a document first. If that is not possible because the decision is made in a component, move the decision out. A virtual DOM has no layout and no GPU, so only questions of layout belong in a browser, and `npm run check:design` is the one check that opens one.
 
 ## Accuracy of states
 

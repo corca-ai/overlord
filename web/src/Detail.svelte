@@ -240,9 +240,7 @@
   $effect(() => {
     if (!parked && !preview && panel.editing && virtualKeyboard) onvkbopen?.();
   });
-  // On its way, a file is taken to be read only if it was asked for that way: the keyboard must not come and go.
-  const readsFile = $derived(panel.shown !== null && !panel.editing && (panel.shown.status !== 'loading' || panel.preview === true));
-  const reading = $derived(!parked && !preview && (!wide || panelFull) && (readsFile || (!panel.shown && routeDrawer !== null)));
+  const reading = $derived(!parked && !preview && (!wide || panelFull) && (panel.read || (!panel.shown && routeDrawer !== null)));
   $effect(() => {
     if (!reading) return;
     onreading?.(true);

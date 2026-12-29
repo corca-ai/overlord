@@ -1,303 +1,41 @@
-<script module lang="ts">
-  export interface ModAlt {
-    label: string;
-    smile?: boolean;
-    run: () => void;
-  }
-</script>
-
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import { middleDragAxis, swipeDownFirst, swipeUpCancelled, swipeUpShift } from './vkb-gesture';
-  import { evalVerticalStack, flipVerticalAxis, POPUP_DELAY_MS, popFold } from './VkbKey.svelte';
+  import type { ModKey } from './mod-key.svelte.ts';
+  import { popFold } from './VkbKey.svelte';
+  import { grab, keyHeight } from './vkb-touch';
 
   interface Props {
+    key: ModKey;
     label: string;
     ariaLabel: string;
     extraClass?: string;
     on?: boolean;
     ariaPressed?: boolean;
     disabled: boolean;
-    scrollable?: boolean;
-    alts?: readonly ModAlt[];
     hintText?: string;
     hintLang?: boolean;
     topLabel?: string;
     topSmile?: boolean;
     icon?: 'copy' | 'paste' | undefined;
     popAlign?: 'center' | 'left' | 'right';
-    chordUsed?: boolean;
-    resetEpoch?: number;
-    onaction: () => void;
-    ondismiss: () => void;
-    onholdchange?: (held: boolean) => void;
-    onpopchange?: (open: boolean) => void;
-    onhscrollstart?: () => number;
-    onhscrollmove?: (startSnap: number, dx: number) => void;
-    onhscrollend?: (startSnap: number, dx: number) => void;
-    onhscrollcancel?: () => void;
   }
-
-  interface ModContact {
-    pointerId: number;
-    startX: number;
-    startY: number;
-    keyHeight: number;
-    startSnap: number;
-    axis: 'pending' | 'horizontal' | 'up' | 'down' | 'dismiss';
-    held: boolean;
-    holdTimer: ReturnType<typeof setTimeout> | undefined;
-    swipedUp: boolean;
-    altIndex: number;
-    cancelled: boolean;
-  }
-
   let {
+    key,
     label,
     ariaLabel,
     extraClass = '',
     on = false,
     ariaPressed,
     disabled,
-    scrollable = false,
-    alts,
     hintText,
     hintLang = false,
     topLabel,
     topSmile = false,
     icon,
     popAlign = 'center',
-    chordUsed = false,
-    resetEpoch = 0,
-    onaction,
-    ondismiss,
-    onholdchange,
-    onpopchange,
-    onhscrollstart,
-    onhscrollmove,
-    onhscrollend,
-    onhscrollcancel,
   }: Props = $props();
 
-  let active = $state(false);
-  let popVisible = $state(false);
-  let menuOpen = $state(false);
-  let menuIndex = $state(0);
-  let swipedDown = $state(false);
-
-  let contact: ModContact | null = null;
-  let popReported = false;
-  let holding = false;
-
+  const alts = $derived(key.alts);
   const isCube = $derived(Boolean(alts));
-  const showPop = $derived(!chordUsed && (popVisible || menuOpen));
-
-  function syncPopReport(open: boolean): void {
-    if (popReported !== open) {
-      popReported = open;
-      onpopchange?.(open);
-    }
-  }
-
-  function releaseHold(): void {
-    if (!holding) return;
-    holding = false;
-    onholdchange?.(false);
-  }
-
-  function clearVisual(): void {
-    active = false;
-    popVisible = false;
-    menuOpen = false;
-    swipedDown = false;
-    syncPopReport(false);
-  }
-
-  export function reset(): void {
-    clearTimeout(contact?.holdTimer);
-    contact = null;
-    clearVisual();
-    releaseHold();
-  }
-
-  function lockVerticalStack(c: ModContact, axis: 'up' | 'down'): void {
-    c.axis = axis;
-    releaseHold();
-  }
-
-  function moveHeld(c: ModContact, clientY: number, dx: number, dy: number): boolean {
-    const kh = c.keyHeight;
-    if (swipeUpCancelled(dx, dy, kh)) {
-      c.cancelled = true;
-      clearTimeout(c.holdTimer);
-      clearVisual();
-      releaseHold();
-      return true;
-    }
-    if (swipeUpShift(c.startY, clientY, false, kh) && alts) {
-      lockVerticalStack(c, 'up');
-    } else if (swipeDownFirst(c.startY, clientY, false, kh) && alts) {
-      lockVerticalStack(c, 'down');
-    } else if (middleDragAxis(dx, dy, kh) === 'down') {
-      c.axis = 'dismiss';
-      ondismiss();
-      return true;
-    }
-    return false;
-  }
-
-  function resolveAxis(c: ModContact, clientY: number, dx: number, dy: number): boolean {
-    const nextAxis = middleDragAxis(dx, dy, c.keyHeight);
-    if (!c.held && !c.swipedUp && scrollable && nextAxis === 'horizontal') {
-      clearTimeout(c.holdTimer);
-      c.axis = 'horizontal';
-      clearVisual();
-      releaseHold();
-      c.startSnap = onhscrollstart?.() ?? c.startSnap;
-      return false;
-    }
-    if (nextAxis === 'up' && alts) {
-      lockVerticalStack(c, 'up');
-    } else if (alts && swipeDownFirst(c.startY, clientY, false, c.keyHeight) && Math.abs(dy) >= Math.abs(dx)) {
-      lockVerticalStack(c, 'down');
-    } else if (nextAxis === 'down') {
-      c.axis = 'dismiss';
-      ondismiss();
-      return true;
-    }
-    return false;
-  }
-
-  function applyAltVisual(c: ModContact, next: boolean, nextAlt: number, nextCancelled: boolean): void {
-    const down = c.axis === 'down';
-    if (nextCancelled) {
-      clearVisual();
-      return;
-    }
-    active = true;
-    if (down) popVisible = false;
-    else if (c.held) popVisible = true;
-    menuOpen = !down && next;
-    menuIndex = nextAlt;
-    swipedDown = down && next;
-    syncPopReport(popVisible || menuOpen);
-  }
-
-  function updateAlts(c: ModContact, clientY: number, dx: number, dy: number): void {
-    if (!alts) return;
-    const kh = c.keyHeight;
-    const prevAxis = c.axis;
-    if (c.axis === 'up' || c.axis === 'down') {
-      c.axis = flipVerticalAxis(c.axis, c.startY, clientY, kh);
-    }
-    const { next, nextAlt } = evalVerticalStack({
-      axis: c.axis,
-      startY: c.startY,
-      clientY,
-      wasSwiped: c.swipedUp,
-      altCount: alts.length,
-      kh,
-    });
-    const nextCancelled = (next || c.held) && swipeUpCancelled(dx, dy, kh, c.axis === 'up' ? alts.length : 0);
-    if (c.axis === prevAxis && next === c.swipedUp && nextAlt === c.altIndex && nextCancelled === c.cancelled) return;
-    c.swipedUp = next;
-    c.altIndex = nextAlt;
-    c.cancelled = nextCancelled;
-    applyAltVisual(c, next, nextAlt, nextCancelled);
-  }
-
-  function onpointerdown(e: PointerEvent): void {
-    e.preventDefault();
-    e.stopPropagation();
-    if (disabled) return;
-    reset();
-    const target = e.currentTarget as HTMLElement | null;
-    try { target?.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
-    holding = true;
-    onholdchange?.(true);
-    const c: ModContact = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      keyHeight: target?.getBoundingClientRect().height || 41,
-      startSnap: 0,
-      axis: 'pending',
-      held: false,
-      holdTimer: undefined,
-      swipedUp: false,
-      altIndex: 0,
-      cancelled: false,
-    };
-    c.holdTimer = setTimeout(() => {
-      if (contact !== c || c.cancelled || c.axis === 'horizontal' || c.axis === 'down' || c.axis === 'dismiss') return;
-      if (chordUsed) return;
-      c.held = true;
-      popVisible = true;
-      syncPopReport(true);
-    }, POPUP_DELAY_MS);
-    contact = c;
-    active = true;
-  }
-
-  function onpointermove(e: PointerEvent): void {
-    const c = contact;
-    if (!c || c.pointerId !== e.pointerId) return;
-    e.preventDefault();
-    if (chordUsed) return;
-    const dx = e.clientX - c.startX;
-    const dy = e.clientY - c.startY;
-    if (c.held && c.axis === 'pending' && moveHeld(c, e.clientY, dx, dy)) return;
-    if (c.axis === 'pending' && resolveAxis(c, e.clientY, dx, dy)) return;
-    if (c.axis === 'horizontal') {
-      onhscrollmove?.(c.startSnap, dx);
-      return;
-    }
-    updateAlts(c, e.clientY, dx, dy);
-  }
-
-  function onpointerup(e: PointerEvent): void {
-    const c = contact;
-    if (!c || c.pointerId !== e.pointerId) return;
-    e.preventDefault();
-    clearTimeout(c.holdTimer);
-    contact = null;
-    clearVisual();
-    const wasChordUsed = chordUsed;
-    releaseHold();
-    if (c.axis === 'horizontal') {
-      onhscrollend?.(c.startSnap, e.clientX - c.startX);
-    } else if (!disabled && c.axis !== 'dismiss' && !c.cancelled && !wasChordUsed) {
-      if (c.swipedUp && alts) alts[c.altIndex]?.run();
-      else onaction();
-    }
-  }
-
-  function onpointercancel(e: PointerEvent): void {
-    const c = contact;
-    if (!c || c.pointerId !== e.pointerId) return;
-    clearTimeout(c.holdTimer);
-    contact = null;
-    clearVisual();
-    releaseHold();
-    if (c.axis === 'horizontal') onhscrollcancel?.();
-  }
-
-  $effect(() => {
-    if (chordUsed) {
-      popVisible = false;
-      syncPopReport(false);
-    }
-  });
-
-  $effect(() => {
-    if (disabled) reset();
-  });
-
-  $effect(() => {
-    if (resetEpoch > 0) reset();
-  });
-
-  onDestroy(reset);
 </script>
 
 {#snippet smileSvg(strokeWidth: string)}
@@ -313,25 +51,25 @@
   type="button"
   class={`vkb-key${isCube ? ' vkb-cube-key' : ''} vkb-mod${extraClass ? ` ${extraClass}` : ''}`}
   class:on
-  class:active
+  class:active={key.active}
   aria-label={ariaLabel}
   aria-pressed={ariaPressed}
   {disabled}
-  {onpointerdown}
-  {onpointermove}
-  {onpointerup}
-  {onpointercancel}
-  onlostpointercapture={onpointercancel}
+  onpointerdown={(e) => { if (grab(e, disabled)) key.down(e, keyHeight(e)); }}
+  onpointermove={(e) => { if (key.move(e)) e.preventDefault(); }}
+  onpointerup={(e) => { if (key.up(e)) e.preventDefault(); }}
+  onpointercancel={(e) => { key.cancel(e); }}
+  onlostpointercapture={(e) => { key.cancel(e); }}
 >
   {#if isCube}
-    <span class="vkb-cube" class:rolled={swipedDown}>
+    <span class="vkb-cube" class:rolled={key.swipedDown}>
       <span class="vkb-cube-face vkb-cube-front">
-        {#if !menuOpen && hintLang}
+        {#if !key.menuOpen && hintLang}
           <span class="vkb-hint vkb-hint-lang" aria-hidden="true">
             {@render smileSvg('2.2')}
             <span class="vkb-hint-sigma">Σ</span>
           </span>
-        {:else if !menuOpen && hintText}
+        {:else if !key.menuOpen && hintText}
           <span class="vkb-hint vkb-hint-multi" aria-hidden="true">{hintText}</span>
         {/if}
         <span>{label}</span>
@@ -344,11 +82,11 @@
         {/if}
       </span>
     </span>
-    {#if showPop}
+    {#if key.popped}
       <span class={`vkb-pop vkb-pop-stack${popAlign === 'left' ? ' vkb-pop-left' : popAlign === 'right' ? ' vkb-pop-right' : ''}`} transition:popFold aria-hidden="true">
-        <span class="vkb-alt vkb-alt-text" class:sel={!menuOpen}>{label}</span>
+        <span class="vkb-alt vkb-alt-text" class:sel={!key.menuOpen}>{label}</span>
         {#each alts ?? [] as item, i (item.label)}
-          <span class={hintLang ? 'vkb-alt' : 'vkb-alt vkb-alt-text'} class:sel={menuOpen && menuIndex === i}>
+          <span class={hintLang ? 'vkb-alt' : 'vkb-alt vkb-alt-text'} class:sel={key.menuOpen && key.menuIndex === i}>
             {#if item.smile}
               {@render smileSvg('2.1')}
             {:else}
@@ -366,7 +104,7 @@
     {:else}
       <span>{label}</span>
     {/if}
-    {#if showPop}
+    {#if key.popped}
       <span class={`vkb-pop vkb-pop-stack${popAlign === 'left' ? ' vkb-pop-left' : popAlign === 'right' ? ' vkb-pop-right' : ''}`} aria-hidden="true">
         <span class="vkb-alt vkb-alt-text sel">{label}</span>
       </span>

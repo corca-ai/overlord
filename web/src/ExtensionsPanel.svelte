@@ -1,107 +1,18 @@
 <script lang="ts">
-  import { fetchCapabilities, reloadExtensions, updateExtensionConfig, type PublicExtension } from './extensions';
-  import { errorMessage } from './protocol';
+  import { onMount } from 'svelte';
+  import { ExtensionSettings } from './extension-settings.svelte.ts';
 
-  let extensions = $state<PublicExtension[]>([]);
-  /** Changes go one after another. Disabled meanwhile, a control would swallow the very click that left a field. */
-  let last: Promise<unknown> = Promise.resolve();
-  let errText = $state('');
-  /** Why a field was not saved, by its name. */
-  let refused = $state<Record<string, string>>({});
-  /** What is typed and not saved yet, which no answer of the host replaces. */
-  let typing = $state<Record<string, string>>({});
-  let reqSeq = 0;
-
-  $effect(() => {
-    void load();
-  });
-
-  async function load(): Promise<void> {
-    const seq = ++reqSeq;
-    try {
-      const caps = await fetchCapabilities();
-      if (seq !== reqSeq) return;
-      extensions = caps.extensions;
-      errText = '';
-    } catch (e: unknown) {
-      if (seq === reqSeq) errText = errorMessage(e);
-    }
-  }
-
-  function runMutation(fn: () => Promise<{ extensions: PublicExtension[] }>): Promise<string> {
-    const run = last.then(() => mutate(fn));
-    last = run;
-    return run;
-  }
-
-  /** Why it failed; '' when it did not. */
-  async function mutate(fn: () => Promise<{ extensions: PublicExtension[] }>): Promise<string> {
-    const seq = ++reqSeq;
-    try {
-      const res = await fn();
-      if (seq === reqSeq) extensions = res.extensions;
-      return '';
-    } catch (e: unknown) {
-      return errorMessage(e);
-    }
-  }
-
-  async function reload(): Promise<void> {
-    errText = await runMutation(() => reloadExtensions());
-  }
-
-  async function toggle(ext: PublicExtension): Promise<void> {
-    // As it is once the changes before this one are through.
-    const enabled = (): boolean => (extensions.find((e) => e.id === ext.id) ?? ext).enabled;
-    errText = await runMutation(() => updateExtensionConfig({ id: ext.id, enabled: !enabled() }));
-  }
-
-  async function saveField(
-    ext: PublicExtension,
-    key: string,
-    value: string | boolean | number | null,
-    secret: boolean,
-  ): Promise<boolean> {
-    const patch = secret
-      ? { id: ext.id, secrets: { [key]: String(value) } }
-      : { id: ext.id, config: { [key]: value } };
-    const why = await runMutation(() => updateExtensionConfig(patch));
-    refused[typingKey(ext, key)] = why;
-    return !why;
-  }
-
-  async function onBoolChange(ext: PublicExtension, key: string, input: HTMLInputElement, secret: boolean): Promise<void> {
-    if (await saveField(ext, key, input.checked, secret)) return;
-    input.checked = extensions.find((e) => e.id === ext.id)?.config[key]?.value === true;
-  }
-
-  const typingKey = (ext: PublicExtension, key: string): string => `${ext.id} ${key}`;
-
-  async function onTextChange(ext: PublicExtension, key: string, text: string, secret: boolean): Promise<void> {
-    const id = typingKey(ext, key);
-    typing[id] = text;
-    if (secret && !text) return;
-    if ((await saveField(ext, key, text, secret)) && typing[id] === text) delete typing[id];
-  }
-
-  async function onNumberChange(ext: PublicExtension, key: string, input: HTMLInputElement, secret: boolean): Promise<void> {
-    const id = typingKey(ext, key), text = input.value;
-    // What is no number reads as empty from the browser's own field, and as it is from Overlord's keyboard.
-    if (input.validity.badInput || !Number.isFinite(Number(text))) { refused[id] = 'Not a number'; return; }
-    typing[id] = text;
-    if (secret && !text.trim()) return;
-    // Without a value the extension goes by its own default.
-    if ((await saveField(ext, key, text.trim() ? Number(text) : null, secret)) && typing[id] === text) delete typing[id];
-  }
+  const all = new ExtensionSettings();
+  onMount(() => { void all.load(); });
 </script>
 
 <section class="ext-section" aria-label="Extensions">
   <div class="ext-head">
     <span class="ext-title">Extensions <span class="ext-scope">· this host</span></span>
-    <button type="button" class="ext-reload" onclick={() => { void reload(); }}>Reload</button>
+    <button type="button" class="ext-reload" onclick={() => { void all.reload(); }}>Reload</button>
   </div>
-  {#if errText}<div class="ext-err" role="alert">{errText}</div>{/if}
-  {#each extensions as ext (ext.id)}
+  {#if all.error}<div class="ext-err" role="alert">{all.error}</div>{/if}
+  {#each all.extensions as ext (ext.id)}
     <div class="ext-card">
       <div class="ext-row">
         <div class="ext-meta">
@@ -118,12 +29,13 @@
           disabled={!ext.enabled && ext.missing_requires.length > 0}
           aria-label={ext.id}
           aria-pressed={ext.enabled}
-          onclick={() => { void toggle(ext); }}
+          onclick={() => { void all.toggle(ext); }}
         >
           {ext.enabled ? 'On' : 'Off'}
         </button>
       </div>
       {#each Object.entries(ext.config) as [key, field] (key)}
+        {@const of = { ext, key, secret: field.spec.secret }}
         <label class="ext-field">
           <span>{field.spec.label ?? key}</span>
           <span class="ext-input-wrap">
@@ -131,37 +43,37 @@
               <input
                 type="checkbox"
                 checked={field.value === true}
-                onchange={(e) => { void onBoolChange(ext, key, e.currentTarget, field.spec.secret); }}
+                onchange={(e) => { const box = e.currentTarget; void all.check(of, box.checked).then((checked) => { box.checked = checked; }); }}
               />
             {:else if field.spec.type === 'number'}
               <input
                 type="number"
-                value={typing[typingKey(ext, key)] ?? (typeof field.value === 'number' ? field.value : '')}
-                oninput={(e) => { typing[typingKey(ext, key)] = e.currentTarget.value; }}
-                onchange={(e) => { void onNumberChange(ext, key, e.currentTarget, field.spec.secret); }}
+                value={all.typed(of) ?? (typeof field.value === 'number' ? field.value : '')}
+                oninput={(e) => { all.type(of, e.currentTarget.value); }}
+                onchange={(e) => { void all.count(of, e.currentTarget.value, e.currentTarget.validity.badInput); }}
               />
             {:else if field.spec.secret}
               <input
                 type="password"
                 placeholder={field.configured ? '••••••••' : 'Not set'}
-                value={typing[typingKey(ext, key)] ?? ''}
-                oninput={(e) => { typing[typingKey(ext, key)] = e.currentTarget.value; }}
-                onchange={(e) => { void onTextChange(ext, key, e.currentTarget.value, true); }}
+                value={all.typed(of) ?? ''}
+                oninput={(e) => { all.type(of, e.currentTarget.value); }}
+                onchange={(e) => { void all.write(of, e.currentTarget.value); }}
               />
               {#if field.configured}
-                <button type="button" class="ext-clear" onclick={() => { void saveField(ext, key, '', true); }}>Clear</button>
+                <button type="button" class="ext-clear" onclick={() => { void all.save(of, ''); }}>Clear</button>
               {/if}
             {:else}
               <input
                 type="text"
-                value={typing[typingKey(ext, key)] ?? (typeof field.value === 'string' ? field.value : '')}
-                oninput={(e) => { typing[typingKey(ext, key)] = e.currentTarget.value; }}
-                onchange={(e) => { void onTextChange(ext, key, e.currentTarget.value, false); }}
+                value={all.typed(of) ?? (typeof field.value === 'string' ? field.value : '')}
+                oninput={(e) => { all.type(of, e.currentTarget.value); }}
+                onchange={(e) => { void all.write(of, e.currentTarget.value); }}
               />
             {/if}
           </span>
         </label>
-        {#if refused[typingKey(ext, key)]}<span class="ext-err" role="alert">{refused[typingKey(ext, key)]}</span>{/if}
+        {#if all.why(of)}<span class="ext-err" role="alert">{all.why(of)}</span>{/if}
       {/each}
     </div>
   {/each}

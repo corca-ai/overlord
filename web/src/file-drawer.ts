@@ -16,7 +16,7 @@ export interface FileEntry {
   previewable: boolean;
 }
 
-function str(v: unknown, fallback = ''): string {
+export function str(v: unknown, fallback = ''): string {
   return typeof v === 'string' ? v : fallback;
 }
 

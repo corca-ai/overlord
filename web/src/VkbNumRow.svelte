@@ -1,34 +1,26 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { boundedDragOffset, middleDragAxis, stepSnapIndex } from './vkb-gesture';
-  import VkbKey, { NUM_ROW, type CharHandlers, type CharVisualState } from './VkbKey.svelte';
+  import { untrack } from 'svelte';
+  import type { ModKey } from './mod-key.svelte.ts';
+  import { keepSettled, PageRow } from './page-row.svelte.ts';
+  import type { Typist } from './typist.svelte.ts';
+  import { NUM_ROW } from './vkb-char';
+  import { middleDragAxis } from './vkb-gesture';
+  import VkbKey from './VkbKey.svelte';
   import VkbModButton from './VkbModButton.svelte';
 
   interface Props {
-    hidden: boolean;
+    typist: Typist;
     disabled: boolean;
     ready: boolean;
-    shiftActive: boolean;
-    popupOpen: boolean;
-    charState: CharVisualState;
-    charHandlers: CharHandlers;
-    resetEpoch: number;
     oncopy: () => void;
     onpaste: () => void;
-    onkey: (key: string) => void;
-    onflush: () => void;
-    ondismiss: () => void;
-    onpopchange: (open: boolean) => void;
   }
-
-  interface ShortcutSpec {
-    id: string;
+  interface Shortcut {
     label: string;
     aria: string;
     icon?: 'copy' | 'paste';
-    run: () => void;
+    key: ModKey;
   }
-
   interface MidScroll {
     id: number;
     startX: number;
@@ -36,117 +28,58 @@
     startSnap: number;
     axis: 'pending' | 'horizontal' | 'down';
   }
-
-  let {
-    hidden,
-    disabled,
-    ready,
-    shiftActive,
-    popupOpen,
-    charState,
-    charHandlers,
-    resetEpoch,
-    oncopy,
-    onpaste,
-    onkey,
-    onflush,
-    ondismiss,
-    onpopchange,
-  }: Props = $props();
-
-  const LEFT_SHORTCUTS: readonly ShortcutSpec[] = [
-    { id: 'sc-copy', label: 'copy', aria: 'Copy terminal text', icon: 'copy', run: () => { onflush(); oncopy(); } },
-    { id: 'sc-paste', label: 'paste', aria: 'Paste clipboard', icon: 'paste', run: () => { onflush(); onpaste(); } },
-    { id: 'sc-a', label: '^A', aria: 'Ctrl+A', run: () => { onflush(); onkey('C-a'); } },
-    { id: 'sc-e', label: '^E', aria: 'Ctrl+E', run: () => { onflush(); onkey('C-e'); } },
-    { id: 'sc-u', label: '^U', aria: 'Ctrl+U', run: () => { onflush(); onkey('C-u'); } },
-    { id: 'sc-k', label: '^K', aria: 'Ctrl+K', run: () => { onflush(); onkey('C-k'); } },
-    { id: 'sc-w', label: '^W', aria: 'Ctrl+W', run: () => { onflush(); onkey('C-w'); } },
-    { id: 'sc-y', label: '^Y', aria: 'Ctrl+Y', run: () => { onflush(); onkey('C-y'); } },
-    { id: 'sc-del', label: 'Del', aria: 'Delete', run: () => { onflush(); onkey('DC'); } },
-    { id: 'sc-j', label: '^J', aria: 'Ctrl+J', run: () => { onflush(); onkey('C-j'); } },
-  ];
-
-  const RIGHT_SHORTCUTS: readonly ShortcutSpec[] = [
-    { id: 'sc-c', label: '^C', aria: 'Ctrl+C', run: () => { onflush(); onkey('C-c'); } },
-    { id: 'sc-d', label: '^D', aria: 'Ctrl+D', run: () => { onflush(); onkey('C-d'); } },
-    { id: 'sc-z', label: '^Z', aria: 'Ctrl+Z', run: () => { onflush(); onkey('C-z'); } },
-    { id: 'sc-l', label: '^L', aria: 'Ctrl+L', run: () => { onflush(); onkey('C-l'); } },
-    { id: 'sc-r', label: '^R', aria: 'Ctrl+R', run: () => { onflush(); onkey('C-r'); } },
-    { id: 'sc-g', label: '^G', aria: 'Ctrl+G', run: () => { onflush(); onkey('C-g'); } },
-    { id: 'sc-b', label: '^B', aria: 'Ctrl+B', run: () => { onflush(); onkey('C-b'); } },
-    { id: 'sc-o', label: '^O', aria: 'Ctrl+O', run: () => { onflush(); onkey('C-o'); } },
-    { id: 'sc-pgup', label: 'Pg↑', aria: 'Page Up', run: () => { onflush(); onkey('PPage'); } },
-    { id: 'sc-pgdn', label: 'Pg↓', aria: 'Page Down', run: () => { onflush(); onkey('NPage'); } },
-  ];
+  let { typist, disabled, ready, oncopy, onpaste }: Props = $props();
 
   let midBox = $state<HTMLDivElement>();
   let midTrack = $state<HTMLDivElement>();
-  let scrollX = $state(0);
-  let snapIndex = $state(1);
-  let scrolling = $state(false);
+  // The digits are in the middle.
+  const row = new PageRow(1);
+  row.stops = () => {
+    const last = midBox && midTrack ? Math.max(0, midTrack.offsetWidth - midBox.clientWidth) : 0;
+    return [0, Math.round(last / 2), last];
+  };
+  const act = (run: () => void): ModKey => untrack(() => typist).modKey({ press: () => { typist.before(run); }, pager: row });
+  const shortcut = (label: string, aria: string, key: string): Shortcut =>
+    ({ label, aria, key: act(() => typist.out.key(key)) });
+  untrack(() => { typist.chars.pagers.num = row; });
+
+  const LEFT_SHORTCUTS: readonly Shortcut[] = [
+    { label: 'copy', aria: 'Copy terminal text', icon: 'copy', key: act(() => { oncopy(); }) },
+    { label: 'paste', aria: 'Paste clipboard', icon: 'paste', key: act(() => { onpaste(); }) },
+    shortcut('^A', 'Ctrl+A', 'C-a'),
+    shortcut('^E', 'Ctrl+E', 'C-e'),
+    shortcut('^U', 'Ctrl+U', 'C-u'),
+    shortcut('^K', 'Ctrl+K', 'C-k'),
+    shortcut('^W', 'Ctrl+W', 'C-w'),
+    shortcut('^Y', 'Ctrl+Y', 'C-y'),
+    shortcut('Del', 'Delete', 'DC'),
+    shortcut('^J', 'Ctrl+J', 'C-j'),
+  ];
+  const RIGHT_SHORTCUTS: readonly Shortcut[] = [
+    shortcut('^C', 'Ctrl+C', 'C-c'),
+    shortcut('^D', 'Ctrl+D', 'C-d'),
+    shortcut('^Z', 'Ctrl+Z', 'C-z'),
+    shortcut('^L', 'Ctrl+L', 'C-l'),
+    shortcut('^R', 'Ctrl+R', 'C-r'),
+    shortcut('^G', 'Ctrl+G', 'C-g'),
+    shortcut('^B', 'Ctrl+B', 'C-b'),
+    shortcut('^O', 'Ctrl+O', 'C-o'),
+    shortcut('Pg↑', 'Page Up', 'PPage'),
+    shortcut('Pg↓', 'Page Down', 'NPage'),
+  ];
   let midScroll: MidScroll | null = null;
 
-  function maxScroll(): number {
-    if (!midBox || !midTrack) return 0;
-    return Math.max(0, midTrack.offsetWidth - midBox.clientWidth);
-  }
-
-  function snapPoints(): readonly [number, number, number] {
-    const max = maxScroll();
-    return [0, Math.round(max / 2), max];
-  }
-
-  export function syncSnap(): void {
-    const snaps = snapPoints();
-    scrollX = snaps[snapIndex] ?? 0;
-  }
-
-  export function getSnapIndex(): number {
-    return snapIndex;
-  }
-
-  export function beginDrag(): number {
-    scrolling = true;
-    return snapIndex;
-  }
-
-  export function drag(startSnap: number, dx: number): void {
-    scrollX = boundedDragOffset(startSnap, dx, snapPoints());
-  }
-
-  export function endDrag(startSnap: number, dx: number): void {
-    const snaps = snapPoints();
-    scrolling = false;
-    snapIndex = stepSnapIndex(startSnap, dx, snaps.length);
-    scrollX = snaps[snapIndex] ?? 0;
-  }
-
-  export function cancelDrag(): void {
-    scrolling = false;
-    syncSnap();
-  }
-
-  export function reset(): void {
-    midScroll = null;
-    scrolling = false;
-  }
-
-  onMount(() => {
-    syncSnap();
-    const observer = new ResizeObserver(() => {
-      if (!scrolling) syncSnap();
-    });
-    if (midBox) observer.observe(midBox);
-    return () => { observer.disconnect(); };
-  });
+  $effect(() => keepSettled(row, () => midBox));
+  // Hidden behind the emoji it had no width to go by.
+  $effect(() => { void typist.mode; requestAnimationFrame(row.settle); });
+  $effect(() => { if (disabled) midScroll = null; });
 
   function midDown(e: PointerEvent): void {
     e.preventDefault();
-    if (disabled || popupOpen) return;
+    if (disabled || typist.popupOpen) return;
     const target = e.currentTarget as HTMLElement | null;
     try { target?.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
-    midScroll = { id: e.pointerId, startX: e.clientX, startY: e.clientY, startSnap: snapIndex, axis: 'pending' };
+    midScroll = { id: e.pointerId, startX: e.clientX, startY: e.clientY, startSnap: row.page, axis: 'pending' };
   }
 
   function midMove(e: PointerEvent): void {
@@ -156,10 +89,10 @@
     const dy = e.clientY - midScroll.startY;
     if (midScroll.axis === 'pending') {
       const next = middleDragAxis(dx, dy);
-      if (next === 'down') { midScroll.axis = 'down'; ondismiss(); return; }
-      if (next === 'horizontal') { midScroll.axis = 'horizontal'; scrolling = true; }
+      if (next === 'down') { midScroll.axis = 'down'; typist.dismiss(); return; }
+      if (next === 'horizontal') { midScroll.axis = 'horizontal'; row.begin(); }
     }
-    if (midScroll.axis === 'horizontal') drag(midScroll.startSnap, dx);
+    if (midScroll.axis === 'horizontal') row.drag(midScroll.startSnap, dx);
   }
 
   function midUp(e: PointerEvent): void {
@@ -167,20 +100,20 @@
     e.preventDefault();
     const s = midScroll;
     midScroll = null;
-    if (s.axis === 'horizontal') endDrag(s.startSnap, e.clientX - s.startX);
+    if (s.axis === 'horizontal') row.end(s.startSnap, e.clientX - s.startX);
   }
 
   function midCancel(e: PointerEvent): void {
     if (midScroll?.id !== e.pointerId) return;
     const wasHoriz = midScroll.axis === 'horizontal';
     midScroll = null;
-    if (wasHoriz) cancelDrag();
+    if (wasHoriz) row.cancel();
   }
 </script>
 
 <div
   class="vkb-mid"
-  class:vkb-hidden={hidden}
+  class:vkb-hidden={typist.mode === 'emoji'}
   role="group"
   aria-label="Number and shortcut row"
   bind:this={midBox}
@@ -190,49 +123,20 @@
   onpointercancel={midCancel}
   onlostpointercapture={midCancel}
 >
-  <div class="vkb-num-track" bind:this={midTrack} class:dragging={scrolling || !ready} style:transform={`translateX(${-scrollX}px)`}>
+  <div class="vkb-num-track" bind:this={midTrack} class:dragging={row.dragging || !ready} style:transform={`translateX(${-row.x}px)`}>
     <div class="vkb-row vkb-num-page">
-      {#each LEFT_SHORTCUTS as sc (sc.id)}
-        <VkbModButton
-          label={sc.label}
-          ariaLabel={sc.aria}
-          extraClass="vkb-sc"
-          icon={sc.icon}
-          scrollable={true}
-          {disabled}
-          {resetEpoch}
-          onaction={sc.run}
-          {ondismiss}
-          {onpopchange}
-          onhscrollstart={beginDrag}
-          onhscrollmove={drag}
-          onhscrollend={endDrag}
-          onhscrollcancel={cancelDrag}
-        />
+      {#each LEFT_SHORTCUTS as sc (sc.aria)}
+        <VkbModButton key={sc.key} label={sc.label} ariaLabel={sc.aria} extraClass="vkb-sc" icon={sc.icon} {disabled} />
       {/each}
     </div>
     <div class="vkb-row vkb-num-page vkb-num-main">
       {#each NUM_ROW as key, i (key.label + i)}
-        <VkbKey id={`n-${i}`} keySpec={key} scrollTarget="num" extraClass="vkb-num-key" {shiftActive} {charState} {charHandlers} {disabled} />
+        <VkbKey id={`n-${i}`} keySpec={key} scrollTarget="num" extraClass="vkb-num-key" chars={typist.chars} {disabled} />
       {/each}
     </div>
     <div class="vkb-row vkb-num-page">
-      {#each RIGHT_SHORTCUTS as sc (sc.id)}
-        <VkbModButton
-          label={sc.label}
-          ariaLabel={sc.aria}
-          extraClass="vkb-sc"
-          scrollable={true}
-          {disabled}
-          {resetEpoch}
-          onaction={sc.run}
-          {ondismiss}
-          {onpopchange}
-          onhscrollstart={beginDrag}
-          onhscrollmove={drag}
-          onhscrollend={endDrag}
-          onhscrollcancel={cancelDrag}
-        />
+      {#each RIGHT_SHORTCUTS as sc (sc.aria)}
+        <VkbModButton key={sc.key} label={sc.label} ariaLabel={sc.aria} extraClass="vkb-sc" icon={sc.icon} {disabled} />
       {/each}
     </div>
   </div>
