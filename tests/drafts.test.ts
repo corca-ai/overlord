@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import './page/browser';
+import './page/plain';
 import { dropDraft, keepDraft } from '../web/src/drafts';
 
 const NAME = 'overlord-draft:|/a.txt';

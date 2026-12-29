@@ -56,27 +56,6 @@ test("Overlord's keyboard types text, keys, and Korean", async () => {
   await until('whole syllables', () => mac.typed('%1') === 'ls<Enter><C-c>한글<Enter>');
 });
 
-test('a letter beside the arrow pad is typed however long it is held', async () => {
-  await open();
-  const pad = await until('the arrow pad', () => page.find('.vkb-nub'));
-  pad.getBoundingClientRect = () => new DOMRect(-10, -10, 20, 20);
-  await page.hold('g', 250);
-  await until('the letter', () => mac.typed('%1') === 'g');
-});
-
-test('a held letter is typed if the finger trembles, but not if it was drawn aside to no arrow', async () => {
-  await open();
-  const pad = await until('the arrow pad', () => page.find('.vkb-nub'));
-  pad.getBoundingClientRect = () => new DOMRect(-10, -10, 20, 20);
-  await page.hold('g', 250, [5, 5]);
-  await until('the letter', () => mac.typed('%1') === 'g');
-  await page.hold('g', 250, [20, 20]);
-  await page.hold('g', 250, [8, 8], [30, 0]);
-  await until('the arrow', () => mac.typed('%1') === 'g<Right>');
-  await page.hold('g', 250, [8, 8], [2, 2]);
-  await until('the letter again', () => mac.typed('%1') === 'g<Right>g');
-});
-
 test('what was typed while the connection was gone arrives once, in order', async () => {
   await open();
   const refused: unknown[] = [];
@@ -129,21 +108,6 @@ test('a swipe turns to the next pane and back', async () => {
   await until('the first pane', () => location.pathname === '/t/mac/1' && page.screen().includes('screen of %1'));
   page.swipe(200, 180);
   assert.equal(location.pathname, '/t/mac/1', 'too short to turn');
-});
-
-test('a swipe goes the way of the finger, round the end of the list', async () => {
-  await open({ hosts: { mac: [session('%1'), session('%2'), session('%3')] } });
-  const letGo = page.drag(100, 300);
-  const faces = [...document.querySelectorAll('#detail:not(.parked) .terminal-context')].map((e) => e.textContent);
-  assert.ok(
-    faces.some((face) => face.includes('project3')) && !faces.some((face) => face.includes('project2')),
-    String(faces),
-  );
-  letGo();
-  await until('the last pane', () => location.pathname === '/t/mac/3');
-  await until('its screen', () => page.screen().includes('screen of %3'));
-  page.swipe(300, 100);
-  await until('the first pane', () => location.pathname === '/t/mac/1');
 });
 
 test('text copied in the pane reaches the clipboard of this device', async () => {

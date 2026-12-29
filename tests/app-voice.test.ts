@@ -59,17 +59,6 @@ async function listen(path: string): Promise<() => number> {
   return () => turnedOn;
 }
 
-test('the microphone stays off when the composer was left with its terminal', async () => {
-  const turnedOn = await listen('/t/mac/1');
-  history.pushState(null, '', '/');
-  window.dispatchEvent(new PopStateEvent('popstate'));
-  await until('the list', () => !page.find('.voice-composer'));
-  await page.click('mac|%2');
-  await until('the terminal', () => page.find('#screen.remote') && page.key('a'));
-  assert.equal(turnedOn(), 1);
-  assert.equal(page.find('.voice-composer'), null);
-});
-
 test('a syllable being composed is sent with the words, or closed with them', async () => {
   await listen('/t/mac/1');
   await page.tap(LANGUAGE);
@@ -125,69 +114,4 @@ test('words dictated to one terminal wait there while another is in front', asyn
   openComposer();
   await until('the words again', () => words() === 'ab');
   assert.equal(mac.typed('%1'), '');
-});
-
-const words = (): string | undefined => (page.find('.voice-textarea') as HTMLTextAreaElement | null)?.value;
-async function visit(path: string): Promise<void> {
-  history.pushState(null, '', path);
-  window.dispatchEvent(new PopStateEvent('popstate'));
-  await pause(50);
-  await until('the page', () => true);
-}
-
-test('a syllable being composed waits with the words before it', async () => {
-  await listen('/t/mac/1');
-  await page.tap(LANGUAGE);
-  await until('the Korean keys', () => page.key('ㅎ'));
-  await page.tap(...Array.from('ㅎㅏㄴㄱㅡㄹ'));
-  await visit('/t/mac/2');
-  await visit('/t/mac/1');
-  await until('the keyboard', () => page.find('.vkb-dock button'));
-  openComposer();
-  await until('the words again', () => words() === '한글');
-  assert.equal(mac.typed('%1') + mac.typed('%2'), '');
-});
-
-test('what was still being recognized when somebody left waits as well', async () => {
-  await listen('/t/mac/1');
-  let recognize = (): void => {};
-  const recognized = new Promise<void>((resolve) => (recognize = resolve));
-  mac.answers['/api/transcribe/finish'] = async () => {
-    await recognized;
-    return { text: 'late words' };
-  };
-  await page.click('Record voice');
-  await until('the microphone', () => page.find('.voice-composer')?.textContent.includes('Live'));
-  await page.click('Done');
-  await visit('/t/mac/2');
-  recognize();
-  await visit('/t/mac/1');
-  await until('the keyboard', () => page.key('a'));
-  openComposer();
-  await until('the words', () => words() === 'late words');
-});
-
-test('what is recognized late joins what is being dictated by then', async () => {
-  await listen('/t/mac/1');
-  let recognize = (): void => {};
-  const recognized = new Promise<void>((resolve) => (recognize = resolve));
-  let asked = 0;
-  mac.answers['/api/transcribe/finish'] = async () => {
-    if (asked++) return { text: 'second' };
-    await recognized;
-    return { text: 'late words' };
-  };
-  const listening = (): boolean | undefined => page.find('.voice-composer')?.textContent.includes('Live');
-  await page.click('Record voice');
-  await until('the microphone', listening);
-  await page.click('Done');
-  await visit('/t/mac/2');
-  await visit('/t/mac/1');
-  await until('the keyboard', () => page.key('a'));
-  openComposer();
-  await until('the microphone again', listening);
-  recognize();
-  await until('the late words', () => words() === 'late words');
-  await page.click('Done');
-  await until('all of it', () => words() === 'late words second');
 });

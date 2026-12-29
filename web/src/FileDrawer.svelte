@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import CopyButton from './CopyButton.svelte';
-  import { drawerMemory } from './drawer-memory';
-  import { api, errorMessage, record } from './protocol';
+  import { Browsing } from './browsing.svelte.ts';
   import type { DrawerRoute } from './route';
-  import { diffRuns, isOutside, parentDir, parseFileEntries, parseGitFiles, placeOf, type FileEntry, type GitFile } from './file-drawer';
+  import { diffRuns, isOutside } from './file-drawer';
   import FilePath from './FilePath.svelte';
   import { hasOpenModal, onEscapeCapture } from './dom-guards';
   import PanelBar from './PanelBar.svelte';
@@ -25,215 +24,24 @@
   }
   let { url, pane, cwd, route, vkbOpen = false, onroute, onopenfile, full = false, onfull, onclose }: Props = $props();
 
-  const tab = $derived(route.tab);
-  const memory = untrack(() => drawerMemory(url, pane));
-  let gitLoading = $state(false);
-  let gitError = $state('');
-  let filesLoading = $state(false);
-  let filesError = $state('');
-  /** More files match than are listed, or not every folder was looked at. */
-  let moreFiles = $state(false);
-
-  let isRepo = $state(true);
-  let branch = $state('');
-  let gitFiles = $state<GitFile[]>([]);
-  let gitLoaded = false;
-  let diffFile = $state<GitFile | null>(null);
-  let diffText = $state('');
-  let diffTruncated = $state(false);
-  let diffCommitted = $state(false);
-  let diffLoading = $state(false);
-  const openDiff = $derived(tab === 'changes' ? diffFile : null);
-  const dir = $derived(tab === 'files' ? route.dir : '');
-  /** How many there were when they were last asked for. */
-  let changes = $state(memory.changes);
-
-  let search = $state(memory.search);
-  let entries = $state.raw<FileEntry[]>(memory.entries);
-  let rootName = $state(memory.root);
-  /** What `entries` lists. Until it is what was asked for, there is nothing to show. */
-  let listed = $state(memory.listed);
-  let asked = $state('');
-  let lastDiff = $state(memory.diff);
+  const at: Browsing = untrack(() => new Browsing({ url, pane, cwd: () => cwd, route: () => route, go: (next, replace) => { onroute(next, replace); }, open: (path) => { onopenfile(path); } }));
+  const { changes, diff, memory } = at;
+  const { tab, dir, openDiff, entries, search } = $derived(at);
   let listEl = $state<HTMLElement | null>(null);
-  const listKey = $derived(tab === 'changes' ? 'changes' : asked);
-  const listReady = $derived(tab === 'changes' ? !gitLoading : listed === asked);
-  let searchTimer: ReturnType<typeof setTimeout> | undefined;
-  let moreChanges = $state(false);
-  let gitSeq = 0, diffSeq = 0, filesSeq = 0;
-
-  function applyGitStatus(res: Record<string, unknown>): void {
-    isRepo = res['is_repo'] === true;
-    branch = String(res['branch'] ?? '');
-    gitFiles = parseGitFiles(res['files']); moreChanges = res['more'] === true;
-    gitLoaded = true;
-    memory.changes = changes = gitFiles.length;
-    const match = route.diff ? gitFiles.find((f) => f.path === route.diff) : undefined;
-    if (match && diffFile?.path === route.diff) diffFile = match;
-    const nothing = memory.resuming && gitFiles.length === 0 && !route.diff;
-    memory.resuming = false;
-    if ((!isRepo || nothing) && route.tab === 'changes') onroute({ tab: 'files', dir: memory.dir, diff: '' }, true);
-  }
-
-  async function loadGitStatus(): Promise<void> {
-    const seq = ++gitSeq;
-    gitLoading = true;
-    gitError = '';
-    try {
-      const res = record(await api(url, `/api/git-status?pane=${encodeURIComponent(pane)}`));
-      if (seq === gitSeq) applyGitStatus(res);
-    } catch (e: unknown) {
-      if (seq === gitSeq) gitError = errorMessage(e);
-    } finally {
-      if (seq === gitSeq) gitLoading = false;
-    }
-  }
-
-  async function loadDiff(file: GitFile, since?: number): Promise<void> {
-    const seq = ++diffSeq;
-    diffFile = file;
-    diffLoading = true;
-    diffText = '';
-    diffTruncated = false;
-    diffCommitted = false;
-    try {
-      const q = `pane=${encodeURIComponent(pane)}&path=${encodeURIComponent(file.path)}&root=1${since ? `&since=${since}` : ''}`;
-      const res = record(await api(url, `/api/git-diff?${q}`));
-      if (seq !== diffSeq) return;
-      diffText = String(res['diff'] ?? '');
-      diffTruncated = res['truncated'] === true;
-      diffCommitted = res['committed'] === true;
-      const abs = typeof res['abs'] === 'string' ? res['abs'] : '';
-      if (abs && (!diffFile?.abs || !diffFile.previewable)) {
-        diffFile = { ...file, abs, previewable: res['previewable'] === true };
-      }
-    } catch (e: unknown) {
-      if (seq === diffSeq) diffText = `Failed to load diff: ${errorMessage(e)}`;
-    } finally {
-      if (seq === diffSeq) diffLoading = false;
-    }
-  }
-
-  async function loadFiles(dir: string, q: string): Promise<void> {
-    const seq = ++filesSeq;
-    filesLoading = true;
-    filesError = '';
-    asked = q.trim() ? `?${q.trim()}` : `/${dir}`;
-    const key = asked;
-    try {
-      const params = `pane=${encodeURIComponent(pane)}&dir=${encodeURIComponent(dir)}&q=${encodeURIComponent(q)}`;
-      const res = record(await api(url, `/api/files?${params}`));
-      if (seq !== filesSeq) return;
-      memory.resuming = false;
-      memory.entries = entries = parseFileEntries(res['entries']);
-      memory.listed = listed = key;
-      moreFiles = res['truncated'] === true;
-      memory.root = rootName = baseName(String(res['root'] ?? ''));
-    } catch (e: unknown) {
-      if (seq !== filesSeq) return;
-      // The folder it was left at is gone, or the terminal has moved to another project.
-      if (memory.resuming && dir) goTo('', true);
-      else filesError = errorMessage(e);
-    } finally {
-      if (seq === filesSeq) filesLoading = false;
-    }
-  }
-
-  function setSearch(value: string): void {
-    clearTimeout(searchTimer);
-    memory.search = search = value;
-  }
-
-  function goTo(dir: string, replace = false): void {
-    memory.resuming = false;
-    const searched = search !== '';
-    setSearch('');
-    if (dir !== route.dir) onroute({ tab: 'files', dir, diff: '' }, replace);
-    else if (searched) void loadFiles(dir, '');
-  }
-
-  /** From a diff to a folder, whatever was searched for there before. */
-  function browse(dir: string): void {
-    setSearch('');
-    onroute({ tab: 'files', dir, diff: '' });
-  }
-
-  function openFile(path: string): void {
-    memory.file = path;
-    onopenfile(path);
-  }
-
-  function onSearchInput(value: string): void {
-    setSearch(value);
-    searchTimer = setTimeout(() => {
-      void loadFiles(route.dir, search);
-    }, 180);
-  }
-
-  function switchTab(next: 'changes' | 'files'): void {
-    clearTimeout(searchTimer);
-    memory.resuming = false;
-    // From a folder outside, the tab is the way back to the project.
-    if (next === 'files' && isOutside(route.dir)) goTo('');
-    // From a diff to its list, or to the folder the file lies in.
-    else if (diffFile) onroute({ tab: next, dir: next === 'files' ? parentDir(placeOf(cwd, diffFile.abs || diffFile.path).dir) : '', diff: '' });
-    else if (next !== tab) onroute({ tab: next, dir: next === 'files' && !isOutside(memory.dir) ? memory.dir : '', diff: '' });
-  }
-
-  function refresh(): void {
-    if (tab === 'changes') {
-      if (diffFile) void loadDiff(diffFile, route.since);
-      else void loadGitStatus();
-    } else {
-      void loadFiles(route.dir, search);
-    }
-  }
-
-  let diffSinceLoaded: number | undefined;
-  function leaveDiff(): void {
-    // One still on its way must not open it again.
-    diffSeq++;
-    diffFile = null;
-    diffSinceLoaded = undefined;
-  }
-  function syncChangesRoute(diff: string, since?: number): void {
-    if (!gitLoaded) void loadGitStatus();
-    if (!diff) {
-      leaveDiff();
-      return;
-    }
-    memory.diff = lastDiff = diff;
-    if (diffFile?.path === diff && diffSinceLoaded === since) return;
-    diffSinceLoaded = since;
-    const found = gitFiles.find((f) => f.path === diff) ?? { path: diff, abs: '', status: 'M', previewable: false };
-    void loadDiff(found, since);
-  }
-
-  $effect(() => {
-    const { tab: nextTab, dir, diff, since } = route;
-    untrack(() => {
-      clearTimeout(searchTimer);
-      // A diff can be opened from outside the browser, and is then not where it was left.
-      if (!diff) memory.tab = nextTab;
-      if (nextTab === 'changes') {
-        syncChangesRoute(diff, since);
-        return;
-      }
-      leaveDiff();
-      if (dir !== memory.dir) setSearch('');
-      memory.dir = dir;
-      void loadFiles(dir, search);
-    });
-  });
+  $effect(() => { void [route.tab, route.dir, route.diff, route.since]; untrack(() => { at.follow(); }); });
+  onDestroy(() => { at.destroy(); });
+  const openFile = (path: string): void => { at.openFile(path); };
+  const browse = (to: string): void => { at.browse(to); };
+  const refresh = (): void => { at.refresh(); };
 
   // A list comes back at the height it was left at.
   $effect(() => {
-    const list = listEl, key = listKey;
-    if (!list || !listReady) return;
+    const list = listEl, { key, ready } = at;
+    if (!list || !ready) return;
     void tick().then(() => { list.scrollTop = memory.scrolls.get(key) ?? 0; });
   });
   function keepScroll(): void {
-    if (listEl && listReady) memory.scrolls.set(listKey, listEl.scrollTop);
+    if (listEl && at.ready) memory.scrolls.set(at.key, listEl.scrollTop);
   }
 
   $effect(() => {
@@ -243,40 +51,34 @@
       e.preventDefault();
       e.stopPropagation();
       if (full) onfull?.(false);
-      else if (diffFile) onroute({ tab: 'changes', dir: '', diff: '' });
+      else if (diff.file) onroute({ tab: 'changes', dir: '', diff: '' });
       else onclose();
     });
-    return () => {
-      gitSeq++;
-      diffSeq++;
-      filesSeq++;
-      clearTimeout(searchTimer);
-      stopEsc();
-    };
+    return stopEsc;
   });
 </script>
 
-<div class="file-preview drawer" class:vkb-shown={vkbOpen} role="dialog" aria-label={diffFile ? baseName(diffFile.path) : 'Project files and git changes'} tabindex="-1">
+<div class="file-preview drawer" class:vkb-shown={vkbOpen} role="dialog" aria-label={diff.file ? baseName(diff.file.path) : 'Project files and git changes'} tabindex="-1">
   {#if openDiff}
     <div class="file-body diff-body">
-      {#if diffLoading}<p class="drawer-empty">Loading diff…</p>
-      {:else if !diffText}<p class="drawer-empty">No textual diff available.</p>
+      {#if diff.loading}<p class="drawer-empty">Loading diff…</p>
+      {:else if !diff.text}<p class="drawer-empty">No textual diff available.</p>
       {:else}
-        <pre class="diff-pre">{#each diffRuns(diffText) as run}<span class="run">{#each run as { line, kind }}<span class="dl {kind}">{line}{'\n'}</span>{/each}</span>{/each}</pre>
-        {#if diffTruncated}<p class="drawer-empty">Diff truncated at 512 KB.</p>{/if}
+        <pre class="diff-pre">{#each diffRuns(diff.text) as run}<span class="run">{#each run as { line, kind }}<span class="dl {kind}">{line}{'\n'}</span>{/each}</span>{/each}</pre>
+        {#if diff.truncated}<p class="drawer-empty">Diff truncated at 512 KB.</p>{/if}
       {/if}
     </div>
   {:else}
     {#if tab === 'changes'}
       <div class="file-body drawer-list" bind:this={listEl} onscroll={keepScroll}>
         <div class="drawer-items">
-          {#if gitLoading}<p class="drawer-empty">Loading…</p>
-          {:else if gitError}<p class="drawer-empty err">{gitError}</p>
-          {:else if !isRepo}<p class="drawer-empty">Not a git repository.</p>
-          {:else if gitFiles.length === 0}<p class="drawer-empty">Working tree clean.</p>
+          {#if changes.loading}<p class="drawer-empty">Loading…</p>
+          {:else if changes.error}<p class="drawer-empty err">{changes.error}</p>
+          {:else if !changes.isRepo}<p class="drawer-empty">Not a git repository.</p>
+          {:else if changes.files.length === 0}<p class="drawer-empty">Working tree clean.</p>
           {:else}
-            {#each gitFiles as file (file.path)}
-              <div class="drawer-row" class:last={file.path === lastDiff}>
+            {#each changes.files as file (file.path)}
+              <div class="drawer-row" class:last={file.path === at.lastDiff}>
                 <button type="button" class="row-main" onclick={() => { onroute({ tab: 'changes', dir: '', diff: file.path }); }}>
                   <span class="git-st st-{file.status}">{file.status}</span>
                   <span class="row-path" title={file.path}>{file.path}</span>
@@ -286,20 +88,20 @@
                 {/if}
               </div>
             {/each}
-            {#if moreChanges}<p class="drawer-empty">There are more changes than these.</p>{/if}
+            {#if changes.more}<p class="drawer-empty">There are more changes than these.</p>{/if}
           {/if}
         </div>
       </div>
     {:else}
       <div class="file-body drawer-list" bind:this={listEl} onscroll={keepScroll}>
         <div class="drawer-items">
-          {#if filesLoading && listed !== asked}<p class="drawer-empty">Loading…</p>
-          {:else if filesError}<p class="drawer-empty err">{filesError}</p>
-          {:else if entries.length === 0}<p class="drawer-empty">{moreFiles ? 'Nothing found in the part that was searched.' : 'No files found.'}</p>
+          {#if at.loading && !at.ready}<p class="drawer-empty">Loading…</p>
+          {:else if at.error}<p class="drawer-empty err">{at.error}</p>
+          {:else if entries.length === 0}<p class="drawer-empty">{at.more ? 'Nothing found in the part that was searched.' : 'No files found.'}</p>
           {:else}
             {#each entries as entry (entry.path)}
               {#if entry.is_dir}
-                <button type="button" class="drawer-row row-main" onclick={() => { goTo(entry.rel); }}>
+                <button type="button" class="drawer-row row-main" onclick={() => { at.goTo(entry.rel); }}>
                   <span class="dir-ic">▸</span>
                   <span class="row-path">{entry.name}/</span>
                 </button>
@@ -310,7 +112,7 @@
                 </button>
               {/if}
             {/each}
-            {#if moreFiles}<p class="drawer-empty">There are more. Type more of the name.</p>{/if}
+            {#if at.more}<p class="drawer-empty">There are more. Type more of the name.</p>{/if}
           {/if}
         </div>
       </div>
@@ -319,17 +121,17 @@
           type="search"
           placeholder="Search files…"
           value={search}
-          oninput={(e) => { onSearchInput(e.currentTarget.value); }}
+          oninput={(e) => { at.searchFor(e.currentTarget.value); }}
         />
       </div>{/if}
     {/if}
   {/if}
-  <PanelBar {tab} ontab={switchTab} {changes} {full} {onfull} {onclose}>
+  <PanelBar {tab} ontab={(next) => { at.switchTab(next); }} changes={at.count} {full} {onfull} {onclose}>
     {#snippet path()}
       {#if openDiff}
-        <FilePath path={openDiff.abs} title={openDiff.path} {cwd} {url} {pane} note={diffCommitted ? 'diff · committed' : 'diff'} onbrowse={browse} onopen={(path) => { openFile(path); }} onrefresh={refresh} />
+        <FilePath path={openDiff.abs} title={openDiff.path} {cwd} {url} {pane} note={diff.committed ? 'diff · committed' : 'diff'} onbrowse={browse} onopen={openFile} onrefresh={refresh} />
       {:else}
-        <FilePath folder={{ root: isOutside(dir) ? '/' : rootName || baseName(cwd) || 'Project', dir }} {cwd} {url} {pane} note={tab === 'changes' ? branch : ''} onbrowse={browse} onopen={(path) => { openFile(path); }} onrefresh={refresh} />
+        <FilePath folder={{ root: isOutside(dir) ? '/' : at.root || baseName(cwd) || 'Project', dir }} {cwd} {url} {pane} note={tab === 'changes' ? changes.branch : ''} onbrowse={browse} onopen={openFile} onrefresh={refresh} />
       {/if}
     {/snippet}
     {#snippet actions()}

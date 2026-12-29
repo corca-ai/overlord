@@ -1,8 +1,7 @@
 // A daemon as the page sees it: it answers requests, streams a pane's screen, and keeps
-// a log of what it was asked to do.
+// a log of what it was asked to do. It needs no page: a module that asks a host can have one alone.
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import './browser';
 import type { Size } from '../../web/src/protocol';
 
 export interface Asked {
@@ -30,7 +29,7 @@ export class Refusal {
 }
 
 /** Not a clock a test has stopped. */
-const { setTimeout: later } = globalThis;
+const { setImmediate: later } = globalThis;
 const VIEWER = 'a'.repeat(32);
 
 export function session(pane: string, more: Partial<FakeSession> = {}): FakeSession {
@@ -51,23 +50,27 @@ export function session(pane: string, more: Partial<FakeSession> = {}): FakeSess
 }
 
 /** A live stream, of one pane or of the session list, as far as a page has one open. */
-export class Stream extends EventTarget {
+export class Stream {
   static readonly open = new Set<Stream>();
   readonly url: string;
+  private readonly heard: [name: string, act: (e: { data: string }) => void][] = [];
   onerror: (() => void) | null = null;
   /** The lines of the screen it sent last. */
   sent: string[] | null = null;
   constructor(url: string) {
-    super();
     this.url = url;
     Stream.open.add(this);
-    later(() => FakeHost.of(url)?.connected(this), 0);
+    later(() => FakeHost.of(url)?.connected(this));
   }
   get pane(): string {
     return new URL(this.url, 'http://localhost').searchParams.get('pane') ?? '';
   }
   send(name: string, data: unknown): void {
-    if (Stream.open.has(this)) this.dispatchEvent(new MessageEvent(name, { data: JSON.stringify(data) }));
+    if (!Stream.open.has(this)) return;
+    for (const [on, act] of this.heard) if (on === name) act({ data: JSON.stringify(data) });
+  }
+  addEventListener(name: string, act: (e: { data: string }) => void): void {
+    this.heard.push([name, act]);
   }
   close(): void {
     Stream.open.delete(this);
@@ -179,7 +182,7 @@ export class FakeHost {
     const { cols, rows } = body;
     if (typeof cols !== 'number' || typeof rows !== 'number') return { size: null };
     this.size = { cols, rows };
-    later(() => this.redraw(), 0);
+    later(() => this.redraw());
     return { size: this.size };
   }
 

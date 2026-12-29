@@ -8,7 +8,8 @@
   import { typeWithoutAlt, watchFields, type FieldTyping } from './field-typing';
   import type { Session } from './protocol';
   import type { AppSettings } from './settings';
-  import { takeLate } from './voice-stream';
+  import { Dictations } from './dictation.svelte.ts';
+  import { buildVoiceContext, discoverVoiceHosts, pickVoiceTargets } from './voice';
 
   interface Props {
     /** Names the terminal in front; empty on the list. */
@@ -31,11 +32,17 @@
   let field = $state.raw<FieldTyping | null>(null);
   let vkb = $state<VirtualKeyboard | undefined>(undefined);
   let Keyboard = $state.raw<typeof VirtualKeyboard | null>(null);
-  let voice = $state<VoiceComposer>(), sent = $state<Record<string, string>>({});
-  /** The terminal that is dictated to, and what was left unsent in the others. */
-  let voiceFor = $state(''), unsent = $state<Record<string, string>>({});
-  const voiceOpen = $derived(voiceFor !== '' && voiceFor === target);
-  const wanted = $derived(field !== null || (open && target !== '' && (!reading || voiceOpen)));
+  /** What was sent last to each terminal, which helps to recognize what comes next. */
+  const sent = new Map<string, string>();
+  /** Whose turn it is among the voice hosts. */
+  let turn = 0;
+  const dictations = new Dictations({
+    targets: async () => pickVoiceTargets(await discoverVoiceHosts(hosts), settings.voiceHosts, turn++),
+    hints: () => ({ language: settings.voiceLanguage, context: buildVoiceContext(settings.voiceKeywords, session, sent.get(target) ?? '') }),
+    flush,
+  });
+  const dictation = $derived(dictations.of(target));
+  const wanted = $derived(field !== null || (open && target !== '' && (!reading || dictation !== null)));
   $effect(() => { shown = wanted && Keyboard !== null; });
   $effect(() => {
     if (wanted && !Keyboard) {
@@ -45,32 +52,31 @@
     }
   });
   $effect(() => () => { destroyed = true; });
-  // Left open, the composer would turn the microphone on, or send what was said, in the next terminal.
-  $effect(() => { if (!wanted || target !== untrack(() => voiceFor)) voiceFor = ''; untrack(() => { vkb?.disarm(); }); });
+  $effect(() => { const front = wanted ? target : ''; untrack(() => { dictations.front(front); vkb?.disarm(); }); });
   $effect(() => watchFields({ flush, change: (next) => { field = next; control = false; } }));
   $effect(() => { if (field && Keyboard) void tick().then(() => { field?.reveal(); }); });
 
   export function flush(): void { vkb?.flush(); }
-  const receiver = (): FieldTyping | VoiceComposer | VkbHandler | undefined => field ?? (voiceOpen && voice ? voice : handler());
-  const releaseControl = (): void => { if (field || (voiceOpen && voice)) control = false; };
+  function dictate(key: string): void { if (dictation?.key(key) === false) close(); }
+  const words = { text: (value: string) => { dictation?.text(value); }, key: dictate, compose: (value: string) => { dictation?.compose(value); }, paste: () => { void navigator.clipboard?.readText().then((clip) => { if (clip) dictation?.text(clip); }).catch(() => {}); } };
+  const receiver = (): FieldTyping | typeof words | VkbHandler | undefined => field ?? (dictation ? words : handler());
+  const releaseControl = (): void => { if (field || dictation) control = false; };
   function hide(): void {
     flush();
     if (field) field.node.blur();
-    else { voiceFor = ''; open = false; }
+    else { dictations.front(''); open = false; }
   }
-  function late(terminal: string, left: string, text: string): void {
-    if (voiceOpen && voice && target === terminal) voice.late(left, text);
-    else unsent = { ...unsent, [terminal]: takeLate(unsent[terminal] ?? '', left, text) };
-  }
-  function sendVoice(value: string): void {
-    voiceFor = '';
+  function close(): void { dictations.end(); }
+  function sendVoice(): void {
+    const value = dictations.end();
+    if (!value) return;
     control = false;
-    if (target) sent = { ...sent, [target]: value };
+    if (target) sent.set(target, value);
     handler()?.send(value);
   }
   function menu(id: string): void {
     flush();
-    if (id === 'voice') voiceFor = target;
+    if (id === 'voice') dictations.open(target);
     else if (id === 'settings') onsettings();
     else if (id === 'files') handler()?.files();
     else location.reload();
@@ -79,17 +85,15 @@
 
 {#if wanted && Keyboard}
   <div class="vkb-dock">
-    {#if voiceOpen}
-      <VoiceComposer bind:this={voice} {hosts} voiceHosts={settings.voiceHosts} language={settings.voiceLanguage} keywords={settings.voiceKeywords}
-        recentSent={sent[target] ?? ''} {session} onflush={flush} onsend={sendVoice} onclose={() => { voiceFor = ''; }}
-        terminal={target} unsent={unsent[target] ?? ''} onleft={(terminal, text) => { unsent = { ...unsent, [terminal]: text }; }} onlate={late} />
+    {#if dictation}
+      <VoiceComposer {dictation} onflush={flush} onsend={sendVoice} onclose={close} />
     {/if}
     <Keyboard bind:this={vkb} disabled={field === null && (!online || !session)} {control}
       oncontrol={() => { flush(); control = !control; }}
       oncopy={() => { void (field ?? handler())?.copy(); }}
       onpaste={() => { void receiver()?.paste(); }}
       onhide={hide}
-      ontext={(value, ime) => { releaseControl(); const to = receiver(); if (to && to === voice) typeWithoutAlt(to, value, ime); else to?.text(value, ime); }}
+      ontext={(value, ime) => { releaseControl(); const to = receiver(); if (to === words) typeWithoutAlt(to, value, ime); else to?.text(value, ime); }}
       onkey={(k) => { releaseControl(); return receiver()?.key(k); }}
       oncompose={(text) => { receiver()?.compose(text); }}
       onmenu={menu} />

@@ -1,20 +1,17 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
-  import { boundedDragOffset, middleDragAxis, stepSnapIndex } from './vkb-gesture';
+  import { keepSettled, type PageRow } from './page-row.svelte.ts';
+  import type { Typist } from './typist.svelte.ts';
+  import { middleDragAxis } from './vkb-gesture';
   import { EMOJI_PAGES, MATH_PAGES } from './vkb-symbols';
-  import VkbKey, { type CharHandlers, type CharVisualState } from './VkbKey.svelte';
+  import VkbKey from './VkbKey.svelte';
 
   interface Props {
-    mode: 'text' | 'emoji' | 'math';
+    typist: Typist;
     disabled: boolean;
     ready: boolean;
-    shiftActive: boolean;
-    emojiPage?: number;
-    mathPage?: number;
-    charState: CharVisualState;
-    charHandlers: CharHandlers;
-    onemoji: (emoji: string) => void;
-    ondismiss: () => void;
+    emoji: PageRow;
+    math: PageRow;
     shiftKey: Snippet;
     bsKey: Snippet;
   }
@@ -28,124 +25,37 @@
     emoji: string | null;
   }
 
-  let {
-    mode,
-    disabled,
-    ready,
-    shiftActive,
-    emojiPage = $bindable(0),
-    mathPage = $bindable(0),
-    charState,
-    charHandlers,
-    onemoji,
-    ondismiss,
-    shiftKey,
-    bsKey,
-  }: Props = $props();
+  let { typist, disabled, ready, emoji, math, shiftKey, bsKey }: Props = $props();
+  untrack(() => {
+    typist.chars.pagers.math = math;
+    emoji.stops = () => EMOJI_PAGES.map((_, i) => i * (emojiBox?.clientWidth ?? 0));
+    math.stops = () => MATH_PAGES.map((_, i) => i * (mathBox?.clientWidth ?? 0));
+  });
 
   let emojiBox = $state<HTMLDivElement>();
-  let emojiScrollX = $state(0);
-  let emojiDragging = $state(false);
+  let mathBox = $state<HTMLDivElement>();
   let emojiActive = $state('');
   let emojiContact: EmojiContact | null = null;
-
-  let mathBox = $state<HTMLDivElement>();
-  let mathScrollX = $state(0);
-  let mathDragging = $state(false);
-
-  function emojiSnapPoints(): readonly number[] {
-    const w = emojiBox?.clientWidth ?? 0;
-    return EMOJI_PAGES.map((_, i) => i * w);
-  }
-
-  export function syncEmojiSnap(): void {
-    emojiScrollX = emojiSnapPoints()[emojiPage] ?? 0;
-  }
-
-  export function jumpEmojiPage(index: number): void {
-    if (disabled) return;
-    emojiPage = Math.max(0, Math.min(EMOJI_PAGES.length - 1, index));
-    emojiDragging = false;
-    syncEmojiSnap();
-  }
-
-  function mathSnapPoints(): readonly number[] {
-    const w = mathBox?.clientWidth ?? 0;
-    return MATH_PAGES.map((_, i) => i * w);
-  }
-
-  export function syncMathSnap(): void {
-    mathScrollX = mathSnapPoints()[mathPage] ?? 0;
-  }
-
-  export function getMathPage(): number {
-    return mathPage;
-  }
-
-  export function beginMathDrag(): void {
-    mathDragging = true;
-  }
-
-  export function dragMath(startPage: number, dx: number): void {
-    mathScrollX = boundedDragOffset(startPage, dx, mathSnapPoints());
-  }
-
-  export function endMathDrag(startPage: number, dx: number): void {
-    mathDragging = false;
-    mathPage = stepSnapIndex(startPage, dx, MATH_PAGES.length);
-    syncMathSnap();
-  }
-
-  export function cancelMathDrag(): void {
-    mathDragging = false;
-    syncMathSnap();
-  }
-
-  export function reset(): void {
-    mathDragging = false;
-    emojiContact = null;
-    emojiDragging = false;
-    emojiActive = '';
-  }
-
-  $effect(() => {
-    const box = emojiBox;
-    if (!box) return;
-    untrack(syncEmojiSnap);
-    const observer = new ResizeObserver(() => {
-      if (!emojiDragging) syncEmojiSnap();
-    });
-    observer.observe(box);
-    return () => { observer.disconnect(); };
-  });
-
-  $effect(() => {
-    const box = mathBox;
-    if (!box) return;
-    untrack(syncMathSnap);
-    const observer = new ResizeObserver(() => {
-      if (!mathDragging) syncMathSnap();
-    });
-    observer.observe(box);
-    return () => { observer.disconnect(); };
-  });
+  $effect(() => { if (disabled) { emojiContact = null; emojiActive = ''; emoji.cancel(); } });
+  $effect(() => keepSettled(emoji, () => emojiBox));
+  $effect(() => keepSettled(math, () => mathBox));
 
   function emojiDown(e: PointerEvent): void {
     e.preventDefault();
     e.stopPropagation();
     if (disabled) return;
     const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-emoji]');
-    const emoji = btn?.dataset['emoji'] ?? null;
+    const under = btn?.dataset['emoji'] ?? null;
     try { emojiBox?.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
     emojiContact = {
       id: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      startPage: emojiPage,
+      startPage: emoji.page,
       axis: 'pending',
-      emoji,
+      emoji: under,
     };
-    emojiActive = emoji ?? '';
+    emojiActive = under ?? '';
   }
 
   function emojiMove(e: PointerEvent): void {
@@ -156,11 +66,11 @@
     const dy = e.clientY - c.startY;
     if (c.axis === 'pending') {
       const next = middleDragAxis(dx, dy);
-      if (next === 'down') { c.axis = 'down'; emojiActive = ''; ondismiss(); return; }
-      if (next === 'horizontal') { c.axis = 'horizontal'; emojiDragging = true; emojiActive = ''; }
+      if (next === 'down') { c.axis = 'down'; emojiActive = ''; typist.dismiss(); return; }
+      if (next === 'horizontal') { c.axis = 'horizontal'; emoji.begin(); emojiActive = ''; }
     }
     if (c.axis === 'horizontal') {
-      emojiScrollX = boundedDragOffset(c.startPage, dx, emojiSnapPoints());
+      emoji.drag(c.startPage, dx);
     }
   }
 
@@ -171,11 +81,9 @@
     emojiContact = null;
     emojiActive = '';
     if (c.axis === 'horizontal') {
-      emojiDragging = false;
-      emojiPage = stepSnapIndex(c.startPage, e.clientX - c.startX, EMOJI_PAGES.length);
-      syncEmojiSnap();
+      emoji.end(c.startPage, e.clientX - c.startX);
     } else if (c.axis === 'pending' && c.emoji && !disabled) {
-      onemoji(c.emoji);
+      typist.plain(c.emoji);
     }
   }
 
@@ -184,11 +92,11 @@
     const wasHoriz = emojiContact.axis === 'horizontal';
     emojiContact = null;
     emojiActive = '';
-    if (wasHoriz) { emojiDragging = false; syncEmojiSnap(); }
+    if (wasHoriz) emoji.cancel();
   }
 </script>
 
-{#if mode === 'emoji'}
+{#if typist.mode === 'emoji'}
   <div
     class="vkb-emoji-box"
     role="group"
@@ -202,9 +110,9 @@
   >
     <div
       class="vkb-emoji-track"
-      class:dragging={emojiDragging || !ready}
+      class:dragging={emoji.dragging || !ready}
       style:width={`${EMOJI_PAGES.length * 100}%`}
-      style:transform={`translateX(${-emojiScrollX}px)`}
+      style:transform={`translateX(${-emoji.x}px)`}
     >
       {#each EMOJI_PAGES as page (page.id)}
         <div class="vkb-emoji-page" style:flex={`0 0 ${100 / EMOJI_PAGES.length}%`} style:width={`${100 / EMOJI_PAGES.length}%`}>
@@ -219,30 +127,30 @@
   </div>
 {/if}
 
-{#if mode === 'math'}
+{#if typist.mode === 'math'}
   <div class="vkb-math-box" role="group" aria-label="Math symbols · swipe left or right for pages" bind:this={mathBox}>
     <div
       class="vkb-math-track"
-      class:dragging={mathDragging || !ready}
+      class:dragging={math.dragging || !ready}
       style:width={`${MATH_PAGES.length * 100}%`}
-      style:transform={`translateX(${-mathScrollX}px)`}
+      style:transform={`translateX(${-math.x}px)`}
     >
       {#each MATH_PAGES as pageRows, pi (pi)}
         <div class="vkb-math-page" style:flex={`0 0 ${100 / MATH_PAGES.length}%`} style:width={`${100 / MATH_PAGES.length}%`}>
           <div class="vkb-row vkb-stagger-1">
             {#each pageRows[0] ?? [] as key, i (key.label + i)}
-              <VkbKey id={`m-${pi}-0-${i}`} keySpec={key} scrollTarget="math" isMath={true} {shiftActive} {charState} {charHandlers} {disabled} />
+              <VkbKey id={`m-${pi}-0-${i}`} keySpec={key} scrollTarget="math" isMath={true} chars={typist.chars} {disabled} />
             {/each}
           </div>
           <div class="vkb-row vkb-stagger-2">
             {#each pageRows[1] ?? [] as key, i (key.label + i)}
-              <VkbKey id={`m-${pi}-1-${i}`} keySpec={key} scrollTarget="math" isMath={true} {shiftActive} {charState} {charHandlers} {disabled} />
+              <VkbKey id={`m-${pi}-1-${i}`} keySpec={key} scrollTarget="math" isMath={true} chars={typist.chars} {disabled} />
             {/each}
           </div>
           <div class="vkb-row vkb-stagger-3">
             {@render shiftKey()}
             {#each pageRows[2] ?? [] as key, i (key.label + i)}
-              <VkbKey id={`m-${pi}-2-${i}`} keySpec={key} scrollTarget="math" isMath={true} extraClass="vkb-row3-key" {shiftActive} {charState} {charHandlers} {disabled} />
+              <VkbKey id={`m-${pi}-2-${i}`} keySpec={key} scrollTarget="math" isMath={true} extraClass="vkb-row3-key" chars={typist.chars} {disabled} />
             {/each}
             {@render bsKey()}
           </div>

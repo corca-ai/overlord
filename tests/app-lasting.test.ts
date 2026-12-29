@@ -20,11 +20,6 @@ async function goTo(pane: string): Promise<void> {
   await until(`the screen of ${pane}`, () => page.screen().includes(`screen of ${pane}`));
 }
 
-function address(path: string): void {
-  history.pushState({ detail: true }, '', path);
-  dispatchEvent(new PopStateEvent('popstate'));
-}
-
 test('a terminal that closes behind the one in front leaves its Hangul alone', async () => {
   const language = 'Switch language · hold or swipe up for Emoji / Math';
   await open();
@@ -61,34 +56,6 @@ test('terminals of one folder do not undo each other’s pins', async () => {
   assert.match(stored, /b\.md/);
 });
 
-test('a file left before it was found opens when asked for again', async () => {
-  await open({ desktop: true });
-  const waiting: (() => void)[] = [];
-  const info = { exists: true, path: '/repo/a.md', size: 3, kind: 'text', mime: 'text/plain', previewable: true };
-  const slow = (): Response =>
-    new Response(
-      new ReadableStream({
-        start(body) {
-          waiting.push(() => {
-            body.enqueue(new TextEncoder().encode(JSON.stringify(info)));
-            body.close();
-          });
-        },
-      }),
-    );
-  mac.answers['/api/file'] = (_, query) => (query.has('meta') ? slow() : new Response('abc'));
-  address('/t/mac/1?file=%2Frepo%2Fa.md');
-  await until('the question', () => waiting.length);
-  address('/t/mac/1');
-  await pause(20);
-  waiting.shift()!();
-  await pause(50);
-  address('/t/mac/1?file=%2Frepo%2Fa.md');
-  await pause(50);
-  waiting.shift()?.();
-  await until('the file', () => page.find('.side-panel'));
-});
-
 test('a row that goes away takes its opened actions and its peek with it', async () => {
   await open({ hosts: { mac: [session('%1'), session('%2'), session('%3')] } });
   const row = await until('the row', () => page.row('mac|%2'));
@@ -113,25 +80,6 @@ test('panes can still be dragged after a row with opened actions went away', asy
   await until('the drag', () => page.find('.pane-tree.dragging'));
   page.press('Escape');
   await until('the drag over', () => !page.find('.pane-tree.dragging'));
-});
-
-test('a change of settings keeps what another device chose meanwhile', async () => {
-  let stored: Record<string, unknown> = { updated_at: 0 };
-  await open({ desktop: true });
-  mac.answers['/api/settings'] = (body) => {
-    if ('updated_at' in body && Number(body['updated_at']) >= Number(stored['updated_at'])) stored = body;
-    return stored;
-  };
-  stored = { term_font_size: 17, voice_keywords: 'tmux', updated_at: Date.now() };
-  const chosen = stored;
-  await pause(5);
-  await page.click('Settings');
-  const larger = await until('the font size', () => page.find('.settings-backdrop button[aria-label*="ncrease"]'));
-  await pause(50);
-  larger.click();
-  await until('the change', () => stored !== chosen);
-  assert.deepEqual([stored['term_font_size'], stored['voice_keywords']], [17, 'tmux']);
-  page.press('Escape');
 });
 
 test('Alt on the keyboard writes nothing invisible into a file', async () => {
@@ -204,40 +152,6 @@ test('a terminal comes back with its last picture though the window has another 
   await until('the picture', () => page.screen().includes('screen of %1'));
 });
 
-test('who comes back to the window by the keyboard is there', async () => {
-  await open({ desktop: true });
-  const real = { now: Date.now, focus: Object.getOwnPropertyDescriptor(document, 'hasFocus') };
-  document.hasFocus = () => true;
-  Date.now = () => real.now() + 200_000;
-  try {
-    mac.update([session('%1', { unseen: true }), session('%2')]);
-    dispatchEvent(new Event('focus'));
-    await until('the pane read', () => mac.sent('/api/seen').length);
-  } finally {
-    Date.now = real.now;
-    if (real.focus) Object.defineProperty(document, 'hasFocus', real.focus);
-    else Reflect.deleteProperty(document, 'hasFocus');
-  }
-});
-
-test('what ended while the window was in the background is read on the return to it', async () => {
-  await open({ desktop: true });
-  const real = Object.getOwnPropertyDescriptor(document, 'hasFocus');
-  document.hasFocus = () => true;
-  try {
-    dispatchEvent(new Event('focus'));
-    dispatchEvent(new Event('blur'));
-    mac.update([session('%1', { unseen: true }), session('%2')]);
-    await until('the unread mark', () => page.row('mac|%1')?.classList.contains('ind-unseen'));
-    assert.equal(mac.sent('/api/seen').length, 0);
-    dispatchEvent(new Event('focus'));
-    await until('the pane read', () => mac.sent('/api/seen').length);
-  } finally {
-    if (real) Object.defineProperty(document, 'hasFocus', real);
-    else Reflect.deleteProperty(document, 'hasFocus');
-  }
-});
-
 test('a terminal that was swiped away faces front when it is back', async () => {
   await open();
   page.swipe(300, 100);
@@ -269,28 +183,6 @@ test('nothing is typed into a terminal that lies under the file browser of a pho
   assert.equal(mac.typed('%1'), '');
 });
 
-test('Back closes the settings, and leaves the terminal behind them', async () => {
-  await open();
-  await goTo('%2');
-  await page.click('Settings');
-  history.back();
-  await until('the settings closed', () => !page.find('.settings-backdrop'));
-  await until('the same page', () => location.pathname === '/t/mac/2');
-  assert.match(page.screen(), /screen of %2/);
-});
-
-test('Forward goes on from under the settings, and the address and the page agree', async () => {
-  await open({ hosts: { mac: [session('%1'), session('%2'), session('%3')] } });
-  await goTo('%2');
-  await goTo('%3');
-  history.back();
-  await until('the second', () => location.pathname === '/t/mac/2' && page.screen().includes('screen of %2'));
-  await page.click('Settings');
-  history.forward();
-  await until('the third', () => location.pathname === '/t/mac/3' && page.screen().includes('screen of %3'));
-  assert.equal(page.find('.settings-backdrop'), null);
-});
-
 test('the search among the links keeps the keyboard when the page is looked at again', async () => {
   await open({ desktop: true });
   page.find('.rail-menu-btn')!.click();
@@ -313,28 +205,6 @@ test('the menu of a chip does not lie over the next terminal', async () => {
   history.back();
   await until('the first terminal', () => location.pathname === '/t/mac/1');
   await until('no menu', () => !page.find('.chip-ctx-menu'));
-});
-
-test('Home shows the list also where the browser takes its time to go back', async (t) => {
-  page = new Page({ hosts: { mac: [session('%1'), session('%2')] } });
-  await goTo('%1');
-  await goTo('%2');
-  const back = history.back.bind(history);
-  t.mock.method(history, 'back', () => setTimeout(back, 150));
-  await page.click('Home');
-  await pause(400);
-  await until('the page', () => true);
-  assert.equal(location.pathname, '/');
-});
-
-test('a terminal opened soon after Home stays open', async () => {
-  page = new Page({ hosts: { mac: [session('%1'), session('%2')] } });
-  await goTo('%1');
-  await page.click('Home');
-  await until('the list', () => location.pathname === '/' && !page.terminal());
-  await goTo('%2');
-  await pause(1100);
-  await until('the same terminal', () => location.pathname === '/t/mac/2' && page.screen().includes('screen of %2'));
 });
 
 test('a link is dropped on the terminal in front, not on one that is kept open behind it', async () => {

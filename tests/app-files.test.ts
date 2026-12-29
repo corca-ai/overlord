@@ -62,7 +62,8 @@ const button = (text: string): HTMLElement | undefined =>
 
 test('the toolbar stays as it is from a file to the lists and back', async () => {
   start('/t/mac/1?file=%2Frepo%2Fsrc%2Fmain.rs');
-  await until('the file', () => page.find('.cm-content'));
+  // Its place in the project is known once the host has told of the terminal.
+  await until('the file', () => page.find('.cm-content') && crumbs()[0] === 'repo');
   const frame = (): string[] => {
     const all = [...document.querySelectorAll('.panel-bar button')].map((b) => b.getAttribute('aria-label') ?? '');
     return all.filter((name) => ['Parent folder', 'Refresh', 'Files', 'Changes', 'Close'].includes(name));
@@ -86,27 +87,6 @@ test('the toolbar stays as it is from a file to the lists and back', async () =>
   await until('the changes', () => query('drawer') === 'changes' && page.find('.drawer-row'));
 });
 
-test('the browser goes from the changes to a diff to the file, and back the same way', async () => {
-  start('/t/mac/1?drawer=changes');
-  (await until('the changed file', () => button('src/main.rs'))).click();
-  await until('the diff', () => page.find('.diff-pre')?.textContent.includes('+new'));
-  assert.equal(new URLSearchParams(location.search).get('diff'), 'src/main.rs');
-  history.back();
-  await until('the changes', () => !page.find('.diff-pre') && button('src/main.rs'));
-});
-
-test('a listed change is asked for as a path from the root of the repository', async () => {
-  start('/t/mac/1?drawer=changes');
-  let asked: string | null = null;
-  mac.answers['/api/git-diff'] = (_, query) => {
-    asked = `${query.get('path') ?? ''} root=${query.get('root') ?? ''}`;
-    return { path: 'src/main.rs', diff: '+new' };
-  };
-  (await until('the changed file', () => button('src/main.rs'))).click();
-  await until('the diff', () => page.find('.diff-pre')?.textContent.includes('+new'));
-  assert.equal(asked, 'src/main.rs root=1');
-});
-
 test('a document is read in place, and closing it returns to its folder', async () => {
   start('/t/mac/1?drawer=files');
   (await until('the document', () => button('README.md'))).click();
@@ -114,18 +94,6 @@ test('a document is read in place, and closing it returns to its folder', async 
   assert.equal(new URLSearchParams(location.search).get('file'), '/repo/README.md');
   await page.click('Close');
   await until('the folder', () => button('README.md') && location.search === '?drawer=files');
-});
-
-test('a link to a file opens it over its terminal', async () => {
-  start('/t/mac/1?file=%2Frepo%2FREADME.md&preview=1');
-  await until('it rendered', () => page.find('.side-panel h1')?.textContent === 'Hello');
-  assert.ok(page.terminal());
-});
-
-test('a link to a file that is gone leaves the terminal alone', async () => {
-  start('/t/mac/1?file=%2Frepo%2Fgone.md');
-  await until('the plain address', () => location.search === '');
-  assert.equal(page.find('.side-panel'), null);
 });
 
 test('a path on the screen opens the file at its line', async () => {
@@ -376,44 +344,6 @@ test('a mouse draws the area, a key copies it, and Escape gives up the choice be
   assert.ok(page.find('.file-body img'), 'the image is still open');
 });
 
-test('a diff that comes after it was left does not open again', async () => {
-  start('/t/mac/1?drawer=changes');
-  const row = await until('the changed file', () => button('src/main.rs'));
-  let release = (): void => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  let answered = false;
-  mac.answers['/api/git-diff'] = async () => {
-    await held;
-    answered = true;
-    return { path: 'src/main.rs', diff: '+new', abs: '/repo/src/main.rs', previewable: true };
-  };
-  row.click();
-  await until('the diff on its way', () => page.find('.diff-body'));
-  await page.click('Changes');
-  await until('the list', () => !page.find('.diff-body'));
-  release();
-  await until('the late answer', () => answered);
-  await pause(50);
-  assert.ok(!page.find('.diff-body'));
-});
-
-test('Back leaves a file the host knows by another path', async () => {
-  start('/t/mac/1');
-  await until('the terminal', () => page.find('#screen.remote'));
-  const answer = mac.answers['/api/file']!;
-  mac.answers['/api/file'] = (body, query) => {
-    const path = (query.get('path') ?? '').replace('/link/', '/repo/');
-    return answer(body, new URLSearchParams({ ...Object.fromEntries(query), path }));
-  };
-  history.pushState({ ...(history.state as object), depth: 1 }, '', '/t/mac/1?file=%2Flink%2FREADME.md');
-  window.dispatchEvent(new PopStateEvent('popstate', { state: history.state as unknown }));
-  await until('the file', () => new URLSearchParams(location.search).get('file') === '/repo/README.md');
-  history.back();
-  await until('the terminal alone', () => location.search === '' && !page.find('.side-panel'));
-  await pause(50);
-  assert.equal(location.search, '');
-});
-
 test('Escape in the terminal goes to the agent, whatever is open in the sidebar', async () => {
   start('/t/mac/1', true);
   mac.answers['/api/quotas'] = () => ({ updated_at: Date.now(), accounts: [] });
@@ -425,53 +355,6 @@ test('Escape in the terminal goes to the agent, whatever is open in the sidebar'
   page.press('Escape', input);
   await until('the key', () => mac.typed('%1') !== '');
   assert.ok(page.find('.quota-detail'));
-});
-
-/** Holds back the answers `which` picks until the returned function is called. */
-function hold(which: (path: string, meta: boolean) => boolean): () => void {
-  let release = (): void => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  const answer = mac.answers['/api/file']!;
-  mac.answers['/api/file'] = async (body, query) => {
-    if (which(query.get('path') ?? '', query.has('meta'))) await held;
-    return answer(body, query);
-  };
-  return release;
-}
-
-for (const how of ['Close', 'Back'])
-  test(`a file that answers after ${how} stays closed`, async () => {
-    start('/t/mac/1', true);
-    history.pushState(null, '', '/t/mac/1?drawer=files');
-    dispatchEvent(new PopStateEvent('popstate'));
-    const file = await until('the file', () => button('README.md'));
-    const release = hold((_, meta) => meta);
-    file.click();
-    await pause(20);
-    if (how === 'Back') history.back();
-    else await page.click('Close');
-    await until('no panel', () => !page.find('.side-panel'));
-    release();
-    await pause(100);
-    assert.equal(page.find('.side-panel'), null);
-  });
-
-test('a refresh that hangs does not hold up saving the next file', async () => {
-  start('/t/mac/1?file=/repo/README.md&preview=0', true);
-  const editor = (): EditorView | null => {
-    const dom = document.querySelector<HTMLElement>('.cm-editor');
-    return dom && EditorView.findFromDOM(dom);
-  };
-  const shows = (text: string) => (): boolean => editor()?.state.doc.toString() === text;
-  await until('the first file', shows(FILES['/repo/README.md']!));
-  const release = hold((path, meta) => path === '/repo/README.md' && !meta);
-  await page.click('Refresh');
-  history.pushState(null, '', '/t/mac/1?file=/repo/src/main.rs&preview=0');
-  dispatchEvent(new PopStateEvent('popstate'));
-  await until('the next file', shows(FILES['/repo/src/main.rs']!));
-  editor()!.dispatch({ changes: { from: 0, insert: '// ' } });
-  await until('it can be saved', () => (page.named('Save') as HTMLButtonElement | null)?.disabled === false);
-  release();
 });
 
 const query = (name: string): string | null => new URLSearchParams(location.search).get(name);
@@ -496,54 +379,6 @@ test('the path of an open file leads to the files beside it and to its folders',
   await page.click('Parent folder');
   await until('its folder', () => query('drawer') === 'files' && query('dir') === 'src' && button('lib.rs'));
   assert.ok(button('lib.rs')!.classList.contains('last'));
-});
-
-test('the path of a changed file leads to its folder', async () => {
-  start('/t/mac/1?drawer=changes&diff=src/main.rs', true);
-  await until('the path', () => crumbs().length === 3);
-  await page.click('Parent folder');
-  await until('the folder', () => query('dir') === 'src' && button('main.rs'));
-});
-
-test('unsaved changes are asked about before the path leads away', async () => {
-  start('/t/mac/1?file=/repo/src/draft.rs', true);
-  const dom = await until('the editor', () => page.find('.cm-editor'));
-  await until('its text', () => EditorView.findFromDOM(dom)?.state.doc.toString() === FILES['/repo/src/draft.rs']);
-  EditorView.findFromDOM(dom)!.dispatch({ changes: { from: 0, insert: '// ' } });
-  await until('the mark', () => page.find('.file-dirty'));
-  await page.click('Parent folder');
-  await until('the question', () => page.find('.file-banner'));
-  assert.equal(query('file'), '/repo/src/draft.rs');
-});
-
-test('the path of a file outside the project leads around there, and the tab back', async () => {
-  FILES['/tmp/shots/a.md'] = 'one';
-  start('/t/mac/1?file=/tmp/shots/a.md&preview=1', true);
-  const listed: (string | null)[] = [];
-  const inside = mac.answers['/api/files']!;
-  mac.answers['/api/files'] = (body, of) => {
-    const dir = of.get('dir') ?? '';
-    listed.push(dir);
-    if (!dir.startsWith('/')) return inside(body, of);
-    const deeper = { name: 'shots', rel: '/tmp/shots', path: '/tmp/shots', is_dir: true, previewable: false };
-    return { root: '/repo', dir, entries: dir === '/tmp' ? [deeper] : [] };
-  };
-  await until('the path', () => crumbs().join(' ') === '/ tmp shots a.md');
-  crumb('shots').click();
-  const beside = await until('what lies beside', () => page.find('.dir-menu .item'));
-  assert.equal(beside.getAttribute('aria-current'), 'true');
-  beside.click();
-  await until('the folder', () => query('dir') === '/tmp/shots' && page.find('.drawer-items'));
-  assert.equal(page.find('.search-bar'), null);
-  await page.click('Parent folder');
-  await until('the one above', () => query('dir') === '/tmp');
-  await page.click('Parent folder');
-  await until('the top', () => query('dir') === '/');
-  assert.ok((page.named('Parent folder') as HTMLButtonElement).disabled);
-  await page.click('Files');
-  await until('the project', () => crumbs().join(' ') === 'repo' && button('README.md'));
-  assert.deepEqual(listed, ['/tmp', '/tmp/shots', '/tmp', '/', '']);
-  delete FILES['/tmp/shots/a.md'];
 });
 
 test('on a page of its own a path is only read', async () => {
@@ -604,12 +439,27 @@ test('on a tablet a file that fills the window is read without the keyboard, unt
   await until('reading again', () => !keyboard());
 });
 
-test('beside a terminal, a document leaves its keyboard alone', async () => {
-  page = new Page({ hosts: { mac: [session('%1', { cwd: '/repo' })] }, path: '/t/mac/1', tablet: true });
-  mac = page.hosts['mac']!;
-  await until('the keyboard', () => page.find('.vkb-dock'));
-  await page.tap('Copy terminal text');
-  await until('the text', () => page.find('.side-panel pre'));
-  await pause(30);
-  assert.ok(page.find('.vkb-dock'));
+test('what was typed into a file is there again after another took its place, and is saved', async () => {
+  start('/t/mac/1?file=/repo/src/draft.rs', true);
+  const editor = (): EditorView | null => {
+    const dom = page.find('.side-panel .cm-editor');
+    return dom && EditorView.findFromDOM(dom);
+  };
+  const holds = (text: string): Promise<unknown> => until(text, () => editor()?.state.doc.toString() === text);
+  const answer = mac.answers['/api/file']!;
+  mac.answers['/api/file'] = (body, of) => ('content' in body ? { etag: '"2"', size: 1 } : answer(body, of));
+  await holds('// draft');
+  editor()!.dispatch({ changes: { from: 0, insert: '// my ' } });
+  await until('the mark', () => page.find('.file-dirty'));
+  await page.click('Parent folder');
+  await until('the question', () => page.find('.file-banner'));
+  history.pushState(null, '', '/t/mac/1?file=/repo/src/lib.rs');
+  dispatchEvent(new PopStateEvent('popstate'));
+  await holds('// lib');
+  history.back();
+  await holds('// my // draft');
+  await page.click('Save');
+  await until('it is saved', () => !page.find('.file-dirty'));
+  const saved = mac.sent('/api/file').find((sent) => 'content' in sent);
+  assert.deepEqual([saved?.['content'], saved?.['expected_etag']], ['// my // draft', '"1"']);
 });

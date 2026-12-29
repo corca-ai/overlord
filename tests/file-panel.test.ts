@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import './page/svelte-loader';
+import { device } from './page/plain';
 import { FakeHost, Refusal, session } from './page/host';
 
 const { FilePanel } = await import('../web/src/file-panel.svelte.ts');
@@ -11,7 +11,11 @@ afterEach(() => {
 });
 
 /** A panel over the pane `%1` of a host that has the one file `/repo/a.txt`. */
-function start(error: (message: string) => void = (message) => assert.fail(message)): {
+type Over = ConstructorParameters<typeof FilePanel>[1];
+function start(
+  error: (message: string) => void = (message) => assert.fail(message),
+  more: Partial<Over> = {},
+): {
   host: FakeHost;
   panel: InstanceType<typeof FilePanel>;
   addresses: unknown[];
@@ -43,6 +47,7 @@ function start(error: (message: string) => void = (message) => assert.fail(messa
     onfile: (file) => addresses.push(file?.path ?? null),
     ondrawer: () => {},
     error,
+    ...more,
   });
   return { host, panel, addresses };
 }
@@ -169,4 +174,96 @@ test('an address whose file cannot be looked up says why, and can be tried again
   host.answers['/api/file'] = answer;
   follow();
   await loaded(panel);
+});
+
+/** A panel whose host answers where a file is only when the test says so. */
+function slow(): ReturnType<typeof start> & { found: () => Promise<void> } {
+  const started = start();
+  const answer = started.host.answers['/api/file']!;
+  let go = (): void => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  started.host.answers['/api/file'] = async (body, query) => {
+    if (query.has('meta')) await held;
+    return answer(body, query);
+  };
+  const found = async (): Promise<void> => {
+    go();
+    await settled();
+  };
+  return { ...started, found };
+}
+const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 10));
+
+test('a file that is found after it was given up stays closed, and opens when asked for again', async () => {
+  const { panel, addresses, found } = slow();
+  const opening = panel.openProjectFile('a.txt');
+  panel.forget();
+  let wanted = true;
+  const target = { path: '/repo/a.txt', line: 0, preview: false };
+  panel.follow(target, () => wanted);
+  wanted = false;
+  panel.follow(null, () => wanted);
+  await found();
+  await opening;
+  assert.deepEqual([panel.shown, addresses], [null, []]);
+  panel.follow(target, () => true);
+  await loaded(panel);
+});
+
+test('an address whose file is gone is left, and one by another path is put right', async () => {
+  const { panel, host, addresses } = start();
+  panel.follow({ path: '/link/a.txt', line: 0, preview: false }, () => true);
+  await loaded(panel);
+  assert.deepEqual(addresses, ['/repo/a.txt']);
+  panel.follow({ path: '/repo/a.txt', line: 0, preview: false }, () => true);
+  panel.follow(null, () => false);
+  assert.equal(panel.shown, null);
+  host.answers['/api/file'] = () => ({ exists: false });
+  panel.follow({ path: '/repo/gone.txt', line: 0, preview: false }, () => true);
+  await settled();
+  assert.deepEqual([panel.shown, addresses.at(-1)], [null, null]);
+});
+
+test('a file the agent touched opens as what it changed, or as it is', async () => {
+  const went: unknown[] = [];
+  const { panel, host } = start(undefined, {
+    session: () => session('%1', { branch: 'main' }) as never,
+    ondrawer: (drawer) => went.push(drawer),
+  });
+  host.answers['/api/git-status'] = () => ({
+    is_repo: true,
+    files: [{ path: 'a.txt', abs: '/repo/a.txt', status: 'M' }],
+  });
+  host.answers['/api/git-diff'] = () => ({ path: 'a.txt', diff: '+new', abs: '/repo/a.txt' });
+  // What was asked for since is not undone.
+  await panel.openRecentFile('/repo/a.txt', (change) => {
+    panel.forget();
+    change();
+  });
+  assert.deepEqual(went, []);
+  await panel.openRecentFile('/repo/a.txt');
+  assert.deepEqual(went, [{ tab: 'changes', dir: '', diff: 'a.txt' }]);
+  host.answers['/api/git-status'] = () => ({ is_repo: true, files: [] });
+  host.answers['/api/git-diff'] = () => ({ diff: '' });
+  await panel.openRecentFile('/repo/a.txt');
+  await settled();
+  assert.equal(panel.shown?.path, '/repo/a.txt');
+});
+
+test('the keyboard may go once a file is read, not while it is on its way to be written in', async () => {
+  const { panel } = start();
+  assert.equal(panel.read, false, 'there is no file');
+  device.touch = true;
+  try {
+    await panel.openProjectFile('a.txt');
+    assert.deepEqual([panel.shown?.status, panel.preview, panel.read], ['loading', true, true]);
+    await panel.openProjectFile('a.txt', false);
+    assert.equal(panel.read, false);
+    await loaded(panel);
+    assert.equal(panel.read, true);
+    panel.editing = true;
+    assert.equal(panel.read, false);
+  } finally {
+    device.touch = false;
+  }
 });
