@@ -1,7 +1,10 @@
 <script lang="ts">
   import CloseIcon from './CloseIcon.svelte';
   import { onMount } from 'svelte';
-  import { hasOpenModal, onEscapeCapture } from './dom-guards';
+  import { cubicOut } from 'svelte/easing';
+  import { slide } from 'svelte/transition';
+  import { hasOpenModal, onEscapeCapture, prefersReducedMotion } from './dom-guards';
+  import { MOVE_MS } from './swipe-motion';
   import {
     expiresIn,
     formatRelativeAge,
@@ -23,6 +26,7 @@
 
   let { row, title, hosts, now, color, isStale, onclose }: Props = $props();
   const account = $derived(row.account);
+  let panel: HTMLElement;
 
   function formatLocalTime(ms: number): string {
     return new Date(ms).toLocaleString(undefined, {
@@ -39,6 +43,8 @@
 
   onMount(() =>
     onEscapeCapture((e) => {
+      // On its way out, it is inert and has nothing left to close.
+      if (panel.inert) return;
       // Typed into the terminal, where it interrupts the agent.
       if (hasOpenModal() || document.activeElement?.id === 'terminal-input') return;
       e.preventDefault();
@@ -48,7 +54,13 @@
   );
 </script>
 
-<div class="quota-detail" role="region" aria-label="{title} quota details">
+<div
+  class="quota-detail"
+  role="region"
+  aria-label="{title} quota details"
+  bind:this={panel}
+  transition:slide={{ duration: prefersReducedMotion() ? 0 : MOVE_MS, easing: cubicOut }}
+>
   <div class="qd-head">
     <span class="qd-title">{title}</span>
     {#if hosts.length > 0}
