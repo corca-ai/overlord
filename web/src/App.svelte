@@ -114,7 +114,7 @@
     detailClosers.set(key, close);
     return () => { if (detailClosers.get(key) === close) detailClosers.delete(key); };
   }
-  let vkbOpen = $state(true), vkbControl = $state(false), vkbShown = $state(false), dock = $state<KeyboardDock>();
+  let vkbOpen = $state(true), vkbControl = $state(false), vkbShown = $state(false), dock = $state<KeyboardDock>(), readingIn = $state('');
   const flushVkb = (): void => { dock?.flush(); };
   const vkbHandlers = new Map<string, VkbHandler>();
   function registerVkb(key: string, handler: VkbHandler): () => void {
@@ -387,6 +387,7 @@
     canPrevious={current && navigationIndex >= 0 && navigation.length > 1} canNext={current && navigationIndex >= 0 && navigation.length > 1} {registerClose}
     vkbOpen={vkbShown} {vkbControl}
     onvkbcontrol={(next) => { vkbControl = next; }} onvkbopen={() => { vkbOpen = true; }} onvkbflush={flushVkb} {registerVkb}
+    onreading={(reading) => { const key = target.host.name + '|' + target.pane; if (reading) readingIn = key; else if (readingIn === key) readingIn = ''; }}
     termFontSize={typo.termFontSize} termLineHeight={typo.termLineHeight}
     routeFile={current ? routeFile : null} routeDrawer={current ? routeDrawer : null} onfilechange={(file, replace) => { updateFileUrl(target, file, replace); }} ondrawerchange={(drawer, replace) => { updateDrawerUrl(target, drawer, replace); }} />
 {/each}
@@ -394,7 +395,7 @@
 </div>
 </div>
 {#if touch}
-  <KeyboardDock bind:this={dock} bind:open={vkbOpen} bind:control={vkbControl} bind:shown={vkbShown}
+  <KeyboardDock bind:this={dock} bind:open={vkbOpen} bind:control={vkbControl} bind:shown={vkbShown} reading={readingIn !== ''}
     target={selected ? selected.host.name + '|' + selected.pane : ''} session={selected && sessionOf(selected)} online={selected !== null && isHostOnline(selected.host)}
     {settings} hosts={hostSummaries} handler={activeVkb} onsettings={openSettings} />
 {/if}

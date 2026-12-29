@@ -2,7 +2,7 @@
   // The panel over the terminal that shows a file from the host, or the terminal's
   // own text for selecting. Everything is built from data: Markdown from a tree,
   // never from HTML.
-  import CloseIcon from './CloseIcon.svelte';
+  import CopyButton from './CopyButton.svelte';
   import { parseMarkdown } from './markdown';
   import { wikilinkPath } from './markdown-inline';
   import type { Block, Inline, Item } from './markdown';
@@ -15,11 +15,14 @@
   import type { EditorHandle } from './cm-editor';
   import { draftOf, dropDraft, keepDraft } from './drafts';
   import { findPreviewerExtension, getHostCapabilities, linkedPaths, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
-  import PanelExpand from './PanelExpand.svelte';
+  import PanelBar from './PanelBar.svelte';
   import ExtPreviewFrame from './ExtPreviewFrame.svelte';
   import ImageView from './ImageView.svelte';
+  import FilePath from './FilePath.svelte';
+  import { drawerMemory } from './drawer-memory';
+  import { parentDir, placeOf, readFirst } from './file-drawer';
   import MdImage from './MdImage.svelte';
-  import { fileSearch } from './route';
+  import { fileSearch, type DrawerRoute } from './route';
   interface Props {
     shown: Shown;
     hostUrl?: string;
@@ -32,6 +35,8 @@
     /** Given only where the panel shares the window, so it has room to grow into. */
     onfull?: ((full: boolean) => void) | undefined;
     onclose: () => void;
+    /** Leaves the file for a folder of the project. */
+    onbrowse?: ((dir: string, tab?: DrawerRoute['tab']) => void) | undefined;
     onsave?: (path: string, content: string, expectedEtag?: string, force?: boolean) => Promise<SaveResult>;
     onreload?: (path: string) => Promise<{ text: string; etag: string }>;
     /** Resolves `false` when the host has no such file; the panel then says so. */
@@ -42,9 +47,9 @@
     onvkbopen?: (() => void) | undefined;
     onrefocus?: (() => void) | undefined;
   }
-  let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, full = false, onfull, onclose, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
+  let { shown, hostUrl = '', pane = '', cwd = '', active = true, vkbOpen = false, initialPreview, full = false, onfull, onclose, onbrowse, onsave, onreload, onopenfile, oneditor, oneditmode, onpreviewchange, onvkbopen, onrefocus }: Props = $props();
   let copied = $state(''), previewing = $state(false), draft = $state(''), savedText = $state(''), saving = $state(false), saveState = $state('');
-  let etag = $state(''), conflict = $state(false), confirm = $state<'' | 'close' | 'reload'>(''), headerHidden = $state(false), iframeRestoring = $state(false);
+  let etag = $state(''), conflict = $state(false), confirm = $state<'' | 'close' | 'reload'>(''), iframeRestoring = $state(false);
   let editorLoading = $state(false), editorError = $state(''), inspecting = $state(false), htmlFrame = $state<HTMLIFrameElement>(), mdArticle = $state<HTMLElement>(), inspectRefocus = false, reloadNonce = $state(Date.now());
   let localEditor: EditorHandle | null = null;
   let zoom = $state.raw<Zoom>(FIT), selecting = $state(false), copyTimer: ReturnType<typeof setTimeout> | undefined, saveTimer: ReturnType<typeof setTimeout> | undefined, restoreTimer: ReturnType<typeof setTimeout> | undefined;
@@ -115,7 +120,6 @@
     inspecting = false;
     reloadNonce = Date.now();
     const savedY = shown.path ? (previewScrolls.get(`${shown.path}|${previewing ? 'p' : 'e'}`) ?? 0) : 0;
-    headerHidden = savedY > 8;
     iframeRestoring = shown.view === 'html' && previewing && savedY > 0;
   }
   /** What was typed into this file before the panel showed something else. */
@@ -147,6 +151,14 @@
     if (dirty) { confirm = 'close'; return; }
     const safe = resolveSafeOpenPath(reqPath, shown.path, cwd);
     if (safe) onopenfile?.(safe, previewing);
+  }
+  /** From the path of this file to a folder, or to a file beside it. */
+  function moveTo(go: () => void): void {
+    if (dirty) confirm = 'close'; else go();
+  }
+  /** To the folder the file lies in, or to the changes. */
+  function toList(tab: DrawerRoute['tab']): void {
+    moveTo(() => onbrowse?.(tab === 'files' ? parentDir(placeOf(cwd, shown.path).dir) : '', tab));
   }
   const mdImageUrl = (path: string): string => `${hostUrl}${fileQuery(pane, path)}&r=${reloadNonce}`;
   async function openResolvedFile(path: string, line = 0, fallbackCwd = false): Promise<void> {
@@ -329,7 +341,6 @@
       const scroller = y ? node.querySelector<HTMLElement>('.cm-scroller') : null;
       if (scroller && y) {
         scroller.scrollTop = y;
-        headerHidden = y > 8;
       }
       if (editable && !touch) created.focus();
     }).catch((e: unknown) => {
@@ -356,7 +367,6 @@
   function onBodyScroll(e: Event): void {
     const el = e.target;
     if (!(el instanceof HTMLElement)) return;
-    headerHidden = el.scrollTop > 8;
     const key = scrollKey();
     if (key) previewScrolls.set(key, el.scrollTop);
   }
@@ -364,7 +374,6 @@
     const y = previewScrolls.get(scrollKey());
     if (y && y > 0) {
       node.scrollTop = y;
-      headerHidden = y > 8;
     } else if (shown.bottom) {
       node.scrollTop = node.scrollHeight;
     }
@@ -373,7 +382,6 @@
     if (!(frame instanceof HTMLIFrameElement)) return;
     const y = previewScrolls.get(scrollKey());
     if (!y || y <= 0) { iframeRestoring = false; return; }
-    headerHidden = y > 8;
     clearTimeout(restoreTimer);
     restoreTimer = setTimeout(() => { iframeRestoring = false; }, 250);
     try {
@@ -396,10 +404,9 @@
     node.focus({ preventScroll: true });
     const onMessage = (e: MessageEvent): void => {
       if (!active || !htmlFrame?.contentWindow || e.source !== htmlFrame.contentWindow) return;
-      const data = e.data as { overlordScroll?: unknown; overlordScrollY?: unknown; overlordScrollRestored?: unknown; overlordInspect?: unknown; overlordInspectToggle?: unknown; overlordInspectPick?: unknown } | null;
+      const data = e.data as { overlordScrollY?: unknown; overlordScrollRestored?: unknown; overlordInspect?: unknown; overlordInspectToggle?: unknown; overlordInspectPick?: unknown } | null;
       if (!data || typeof data !== 'object') return;
       if (data.overlordScrollRestored === true) { clearTimeout(restoreTimer); iframeRestoring = false; }
-      if (typeof data.overlordScroll === 'boolean') headerHidden = data.overlordScroll;
       if (typeof data.overlordScrollY === 'number') {
         const key = scrollKey();
         if (key) previewScrolls.set(key, data.overlordScrollY);
@@ -464,10 +471,6 @@
 {/each}{/snippet}
 
 <div class="file-preview" class:vkb-shown={vkbOpen} role="dialog" aria-label={shown.title} tabindex="-1" use:trackScroll>
-  <header class:hidden={(headerHidden || selecting) && !saveState}>
-    <span class="file-name" title={shown.path || shown.title}>{shown.title}{#if dirty}<span class="file-dirty" aria-label="Modified"> •</span>{/if}</span>
-    <span class="file-size">{saveState || shown.detail}{shown.view === 'image' && zoom.scale > 1 ? ` · ${Math.round(zoom.scale * 100)}%` : ''}</span>
-  </header>
   {#if shown.status === 'loading'}<div class="file-body"><p role="status">Loading…</p></div>
   {:else if shown.status === 'failed'}<div class="file-body"><p role="alert">{shown.note}</p></div>
   {:else if extRendered && extFrameUrl}
@@ -510,8 +513,28 @@
       </div>
     </div>
   {/if}
-  <footer>
-    <div class="file-actions">
+  <PanelBar tab="files" ontab={onbrowse && shown.path ? toList : undefined} changes={pane ? drawerMemory(hostUrl, pane).changes : 0} {full} {onfull} onclose={requestClose}>
+    {#snippet path()}
+      <FilePath path={shown.path} title={shown.title} {cwd} url={hostUrl} {pane} {dirty}
+        note={(saveState || shown.detail) + (shown.view === 'image' && zoom.scale > 1 ? ` · ${Math.round(zoom.scale * 100)}%` : '')}
+        onbrowse={onbrowse && ((dir) => { moveTo(() => onbrowse(dir)); })} onopen={(path) => { moveTo(() => { void onopenfile?.(path, readFirst(path)); }); }}
+        refreshing={saving} onrefresh={shown.path && (onreload || ((shown.view === 'image' || shown.view === 'pdf') && onopenfile)) ? () => { void reloadFromDisk(); } : undefined} />
+    {/snippet}
+    {#snippet actions()}
+      {#if canTogglePreview}
+        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={previewing ? 'Edit' : 'Preview'} title={previewing ? 'Edit' : 'Preview'} onclick={() => { userToggledPreview = true; previewing = !previewing; if (previewing) reloadNonce = Date.now(); onpreviewchange?.(previewing); }}>
+          {#if previewing}
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          {:else}
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          {/if}
+        </button>
+      {/if}
+      {#if editable && onsave && (dirty || !previewing)}
+        <button type="button" class="icon-btn" class:primary={dirty} disabled={!dirty || saving} aria-label={saving ? 'Saving' : 'Save'} title={saving ? 'Saving…' : 'Save (⌘S)'} onclick={() => { void saveDraft(); }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        </button>
+      {/if}
       {#if canInspect}
         <button type="button" class="icon-btn" class:active={inspecting} aria-pressed={inspecting} aria-label="Select element" title="Select element (⌘⇧I)" onclick={() => { setInspect(!inspecting); }}>
           {#if copied === 'inspect'}
@@ -526,50 +549,13 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/></svg>
         </button>
       {/if}
-      {#if editable && onsave}
-        <button type="button" class="icon-btn" class:primary={dirty} disabled={!dirty || saving} aria-label={saving ? 'Saving' : 'Save'} title={saving ? 'Saving…' : 'Save (⌘S)'} onclick={() => { void saveDraft(); }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-        </button>
-      {/if}
-      {#if canTogglePreview}
-        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={previewing ? 'Edit' : 'Preview'} title={previewing ? 'Edit' : 'Preview'} onclick={() => { userToggledPreview = true; previewing = !previewing; if (previewing) reloadNonce = Date.now(); headerHidden = false; onpreviewchange?.(previewing); }}>
-          {#if previewing}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
-          {:else}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-          {/if}
-        </button>
-      {/if}
-      {#if textual}
-        <button type="button" class="icon-btn" aria-label="Copy all" title={copied === 'text' ? 'Copied' : 'Copy all'} onclick={() => copy('text', editable ? draft : shown.text)}>
-          {#if copied === 'text'}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-          {:else}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          {/if}
-        </button>
-      {/if}
-      {#if shown.path}
-        <button type="button" class="icon-btn" aria-label="Copy path" title={copied === 'path' ? 'Copied path' : 'Copy path'} onclick={() => copy('path', shown.path)}>
-          {#if copied === 'path'}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-          {:else}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-          {/if}
-        </button>
-      {/if}
-      {#if shown.path && (onreload || ((shown.view === 'image' || shown.view === 'pdf') && onopenfile))}
-        <button type="button" class="icon-btn" disabled={saving} aria-label="Refresh" title="Refresh" onclick={() => { void reloadFromDisk(); }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-        </button>
-      {/if}
+      {#if textual}<CopyButton label="Copy all" icon="text" text={() => (editable ? draft : shown.text)} />{/if}
       {#if shown.src && !editable}
-        <a class="icon-btn" href={shown.fresh ?? shown.src} download={shown.title} aria-label="Save" title="Save">
+        <a class="icon-btn" href={shown.fresh ?? shown.src} download={shown.title} aria-label="Download" title="Download">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </a>
       {/if}
-    </div>
-    {#if onfull}<PanelExpand {full} {onfull} />{/if}
-    <button type="button" class="icon-btn file-close" aria-label="Close" title="Close (Esc)" onclick={requestClose}><CloseIcon /></button>
-  </footer>
+      {#if shown.path}<CopyButton label="Copy path" icon="path" text={() => shown.path} />{/if}
+    {/snippet}
+  </PanelBar>
 </div>

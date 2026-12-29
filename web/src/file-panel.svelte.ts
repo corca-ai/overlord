@@ -3,6 +3,7 @@
 import { tick } from 'svelte';
 import type { EditorHandle } from './cm-editor';
 import { fetchFileText, findGitDiffPath, httpFileError, postFileSave } from './detail-logic';
+import { drawerMemory } from './drawer-memory';
 import { decodeFile, encodeFile, type FileText } from './file-text';
 import type { KnownFiles } from './file-links.svelte.ts';
 import {
@@ -37,6 +38,12 @@ interface Terminal {
   ondrawer: (drawer: DrawerRoute) => void;
   error: (message: string) => void;
 }
+
+/** Makes the change that brings a file on screen, maybe a moment later. */
+type Appear = (change: () => void) => void;
+const atOnce: Appear = (change) => {
+  change();
+};
 
 const NO_TEXT: Omit<FileText, 'format'> = { text: '', locked: '' };
 const sizeNote = (bytes: number, locked = ''): string => fileSize(bytes) + (locked ? ` · ${locked}` : '');
@@ -215,12 +222,25 @@ export class FilePanel {
     }
   };
 
+  /** Nothing else was asked for since, and the terminal is still in front. */
+  private awaits(seq: number): boolean {
+    return seq === this.seq && this.over.front();
+  }
+
   /** Resolves `false` when the host has no such file to show. */
-  readonly openProjectFile = async (path: string, startPreview?: boolean, line = 0): Promise<boolean> => {
+  readonly openProjectFile = async (
+    path: string,
+    startPreview?: boolean,
+    line = 0,
+    appear = atOnce,
+  ): Promise<boolean> => {
     const seq = ++this.seq;
     try {
       const info = await this.files.ask(path);
-      if (seq === this.seq && this.over.front() && info) this.show(info, path, line, { preview: startPreview });
+      if (info && this.awaits(seq))
+        appear(() => {
+          if (this.awaits(seq)) this.show(info, path, line, { preview: startPreview });
+        });
       return info !== null;
     } catch (e) {
       if (seq === this.seq && this.over.mounted()) this.over.error(errorMessage(e));
@@ -229,22 +249,35 @@ export class FilePanel {
   };
 
   /** A file the agent touched: what it changed, if that can be told, or else the file. */
-  readonly openRecentFile = async (path: string): Promise<void> => {
+  readonly openRecentFile = async (path: string, appear = atOnce): Promise<void> => {
     const session = this.over.session();
     if (!session?.branch) {
-      void this.openProjectFile(path);
+      void this.openProjectFile(path, undefined, 0, appear);
       return;
     }
     const seq = ++this.seq;
     const found = await findGitDiffPath(this.over.url(), this.over.pane(), path, session.task?.started_at);
-    if (seq !== this.seq || !this.over.front()) return;
+    if (!this.awaits(seq)) return;
     if (!found) {
-      void this.openProjectFile(path);
+      void this.openProjectFile(path, undefined, 0, appear);
       return;
     }
-    this.close(false);
     const since = found.since ? { since: found.since } : {};
-    this.over.ondrawer({ tab: 'changes', dir: '', diff: found.path, ...since });
+    appear(() => {
+      if (!this.awaits(seq)) return;
+      this.close(false);
+      this.over.ondrawer({ tab: 'changes', dir: '', diff: found.path, ...since });
+    });
+  };
+
+  /** From the open file to a folder of the project, or to the changes, in the file browser. */
+  readonly browse = (dir: string, tab: DrawerRoute['tab'] = 'files'): void => {
+    const memory = drawerMemory(this.over.url(), this.over.pane());
+    memory.search = '';
+    memory.resuming = false;
+    memory.file = this.shown?.path ?? memory.file;
+    this.close(false);
+    this.over.ondrawer({ tab, dir, diff: '' });
   };
 
   /** To another line of the file that is open. */

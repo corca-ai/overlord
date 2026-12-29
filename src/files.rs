@@ -142,21 +142,31 @@ fn locate_with(cwd: &Path, home: Option<&Path>, name: &str, roots: &[PathBuf]) -
     admit(path, asked, std::fs::canonicalize(cwd).ok().as_deref(), roots)
 }
 
+/// Whether nothing on the way to `path`, already canonical, is hidden, but in the agent's own
+/// `project` or under one of `roots`.
+fn in_the_open(path: &Path, project: Option<&Path>, roots: &[PathBuf]) -> bool {
+    let hidden = path.components().any(|part| {
+        part.as_os_str()
+            .to_str()
+            .is_none_or(|name| name.starts_with('.') && name != "." && name != "..")
+    });
+    !hidden || project.is_some_and(|project| path.starts_with(project)) || under_root(path, roots)
+}
+
+/// Whether what the folder `path`, already canonical, holds may be told to a page that looks
+/// around from `project`: under the rule that source files are served by.
+pub fn may_list(path: &Path, project: &Path) -> bool {
+    in_the_open(path, Some(project), &extra_roots())
+}
+
 /// The file at `path` if it is of the kind `asked` for and may be served: `project` is
 /// the directory whose hidden paths are the agent's own, when there is one.
 fn admit(path: PathBuf, asked: Kind, project: Option<&Path>, roots: &[PathBuf]) -> Option<Found> {
     // A link named like a picture must not hand out another kind of file.
     let path = std::fs::canonicalize(path).ok()?;
     let actual = kind(&path).filter(|k| k.name == asked.name)?;
-    if actual.guarded {
-        let hidden = path.components().any(|part| {
-            part.as_os_str()
-                .to_str()
-                .is_none_or(|name| name.starts_with('.') && name != "." && name != "..")
-        });
-        if hidden && !project.is_some_and(|project| path.starts_with(project)) && !under_root(&path, roots) {
-            return None;
-        }
+    if actual.guarded && !in_the_open(&path, project, roots) {
+        return None;
     }
     let meta = std::fs::metadata(&path).ok()?;
     meta.is_file().then_some(Found {

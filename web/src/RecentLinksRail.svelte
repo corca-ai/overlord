@@ -27,7 +27,8 @@
     /** Its terminal is kept behind another one. */
     parked?: boolean;
     onfiles: () => void;
-    onopenfile: (path: string) => void;
+    /** `chip`: what was pressed, if it was one of the row. */
+    onopenfile: (path: string, chip?: HTMLElement) => void;
     oninserttext?: (text: string) => void;
   }
 
@@ -145,9 +146,9 @@
     savePinnedLinks(scopeKey, next);
   }
 
-  function activate(item: RecentLink): void {
+  function activate(item: RecentLink, chip?: HTMLElement): void {
     if (item.kind === 'file') {
-      onopenfile(item.target);
+      onopenfile(item.target, chip);
     } else {
       window.open(item.target, '_blank', 'noopener,noreferrer');
     }
@@ -170,7 +171,7 @@
       pinned={pinnedLinks}
       recent={links}
       {dupBases}
-      onselect={activate}
+      onselect={(item) => { activate(item); }}
       ontogglepin={togglePin}
       {onfiles}
       onclose={() => { menuOpen = false; }}
@@ -212,9 +213,9 @@
             menuOpen = false;
             ctxMenu = { item, x: e.clientX, y: e.clientY };
           }}
-          onclick={() => {
+          onclick={(e) => {
             if (gesture.consumeClick()) return;
-            activate(item);
+            activate(item, e.currentTarget);
           }}
         >
           {#if item.pinned}

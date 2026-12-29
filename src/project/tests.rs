@@ -211,7 +211,7 @@ fn paths_outside_the_project_are_refused() {
     for path in ["", "../x", "/etc/hosts", ".git/config", "a\0b", "."] {
         assert!(git_diff(&dir, path, None, false).is_err(), "{path:?}");
     }
-    for folder in ["..", "/etc", "none", "kept.rs", "sub/../.."] {
+    for folder in ["..", "/none", "none", "kept.rs", "sub/../.."] {
         assert!(list_files(&dir, folder, "").is_err(), "{folder:?}");
     }
     std::os::unix::fs::symlink("/etc", dir.join("way-out")).unwrap();
@@ -246,6 +246,28 @@ fn a_folder_lists_its_folders_first() {
         (inner["dir"].as_str(), names(&inner["entries"], "rel")),
         (Some("sub"), vec!["sub/inner.rs".into()])
     );
+}
+
+#[test]
+fn outside_the_project_a_folder_is_listed_but_nothing_hidden() {
+    let around = fs::canonicalize(repo()).unwrap();
+    let dir = around.join("sub");
+    fs::create_dir_all(around.join(".secret/deep")).unwrap();
+    fs::write(around.join(".token.json"), "").unwrap();
+    std::os::unix::fs::symlink(".secret/deep", around.join("way-in")).unwrap();
+    let at = |rel: &str| around.join(rel).to_string_lossy().into_owned();
+    let listed = list_files(&dir, &at(""), "").unwrap();
+    assert_eq!(
+        names(&listed["entries"], "rel"),
+        [at("sub"), at("changed.rs"), at("kept.rs"), at("way-in")]
+    );
+    assert_eq!(listed["entries"][3]["is_dir"], false, "it leads to a hidden folder");
+    for hidden in [".secret", ".secret/deep", "way-in", "kept.rs"] {
+        assert!(list_files(&dir, &at(hidden), "").is_err(), "{hidden:?}");
+    }
+    // The agent's own hidden folders are its project's, by whatever path they are asked for.
+    let own = list_files(&around, &at(".secret"), "").unwrap();
+    assert_eq!(names(&own["entries"], "rel"), [at(".secret/deep")]);
 }
 
 #[test]
