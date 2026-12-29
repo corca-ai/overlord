@@ -3,6 +3,7 @@
 import { tick } from 'svelte';
 import type { EditorHandle } from './cm-editor';
 import { fetchFileText, findGitDiffPath, httpFileError, postFileSave } from './detail-logic';
+import { isCoarsePointer } from './dom-guards';
 import { drawerMemory } from './drawer-memory';
 import { decodeFile, encodeFile, type FileText } from './file-text';
 import type { KnownFiles } from './file-links.svelte.ts';
@@ -47,6 +48,13 @@ const atOnce: Appear = (change) => {
 
 const NO_TEXT: Omit<FileText, 'format'> = { text: '', locked: '' };
 const sizeNote = (bytes: number, locked = ''): string => fileSize(bytes) + (locked ? ` · ${locked}` : '');
+
+/** Under a finger a file is opened to be read, without the keyboard. Rendered, a document has no lines to go to. */
+function readFirst(info: FileInfo, line: number): true | undefined {
+  const view = viewOf(info);
+  const read = isCoarsePointer() && info.kind === 'text' && !(view === 'markdown' && line);
+  return view === 'html' || read || undefined;
+}
 
 export class FilePanel {
   shown = $state.raw<Shown | null>(null);
@@ -184,7 +192,7 @@ export class FilePanel {
   ): void {
     const view = viewOf(info),
       { path } = info;
-    this.preview = how.preview ?? (view === 'html' ? true : undefined);
+    this.preview = how.preview ?? readFirst(info, line);
     const opened = this.open({
       title: baseName(path),
       detail: fileSize(info.size),

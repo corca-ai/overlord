@@ -4,7 +4,7 @@
   import { drawerMemory } from './drawer-memory';
   import { api, errorMessage, record } from './protocol';
   import type { DrawerRoute } from './route';
-  import { diffRuns, isOutside, parentDir, parseFileEntries, parseGitFiles, placeOf, readFirst, type FileEntry, type GitFile } from './file-drawer';
+  import { diffRuns, isOutside, parentDir, parseFileEntries, parseGitFiles, placeOf, type FileEntry, type GitFile } from './file-drawer';
   import FilePath from './FilePath.svelte';
   import { hasOpenModal, onEscapeCapture } from './dom-guards';
   import PanelBar from './PanelBar.svelte';
@@ -158,9 +158,9 @@
     onroute({ tab: 'files', dir, diff: '' });
   }
 
-  function openFile(path: string, startPreview?: boolean): void {
+  function openFile(path: string): void {
     memory.file = path;
-    onopenfile(path, startPreview);
+    onopenfile(path);
   }
 
   function onSearchInput(value: string): void {
@@ -282,7 +282,7 @@
                   <span class="row-path" title={file.path}>{file.path}</span>
                 </button>
                 {#if file.previewable}
-                  <button type="button" class="row-act" onclick={() => { memory.diff = file.path; onopenfile(file.abs); }}>Edit</button>
+                  <button type="button" class="row-act" onclick={() => { memory.diff = file.path; onopenfile(file.abs, false); }}>Edit</button>
                 {/if}
               </div>
             {/each}
@@ -304,7 +304,7 @@
                   <span class="row-path">{entry.name}/</span>
                 </button>
               {:else}
-                <button type="button" class="drawer-row row-main" class:last={entry.path === memory.file} class:muted={!entry.previewable} disabled={!entry.previewable} onclick={() => { openFile(entry.path, readFirst(entry.path)); }}>
+                <button type="button" class="drawer-row row-main" class:last={entry.path === memory.file} class:muted={!entry.previewable} disabled={!entry.previewable} onclick={() => { openFile(entry.path); }}>
                   <span class="file-ic">·</span>
                   <span class="row-path" title={entry.rel}>{search ? entry.rel : entry.name}</span>
                 </button>
@@ -327,9 +327,9 @@
   <PanelBar {tab} ontab={switchTab} {changes} {full} {onfull} {onclose}>
     {#snippet path()}
       {#if openDiff}
-        <FilePath path={openDiff.abs} title={openDiff.path} {cwd} {url} {pane} note={diffCommitted ? 'diff · committed' : 'diff'} onbrowse={browse} onopen={(path) => { openFile(path, readFirst(path)); }} onrefresh={refresh} />
+        <FilePath path={openDiff.abs} title={openDiff.path} {cwd} {url} {pane} note={diffCommitted ? 'diff · committed' : 'diff'} onbrowse={browse} onopen={(path) => { openFile(path); }} onrefresh={refresh} />
       {:else}
-        <FilePath folder={{ root: isOutside(dir) ? '/' : rootName || baseName(cwd) || 'Project', dir }} {cwd} {url} {pane} note={tab === 'changes' ? branch : ''} onbrowse={browse} onopen={(path) => { openFile(path, readFirst(path)); }} onrefresh={refresh} />
+        <FilePath folder={{ root: isOutside(dir) ? '/' : rootName || baseName(cwd) || 'Project', dir }} {cwd} {url} {pane} note={tab === 'changes' ? branch : ''} onbrowse={browse} onopen={(path) => { openFile(path); }} onrefresh={refresh} />
       {/if}
     {/snippet}
     {#snippet actions()}

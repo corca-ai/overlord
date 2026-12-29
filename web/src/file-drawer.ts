@@ -1,5 +1,4 @@
-import { isCoarsePointer } from './dom-guards';
-import { baseName, PREVIEW_DOC_EXT } from './files';
+import { baseName } from './files';
 import { api, record } from './protocol';
 
 export interface GitFile {
@@ -53,10 +52,6 @@ export async function listFolder(url: string, pane: string, dir: string): Promis
   const params = `pane=${encodeURIComponent(pane)}&dir=${encodeURIComponent(dir)}&q=`;
   return parseFileEntries(record(await api(url, `/api/files?${params}`))['entries']);
 }
-
-/** On a phone a document is opened to be read: rendered, not in the editor with the keyboard up. */
-export const readFirst = (path: string): boolean | undefined =>
-  isCoarsePointer() && PREVIEW_DOC_EXT.test(path) ? true : undefined;
 
 /** Folders are named from the project, or outside it by their whole path. */
 export const isOutside = (dir: string): boolean => dir.startsWith('/');

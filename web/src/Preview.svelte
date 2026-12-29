@@ -12,7 +12,7 @@
   import { baseName, fileQuery, PREVIEW_DOC_EXT, previewScrolls, type SaveResult, type Shown } from './files';
   import { formatPickedElement, injectInspectShim, parseInspectPick } from './html-inspect';
   import { attachMarkdownInspect } from './md-inspect';
-  import type { EditorHandle } from './cm-editor';
+  import type { EditorHandle, Place } from './cm-editor';
   import { draftOf, dropDraft, keepDraft } from './drafts';
   import { findPreviewerExtension, getHostCapabilities, linkedPaths, previewerFrameUrl, resolveSafeOpenPath, subscribeCapabilities, type Capabilities } from './extensions';
   import PanelBar from './PanelBar.svelte';
@@ -20,7 +20,7 @@
   import ImageView from './ImageView.svelte';
   import FilePath from './FilePath.svelte';
   import { drawerMemory } from './drawer-memory';
-  import { parentDir, placeOf, readFirst } from './file-drawer';
+  import { parentDir, placeOf } from './file-drawer';
   import MdImage from './MdImage.svelte';
   import { fileSearch, type DrawerRoute } from './route';
   interface Props {
@@ -63,6 +63,7 @@
     void getHostCapabilities(base).then((next) => { if (!cancelled) caps = next; });
     return () => { cancelled = true; unsub(); };
   });
+  const touch = isCoarsePointer();
   const ready = $derived(shown.status === 'ready');
   const extPreviewer = $derived(ready && shown.path && shown.view !== 'image' && shown.view !== 'pdf' ? findPreviewerExtension(caps, shown.path) : null);
   const extFrameUrl = $derived(extPreviewer ? previewerFrameUrl(hostUrl, extPreviewer) : null);
@@ -70,9 +71,12 @@
   const htmlSourceAllowed = $derived(shown.view === 'html' && ready && (shown.blob?.size ?? shown.text.length) <= 2 * 1024 * 1024);
   const codeViewable = $derived(ready && !!shown.path && (shown.view === 'markdown' || shown.view === 'code' || shown.view === 'text' || htmlSourceAllowed));
   const editable = $derived(codeViewable && Boolean(onsave) && !shown.locked);
-  const canTogglePreview = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed || extFrameUrl !== null));
-  const showCode = $derived(codeViewable && !previewing);
-  const editing = $derived(editable && !previewing);
+  const canRender = $derived(ready && (shown.view === 'markdown' || htmlSourceAllowed || extFrameUrl !== null));
+  const showCode = $derived(codeViewable && !(previewing && canRender));
+  /** Code has no other look to be read in. Under a finger it is shown as in the editor, but without the keyboard. */
+  const readingCode = $derived(touch && editable && showCode && previewing);
+  const editing = $derived(editable && showCode && !readingCode);
+  const otherView = $derived(previewing ? 'Edit' : canRender ? 'Preview' : 'Read');
   const dirty = $derived(editable && draft !== savedText);
   // Not before the text has arrived: the place a document was left at is restored when its body mounts, which needs the text to scroll.
   const rendered = $derived(!extRendered && shown.view === 'markdown' && ready && previewing && draft ? parseMarkdown(draft) : null);
@@ -80,7 +84,6 @@
   const canInspect = $derived(htmlRendered || rendered !== null);
   const htmlSrcdoc = $derived(htmlRendered && (dirty || !shown.tabUrl) ? injectInspectShim(draft) : '');
   const textual = $derived(ready && shown.view !== 'image' && shown.view !== 'pdf' && !htmlRendered);
-  const touch = isCoarsePointer();
   let trackedSrc = '';
   $effect(() => {
     const opened = shown.src !== trackedSrc;
@@ -233,7 +236,7 @@
     const safe = linkedPaths(path, shown.path, cwd, fallbackCwd)[0];
     return safe ? `?${fileSearch({ path: safe, line, preview: line === 0 && PREVIEW_DOC_EXT.test(safe) })}` : undefined;
   };
-  const scrollKey = (): string => (shown.path ? `${shown.path}|${previewing ? 'p' : 'e'}` : '');
+  const scrollKey = (): string => (shown.path ? `${shown.path}|${showCode ? 'e' : 'p'}` : '');
   function clearSavedScroll(): void {
     if (!shown.path) return;
     previewScrolls.delete(`${shown.path}|p`);
@@ -310,7 +313,10 @@
       end();
     }
   }
+  /** Where the editor of a file was when it was last switched between reading and editing. */
+  let leftAt: { src: string; place: Place } | null = null;
   function mountEditor(node: HTMLElement): { destroy: () => void } {
+    const place = leftAt?.src === shown.src ? leftAt.place : undefined;
     let active = true;
     let handle: EditorHandle | null = null;
     editorLoading = true; editorError = '';
@@ -323,7 +329,8 @@
         wrap: true,
         touch,
         line: shown.line,
-        readOnly: !editable,
+        place,
+        readOnly: !editing,
         onChange: edited,
         onSave: () => { void saveDraft(); },
         onOpenWikilink: openWikilink,
@@ -336,8 +343,9 @@
       // Read again from the disk while the editor was on its way.
       if (editable && created.getValue() !== draft) created.setValue(draft);
       editorLoading = false;
-      oneditor?.(created);
-      const y = previewScrolls.get(scrollKey());
+      // What is typed beside code that is only read is for the terminal.
+      if (!readingCode) oneditor?.(created);
+      const y = place ? 0 : previewScrolls.get(scrollKey());
       const scroller = y ? node.querySelector<HTMLElement>('.cm-scroller') : null;
       if (scroller && y) {
         scroller.scrollTop = y;
@@ -488,8 +496,8 @@
     </div>
   {:else if rendered}<div class="file-body" use:restoreScroll onscroll={onBodyScroll}><article class="markdown" bind:this={mdArticle}>{@render blocks(rendered)}</article></div>
   {:else if showCode}
-    {#key editable}
-    <div class="file-body editor" role="presentation" onpointerdown={() => { if (touch && editable) onvkbopen?.(); }} use:mountEditor>
+    {#key editing}
+    <div class="file-body editor" role="presentation" onpointerdown={() => { if (touch && editing) onvkbopen?.(); }} use:mountEditor>
       {#if editorLoading}<p class="editor-status" role="status">Loading editor…</p>{/if}
       {#if editorError}<p class="editor-status" role="alert">{editorError}</p>{/if}
     </div>
@@ -517,12 +525,12 @@
     {#snippet path()}
       <FilePath path={shown.path} title={shown.title} {cwd} url={hostUrl} {pane} {dirty}
         note={(saveState || shown.detail) + (shown.view === 'image' && zoom.scale > 1 ? ` · ${Math.round(zoom.scale * 100)}%` : '')}
-        onbrowse={onbrowse && ((dir) => { moveTo(() => onbrowse(dir)); })} onopen={(path) => { moveTo(() => { void onopenfile?.(path, readFirst(path)); }); }}
+        onbrowse={onbrowse && ((dir) => { moveTo(() => onbrowse(dir)); })} onopen={(path) => { moveTo(() => { void onopenfile?.(path); }); }}
         refreshing={saving} onrefresh={shown.path && (onreload || ((shown.view === 'image' || shown.view === 'pdf') && onopenfile)) ? () => { void reloadFromDisk(); } : undefined} />
     {/snippet}
     {#snippet actions()}
-      {#if canTogglePreview}
-        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={previewing ? 'Edit' : 'Preview'} title={previewing ? 'Edit' : 'Preview'} onclick={() => { userToggledPreview = true; previewing = !previewing; if (previewing) reloadNonce = Date.now(); onpreviewchange?.(previewing); }}>
+      {#if canRender || (touch && editable)}
+        <button type="button" class="icon-btn" aria-pressed={previewing} aria-label={otherView} title={otherView} onclick={() => { if (localEditor) leftAt = { src: shown.src, place: localEditor.place() }; userToggledPreview = true; previewing = !previewing; if (previewing) reloadNonce = Date.now(); onpreviewchange?.(previewing); }}>
           {#if previewing}
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
           {:else}
@@ -530,7 +538,7 @@
           {/if}
         </button>
       {/if}
-      {#if editable && onsave && (dirty || !previewing)}
+      {#if editable && onsave && (dirty || editing)}
         <button type="button" class="icon-btn" class:primary={dirty} disabled={!dirty || saving} aria-label={saving ? 'Saving' : 'Save'} title={saving ? 'Saving…' : 'Save (⌘S)'} onclick={() => { void saveDraft(); }}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
         </button>
