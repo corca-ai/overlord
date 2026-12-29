@@ -1,6 +1,6 @@
 // Where each terminal's file browser was left. The browser is taken off the page while a file
 // is open, so what it should come back to is kept here, for as long as the page lives.
-import type { FileEntry } from './file-drawer';
+import { isOutside, type FileEntry } from './file-drawer';
 import type { DrawerRoute } from './route';
 
 export interface DrawerMemory {
@@ -15,6 +15,8 @@ export interface DrawerMemory {
   /** Last file opened (absolute path) and last diff read (path in the repository). */
   file: string;
   diff: string;
+  /** How many files had changes. */
+  changes: number;
   /** Opened without naming a place: if there is nothing at the one we picked, go elsewhere. */
   resuming: boolean;
   scrolls: Map<string, number>;
@@ -35,6 +37,7 @@ export function drawerMemory(url: string, pane: string): DrawerMemory {
       listed: '',
       file: '',
       diff: '',
+      changes: 0,
       resuming: false,
       scrolls: new Map(),
     };
@@ -43,9 +46,9 @@ export function drawerMemory(url: string, pane: string): DrawerMemory {
   return memory;
 }
 
-/** The place to open the browser at when none is asked for: where it was left. */
+/** The place to open the browser at when none is asked for: where it was left in the project. */
 export function resumeRoute(url: string, pane: string): DrawerRoute {
   const memory = drawerMemory(url, pane);
   memory.resuming = true;
-  return { tab: memory.tab, dir: memory.tab === 'files' ? memory.dir : '', diff: '' };
+  return { tab: memory.tab, dir: memory.tab === 'files' && !isOutside(memory.dir) ? memory.dir : '', diff: '' };
 }

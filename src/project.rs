@@ -334,21 +334,20 @@ fn resolve_target_dir(root: &Path, dir: &str) -> Result<PathBuf, String> {
     Ok(joined)
 }
 
-/// Links count too, if they lead to a folder that `resolve_target_dir` would open.
-fn is_folder(root: &Path, entry: &std::fs::DirEntry) -> bool {
+/// Links count too, if they lead to a folder that may be opened.
+fn is_folder(open: &dyn Fn(&Path) -> bool, entry: &std::fs::DirEntry) -> bool {
     entry.file_type().is_ok_and(|kind| {
         kind.is_dir()
-            || kind.is_symlink()
-                && std::fs::canonicalize(entry.path()).is_ok_and(|real| real.starts_with(root) && real.is_dir())
+            || kind.is_symlink() && std::fs::canonicalize(entry.path()).is_ok_and(|real| open(&real) && real.is_dir())
     })
 }
 
-fn read_dir_entries(root: &Path, target: &Path) -> Result<Vec<Value>, String> {
+fn read_dir_entries(open: &dyn Fn(&Path) -> bool, root: &Path, target: &Path) -> Result<Vec<Value>, String> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     for entry in std::fs::read_dir(target).map_err(|e| e.to_string())?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let is_dir = is_folder(root, &entry);
+        let is_dir = is_folder(open, &entry);
         if is_dir && name == ".git" {
             continue;
         }
@@ -367,14 +366,31 @@ fn read_dir_entries(root: &Path, target: &Path) -> Result<Vec<Value>, String> {
         .collect())
 }
 
+/// What lies in the folder at the absolute path `dir`, wherever it is. Each entry is named by its
+/// whole path, and what is hidden outside the project is neither opened nor told.
+fn list_anywhere(root: &Path, dir: &str) -> Result<Value, String> {
+    let target = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    if !target.is_dir() || !crate::files::may_list(&target, root) {
+        return Err("not a folder that is shown".into());
+    }
+    let open = |path: &Path| crate::files::may_list(path, root);
+    let mut entries = read_dir_entries(&open, Path::new(""), &target)?;
+    entries.retain(|entry| entry["path"].as_str().is_some_and(|path| open(Path::new(path))));
+    Ok(json!({ "root": root.to_string_lossy(), "dir": target.to_string_lossy(), "entries": entries }))
+}
+
+/// `dir` is a folder of the project, or an absolute path.
 pub fn list_files(cwd: &Path, dir: &str, query: &str) -> Result<Value, String> {
     let root = std::fs::canonicalize(cwd).map_err(|e| e.to_string())?;
     let trimmed_q = query.trim();
     if !trimmed_q.is_empty() {
         return Ok(search_files(&root, trimmed_q));
     }
+    if dir.starts_with('/') {
+        return list_anywhere(&root, dir);
+    }
     let target = resolve_target_dir(&root, dir)?;
-    let entries = read_dir_entries(&root, &target)?;
+    let entries = read_dir_entries(&|path| path.starts_with(&root), &root, &target)?;
     let rel_dir = target
         .strip_prefix(&root)
         .unwrap_or(&target)

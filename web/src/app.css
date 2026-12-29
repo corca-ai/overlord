@@ -338,6 +338,64 @@ button:focus-visible {
   min-height: 0;
   width: 100%;
 }
+/* The chip of a file grows into the file, and the file shrinks back into it (grow.ts). Longer than a move: it may cross the whole screen. */
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(opened-file),
+::view-transition-group(closed-file) {
+  animation-duration: 320ms;
+  animation-timing-function: var(--glide);
+}
+::view-transition-image-pair(opened-file) {
+  overflow: hidden;
+  animation: chip-outline 320ms var(--glide) both;
+}
+::view-transition-image-pair(closed-file) {
+  overflow: hidden;
+  animation: chip-outline 320ms linear reverse both;
+}
+::view-transition-old(opened-file),
+::view-transition-new(opened-file),
+::view-transition-old(closed-file),
+::view-transition-new(closed-file) {
+  height: 100%;
+  /* By default they take the direction of the outline around them. */
+  animation-direction: normal;
+  animation-duration: var(--state);
+}
+/* The name on the chip keeps its size, and the file is as wide as what has grown so far. */
+::view-transition-old(opened-file),
+::view-transition-new(closed-file) {
+  object-fit: none;
+  object-position: left top;
+}
+::view-transition-new(opened-file),
+::view-transition-old(closed-file) {
+  object-fit: cover;
+  object-position: left top;
+}
+/* On the way back the file is seen until it is small, unless it has no chip to go to. */
+::view-transition-old(closed-file):not(:only-child),
+::view-transition-new(closed-file) {
+  animation-delay: var(--press);
+}
+@keyframes chip-outline {
+  /* As round as the chip is, half its height. A pill would stay an ellipse as it grows. */
+  from,
+  40% {
+    border-radius: var(--r-panel);
+    box-shadow:
+      0 0 0 1px var(--veil-strong),
+      0 8px 22px var(--shadow);
+  }
+  to {
+    border-radius: 0;
+    box-shadow:
+      0 0 0 1px transparent,
+      0 8px 22px transparent;
+  }
+}
 .terminal-face-content.split-wide {
   flex-direction: row;
 }
@@ -413,6 +471,18 @@ button:focus-visible {
 }
 #terminal-stage.with-rail {
   left: calc(40px + var(--sl));
+}
+/* The panel takes the place of the rail too. The terminal behind it keeps its width, and the agent does not redraw. */
+#workspace:has(#detail:not(.parked) .side-panel.overlay .file-preview) {
+  #listpane.mobile-rail {
+    visibility: hidden;
+  }
+  #terminal-stage.with-rail {
+    overflow: visible;
+  }
+  .with-rail .side-panel.overlay .file-preview {
+    left: calc(-40px - var(--sl));
+  }
 }
 @media (min-width: 900px) {
   #listpane {
@@ -603,8 +673,7 @@ body.split-resizing iframe {
 }
 .link-menu a,
 .link-menu button,
-.file-preview footer a,
-.file-preview footer button {
+.file-preview footer .icon-btn {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -628,6 +697,9 @@ body.split-resizing iframe {
   padding: 0 4px;
   color: var(--fg);
 }
+.file-preview:not(.drawer) {
+  padding-top: var(--st);
+}
 .file-preview {
   position: absolute;
   inset: 0;
@@ -641,99 +713,31 @@ body.split-resizing iframe {
   line-height: 1.4;
   outline: none;
 }
-.file-preview header {
-  position: absolute;
-  top: calc(var(--st) + 6px);
-  left: calc(var(--sl) + 10px);
-  right: calc(var(--sr) + 10px);
-  z-index: 10;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: fit-content;
-  max-width: calc(100% - var(--sl) - var(--sr) - 20px);
-  padding: 4px 10px;
-  border-radius: var(--r-pill);
-  background: oklch(from var(--ground) l c h / 0.9);
-  box-shadow: var(--raised);
-  white-space: nowrap;
-  pointer-events: none;
-  transition: opacity var(--state) ease;
-}
-.file-preview header.hidden {
-  opacity: 0;
-}
-.file-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 600;
-}
-.file-size {
-  flex: 1 0 auto;
-  color: var(--dim);
-}
-/* Controls sit at the bottom in the thumb zone, aligned with the sidebar toolbar. */
-.file-preview footer {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px calc(var(--sr) + 8px) max(5px, var(--sb)) calc(var(--sl) + 8px);
-  border-top: 1px solid var(--line);
-  white-space: nowrap;
-}
-.file-actions {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.file-preview.vkb-shown footer {
-  padding-bottom: 5px;
-}
-.file-preview footer a,
-.file-preview footer button {
-  min-height: 28px;
-}
-.file-preview footer button.primary {
-  background: var(--accent-solid);
-  color: var(--on-solid);
-  font-weight: 600;
-}
+/* The toolbar itself is PanelBar.svelte. */
 .file-preview footer .icon-btn {
   width: 28px;
   height: 28px;
   padding: 0;
   justify-content: center;
 }
+.file-preview footer .icon-btn.primary {
+  background: var(--accent-solid);
+  color: var(--on-solid);
+}
 @media (pointer: coarse) {
-  .file-preview footer a,
-  .file-preview footer button,
-  .file-banner button {
-    min-height: 44px;
-  }
   .file-preview footer .icon-btn {
     width: 44px;
     height: 44px;
   }
-  .file-close {
-    min-width: 44px;
-  }
 }
-.file-preview footer button.active {
+.file-preview footer .icon-btn.active {
   background: var(--accent-bg);
   color: var(--work);
   box-shadow: inset 0 0 0 1px oklch(from var(--work) l c h / 0.6);
 }
-.file-preview footer button:disabled {
+.file-preview footer .icon-btn:disabled {
   opacity: 0.42;
   pointer-events: none;
-}
-.file-dirty {
-  color: var(--work);
 }
 .file-banner {
   flex: none;
@@ -762,16 +766,17 @@ body.split-resizing iframe {
   color: var(--fg);
   font-size: calc(12px * var(--ui-scale, 1));
 }
+@media (pointer: coarse) {
+  .file-banner button {
+    min-height: 44px;
+  }
+}
 .file-banner button.danger {
   background: var(--err-bg);
   color: var(--err-fg);
 }
-.file-preview footer a:hover,
-.file-preview footer button:hover {
+.file-preview footer .icon-btn:hover {
   filter: brightness(1.25);
-}
-.file-close {
-  justify-content: center;
 }
 .ime-fallback {
   position: absolute;
@@ -809,9 +814,6 @@ body.split-resizing iframe {
 }
 .file-body.editor .cm-editor {
   height: 100%;
-}
-.file-body.editor .cm-content {
-  padding-top: calc(var(--st) + 36px);
 }
 .editor-status {
   margin: 0;
@@ -866,7 +868,7 @@ body.split-resizing iframe {
   width: 100%;
   max-width: 820px;
   margin: 0 auto;
-  padding: clamp(44px, 8vh, 88px) clamp(20px, 4vw, 36px) 0;
+  padding: clamp(16px, 4vh, 44px) clamp(20px, 4vw, 36px) 0;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: calc(clamp(14.5px, 1.5vw, 15.5px) * var(--ui-scale, 1));
   line-height: 1.8;

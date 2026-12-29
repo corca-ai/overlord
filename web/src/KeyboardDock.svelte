@@ -21,10 +21,12 @@
     onsettings: () => void;
     /** Wanted for the terminal. A field brings the keyboard up regardless. */
     open: boolean;
+    /** A document is read where the terminal was: nothing there takes what is typed. */
+    reading: boolean;
     control: boolean;
     shown: boolean;
   }
-  let { target, session, online, settings, hosts, handler, onsettings, open = $bindable(), control = $bindable(), shown = $bindable() }: Props = $props();
+  let { target, session, online, settings, hosts, handler, onsettings, reading, open = $bindable(), control = $bindable(), shown = $bindable() }: Props = $props();
   let destroyed = false;
   let field = $state.raw<FieldTyping | null>(null);
   let vkb = $state<VirtualKeyboard | undefined>(undefined);
@@ -33,7 +35,7 @@
   /** The terminal that is dictated to, and what was left unsent in the others. */
   let voiceFor = $state(''), unsent = $state<Record<string, string>>({});
   const voiceOpen = $derived(voiceFor !== '' && voiceFor === target);
-  const wanted = $derived(field !== null || (open && target !== ''));
+  const wanted = $derived(field !== null || (open && target !== '' && (!reading || voiceOpen)));
   $effect(() => { shown = wanted && Keyboard !== null; });
   $effect(() => {
     if (wanted && !Keyboard) {

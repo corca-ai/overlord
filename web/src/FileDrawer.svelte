@@ -1,18 +1,19 @@
 <script lang="ts">
-  import CloseIcon from './CloseIcon.svelte';
   import { tick, untrack } from 'svelte';
-  import DirPath from './DirPath.svelte';
+  import CopyButton from './CopyButton.svelte';
   import { drawerMemory } from './drawer-memory';
   import { api, errorMessage, record } from './protocol';
   import type { DrawerRoute } from './route';
-  import { diffRuns, parseFileEntries, parseGitFiles, type FileEntry, type GitFile } from './file-drawer';
-  import { hasOpenModal, isCoarsePointer, onEscapeCapture } from './dom-guards';
-  import PanelExpand from './PanelExpand.svelte';
+  import { diffRuns, isOutside, parentDir, parseFileEntries, parseGitFiles, placeOf, readFirst, type FileEntry, type GitFile } from './file-drawer';
+  import FilePath from './FilePath.svelte';
+  import { hasOpenModal, onEscapeCapture } from './dom-guards';
+  import PanelBar from './PanelBar.svelte';
   import { baseName, PREVIEW_DOC_EXT } from './files';
 
   interface Props {
     url: string;
     pane: string;
+    cwd: string;
     route: DrawerRoute;
     vkbOpen?: boolean;
     onroute: (next: DrawerRoute, replace?: boolean) => void;
@@ -22,7 +23,7 @@
     onfull?: ((full: boolean) => void) | undefined;
     onclose: () => void;
   }
-  let { url, pane, route, vkbOpen = false, onroute, onopenfile, full = false, onfull, onclose }: Props = $props();
+  let { url, pane, cwd, route, vkbOpen = false, onroute, onopenfile, full = false, onfull, onclose }: Props = $props();
 
   const tab = $derived(route.tab);
   const memory = untrack(() => drawerMemory(url, pane));
@@ -42,22 +43,10 @@
   let diffTruncated = $state(false);
   let diffCommitted = $state(false);
   let diffLoading = $state(false);
-  let diffHeaderHidden = $state(false);
-  let copied = $state<'' | 'diff' | 'path'>('');
-  let copyTimer: ReturnType<typeof setTimeout> | undefined;
-
-  async function copy(kind: 'diff' | 'path', text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      copied = kind;
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => {
-        copied = '';
-      }, 1500);
-    } catch {
-      /* clipboard permission unavailable */
-    }
-  }
+  const openDiff = $derived(tab === 'changes' ? diffFile : null);
+  const dir = $derived(tab === 'files' ? route.dir : '');
+  /** How many there were when they were last asked for. */
+  let changes = $state(memory.changes);
 
   let search = $state(memory.search);
   let entries = $state.raw<FileEntry[]>(memory.entries);
@@ -66,7 +55,6 @@
   let listed = $state(memory.listed);
   let asked = $state('');
   let lastDiff = $state(memory.diff);
-  let dirMenu = $state<string | null>(null);
   let listEl = $state<HTMLElement | null>(null);
   const listKey = $derived(tab === 'changes' ? 'changes' : asked);
   const listReady = $derived(tab === 'changes' ? !gitLoading : listed === asked);
@@ -79,6 +67,7 @@
     branch = String(res['branch'] ?? '');
     gitFiles = parseGitFiles(res['files']); moreChanges = res['more'] === true;
     gitLoaded = true;
+    memory.changes = changes = gitFiles.length;
     const match = route.diff ? gitFiles.find((f) => f.path === route.diff) : undefined;
     if (match && diffFile?.path === route.diff) diffFile = match;
     const nothing = memory.resuming && gitFiles.length === 0 && !route.diff;
@@ -104,7 +93,6 @@
     const seq = ++diffSeq;
     diffFile = file;
     diffLoading = true;
-    diffHeaderHidden = false;
     diffText = '';
     diffTruncated = false;
     diffCommitted = false;
@@ -151,14 +139,6 @@
     }
   }
 
-  /** On a phone a document is opened to be read: rendered, not in the editor with the keyboard up. */
-  const readFirst = (path: string): boolean | undefined => (isCoarsePointer() && PREVIEW_DOC_EXT.test(path) ? true : undefined);
-
-  async function listDir(dir: string): Promise<FileEntry[]> {
-    const params = `pane=${encodeURIComponent(pane)}&dir=${encodeURIComponent(dir)}&q=`;
-    return parseFileEntries(record(await api(url, `/api/files?${params}`))['entries']);
-  }
-
   function setSearch(value: string): void {
     clearTimeout(searchTimer);
     memory.search = search = value;
@@ -170,6 +150,12 @@
     setSearch('');
     if (dir !== route.dir) onroute({ tab: 'files', dir, diff: '' }, replace);
     else if (searched) void loadFiles(dir, '');
+  }
+
+  /** From a diff to a folder, whatever was searched for there before. */
+  function browse(dir: string): void {
+    setSearch('');
+    onroute({ tab: 'files', dir, diff: '' });
   }
 
   function openFile(path: string, startPreview?: boolean): void {
@@ -187,7 +173,11 @@
   function switchTab(next: 'changes' | 'files'): void {
     clearTimeout(searchTimer);
     memory.resuming = false;
-    if (next !== tab) onroute({ tab: next, dir: next === 'files' ? memory.dir : '', diff: '' });
+    // From a folder outside, the tab is the way back to the project.
+    if (next === 'files' && isOutside(route.dir)) goTo('');
+    // From a diff to its list, or to the folder the file lies in.
+    else if (diffFile) onroute({ tab: next, dir: next === 'files' ? parentDir(placeOf(cwd, diffFile.abs || diffFile.path).dir) : '', diff: '' });
+    else if (next !== tab) onroute({ tab: next, dir: next === 'files' && !isOutside(memory.dir) ? memory.dir : '', diff: '' });
   }
 
   function refresh(): void {
@@ -223,7 +213,6 @@
     const { tab: nextTab, dir, diff, since } = route;
     untrack(() => {
       clearTimeout(searchTimer);
-      dirMenu = null;
       // A diff can be opened from outside the browser, and is then not where it was left.
       if (!diff) memory.tab = nextTab;
       if (nextTab === 'changes') {
@@ -253,8 +242,7 @@
       if (document.activeElement?.id === 'terminal-input') return;
       e.preventDefault();
       e.stopPropagation();
-      if (dirMenu !== null) dirMenu = null;
-      else if (full) onfull?.(false);
+      if (full) onfull?.(false);
       else if (diffFile) onroute({ tab: 'changes', dir: '', diff: '' });
       else onclose();
     });
@@ -263,19 +251,14 @@
       diffSeq++;
       filesSeq++;
       clearTimeout(searchTimer);
-      clearTimeout(copyTimer);
       stopEsc();
     };
   });
 </script>
 
 <div class="file-preview drawer" class:vkb-shown={vkbOpen} role="dialog" aria-label={diffFile ? baseName(diffFile.path) : 'Project files and git changes'} tabindex="-1">
-  {#if tab === 'changes' && diffFile}
-    <header class:hidden={diffHeaderHidden}>
-      <span class="file-name" title={diffFile.path}>{baseName(diffFile.path)}</span>
-      <span class="file-size">{diffCommitted ? 'diff · committed' : 'diff'}</span>
-    </header>
-    <div class="file-body diff-body" onscroll={(e) => { diffHeaderHidden = e.currentTarget.scrollTop > 8; }}>
+  {#if openDiff}
+    <div class="file-body diff-body">
       {#if diffLoading}<p class="drawer-empty">Loading diff…</p>
       {:else if !diffText}<p class="drawer-empty">No textual diff available.</p>
       {:else}
@@ -283,44 +266,6 @@
         {#if diffTruncated}<p class="drawer-empty">Diff truncated at 512 KB.</p>{/if}
       {/if}
     </div>
-    <footer>
-      <div class="file-actions">
-        <button type="button" class="icon-btn" aria-label="Changes list" title="Changes list (Esc)" onclick={() => { onroute({ tab: 'changes', dir: '', diff: '' }); }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
-        </button>
-        {#if diffFile.previewable}
-          <button type="button" class="icon-btn" aria-label="Edit" title="Edit" onclick={() => { if (diffFile) onopenfile(diffFile.abs, false); }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
-          </button>
-          {#if PREVIEW_DOC_EXT.test(diffFile.path)}
-            <button type="button" class="icon-btn" aria-label="Preview" title="Preview" onclick={() => { if (diffFile) onopenfile(diffFile.abs, true); }}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-            </button>
-          {/if}
-        {/if}
-        {#if diffText}
-          <button type="button" class="icon-btn" aria-label="Copy diff" title={copied === 'diff' ? 'Copied' : 'Copy diff'} onclick={() => { void copy('diff', diffText); }}>
-            {#if copied === 'diff'}
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-            {:else}
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            {/if}
-          </button>
-        {/if}
-        <button type="button" class="icon-btn" aria-label="Copy path" title={copied === 'path' ? 'Copied path' : 'Copy path'} onclick={() => { if (diffFile) void copy('path', diffFile.abs || diffFile.path); }}>
-          {#if copied === 'path'}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-          {:else}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-          {/if}
-        </button>
-        <button type="button" class="icon-btn" aria-label="Refresh" title="Refresh diff" onclick={refresh}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-        </button>
-      </div>
-      {#if onfull}<PanelExpand {full} {onfull} />{/if}
-      <button type="button" class="icon-btn file-close" aria-label="Close" title="Close" onclick={onclose}><CloseIcon /></button>
-    </footer>
   {:else}
     {#if tab === 'changes'}
       <div class="file-body drawer-list" bind:this={listEl} onscroll={keepScroll}>
@@ -369,46 +314,43 @@
           {/if}
         </div>
       </div>
-      <DirPath root={rootName || 'Project'} dir={route.dir} bind:menu={dirMenu} load={listDir} ongo={goTo} onopen={(path) => { openFile(path, readFirst(path)); }} />
-      <div class="search-bar">
+      {#if !isOutside(route.dir)}<div class="search-bar">
         <input
           type="search"
           placeholder="Search files…"
           value={search}
           oninput={(e) => { onSearchInput(e.currentTarget.value); }}
         />
-      </div>
+      </div>{/if}
     {/if}
-
-    <footer class="drawer-footer">
-      <div class="drawer-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'changes'} class:active={tab === 'changes'} onclick={() => { switchTab('changes'); }}>
-          Changes{#if gitFiles.length > 0}<span class="badge">{gitFiles.length}</span>{/if}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'files'} class:active={tab === 'files'} onclick={() => { switchTab('files'); }}>
-          Files
-        </button>
-      </div>
-      {#if branch && tab === 'changes'}<span class="drawer-branch" title={branch}>{branch}</span>{/if}
-      <button type="button" class="icon-btn drawer-icon" aria-label="Refresh" onclick={refresh}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-      </button>
-      {#if onfull}<PanelExpand {full} {onfull} />{/if}
-      <button type="button" class="icon-btn file-close drawer-icon" aria-label="Close" onclick={onclose}><CloseIcon /></button>
-    </footer>
   {/if}
+  <PanelBar {tab} ontab={switchTab} {changes} {full} {onfull} {onclose}>
+    {#snippet path()}
+      {#if openDiff}
+        <FilePath path={openDiff.abs} title={openDiff.path} {cwd} {url} {pane} note={diffCommitted ? 'diff · committed' : 'diff'} onbrowse={browse} onopen={(path) => { openFile(path, readFirst(path)); }} onrefresh={refresh} />
+      {:else}
+        <FilePath folder={{ root: isOutside(dir) ? '/' : rootName || baseName(cwd) || 'Project', dir }} {cwd} {url} {pane} note={tab === 'changes' ? branch : ''} onbrowse={browse} onopen={(path) => { openFile(path, readFirst(path)); }} onrefresh={refresh} />
+      {/if}
+    {/snippet}
+    {#snippet actions()}
+      {#if openDiff}
+        {#if openDiff.previewable}
+          <button type="button" class="icon-btn" aria-label="Edit" title="Edit" onclick={() => { onopenfile(openDiff.abs, false); }}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </button>
+          {#if PREVIEW_DOC_EXT.test(openDiff.path)}
+            <button type="button" class="icon-btn" aria-label="Preview" title="Preview" onclick={() => { onopenfile(openDiff.abs, true); }}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          {/if}
+        {/if}
+        <CopyButton label="Copy path" icon="path" text={() => openDiff.abs || openDiff.path} />
+      {/if}
+    {/snippet}
+  </PanelBar>
 </div>
 
 <style>
-  .drawer-footer { align-items: center; gap: 8px; }
-  .drawer-tabs { display: flex; gap: 4px; }
-  .drawer-tabs button { min-height: 28px; padding: 0 10px; border-radius: var(--r-control); background: var(--surface); box-shadow:var(--raised); color: var(--dim); font-family: var(--mono); font-weight: 600; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1; display: inline-flex; align-items: center; gap: 5px; }
-  .drawer-tabs button.active { background: var(--accent-bg); color: var(--fg); }
-  .badge { padding: 1px 5px; border-radius: var(--r-panel); background: var(--accent-solid); color: var(--on-solid); font-size: calc(10px * var(--ui-scale, 1)); }
-  .drawer-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: calc(11px * var(--ui-scale, 1)); }
-  .drawer-icon { margin-left: auto; }
-  .drawer-branch + .drawer-icon,
-  .drawer-icon ~ .drawer-icon { margin-left: 0; }
   .drawer-list { flex-direction: column; padding: calc(var(--st) + 6px) 0 6px; }
   .drawer-items { margin-top: auto; display: flex; flex-direction: column; width: 100%; }
   .drawer-empty { margin: 0; padding: 20px 14px; color: var(--dim); font-size: calc(12px * var(--ui-scale, 1)); }
@@ -428,11 +370,11 @@
   .st-R, .st-U { color: var(--work); }
   .dir-ic { flex: none; width: 14px; color: var(--work); }
   .file-ic { flex: none; width: 14px; color: var(--dim); text-align: center; }
-  .search-bar { flex: none; padding: 0 10px 8px; }
+  .search-bar { flex: none; padding: 6px 8px; }
   .search-bar input { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: var(--r-control); border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: max(16px, calc(16px * var(--ui-scale, 1))); line-height: 1.3; outline: none; }
   .search-bar input:focus { border-color: var(--work); }
   .diff-body { display: block; overflow-x: hidden; overflow-y: auto; }
-  .diff-pre { margin: 0; padding: calc(var(--st) + 36px) 0 12px; font-family: var(--mono); font-size: var(--editor-font-size, 12px); line-height: var(--editor-line-height, 1.5); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .diff-pre { margin: 0; padding: calc(var(--st) + 8px) 0 12px; font-family: var(--mono); font-size: var(--editor-font-size, 12px); line-height: var(--editor-line-height, 1.5); white-space: pre-wrap; overflow-wrap: anywhere; }
   .run { display: block; content-visibility: auto; contain-intrinsic-size: auto 1800px; }
   .dl { display: block; padding: 0 12px; }
   .dl.add { background: oklch(from var(--added-bg) l c h / 0.45); color: var(--added-fg); }
@@ -444,7 +386,6 @@
     .drawer-row { min-height: calc(44px * var(--ui-scale, 1)); }
     .drawer-row > .row-main { align-self: stretch; }
     .row-path { white-space: normal; overflow-wrap: anywhere; }
-    .drawer-tabs button { min-height: 44px; padding: 0 14px; }
     .search-bar input { min-height: 44px; }
     .row-act { align-self: stretch; min-width: 44px; margin: 4px 8px 4px 0; padding: 0 12px; }
   }

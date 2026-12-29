@@ -87,14 +87,17 @@ test('dictated words are sent though the file browser lies over the terminal', a
   const getUserMedia = (): Promise<object> => Promise.resolve({ getTracks: () => [] });
   Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
   Object.assign(globalThis, { AudioContext: Microphone });
-  page = new Page({ hosts: { mac: [session('%1')] }, path: '/t/mac/1?drawer=files', feeds: true });
+  page = new Page({ hosts: { mac: [session('%1')] }, path: '/t/mac/1', feeds: true });
   mac = page.hosts['mac']!;
   mac.answers['/api/capabilities'] = () => ({ voice: true });
   mac.answers['/api/transcribe/start'] = () => ({ stream_id: 's' });
   mac.answers['/api/transcribe/finish'] = () => ({ text: 'dictated words' });
-  await until('the file browser and the keyboard', () => page.find('.side-panel') && page.key('a'));
+  await until('the keyboard', () => page.key('a'));
   openComposer();
   await until('the microphone', () => page.find('.voice-composer')?.textContent.includes('Live'));
+  history.pushState(null, '', '/t/mac/1?drawer=files');
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await until('the file browser', () => page.find('.side-panel'));
   await page.click('Done');
   await until(
     'the words',

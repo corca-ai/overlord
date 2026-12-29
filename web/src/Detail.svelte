@@ -16,6 +16,7 @@
   import { typeWithoutAlt } from './field-typing';
   import { KnownFiles, ScreenLinks } from './file-links.svelte.ts';
   import { FilePanel } from './file-panel.svelte.ts';
+  import { growFile, shrinkFile } from './grow';
   import HeadlessNote from './HeadlessNote.svelte';
   import Preview from './Preview.svelte';
   import FileDrawer from './FileDrawer.svelte';
@@ -26,8 +27,8 @@
   import { attachRightSplitHandle, DEFAULT_RIGHT_PCT, loadRightPct, saveRightPct } from './split-pane';
   import { hasOpenModal, isCoarsePointer, prefersReducedMotion } from './dom-guards';
   export interface VkbHandler { send: (value: string) => void; text: (value: string, ime?: boolean) => void; key: (k: string) => unknown; compose: (text: string) => void; copy: () => void; paste: () => void; files: () => void; focus: () => void }
-  interface Props { rotationOffset?:number|undefined; connectionNotice: string; preview: boolean; parked?: boolean; sliding: boolean; slideOffset: number; slideDragging: boolean; onswipe: (offset:number,width:number,dragging:boolean) => void; onarrived: () => void; entryDirection: -1 | 0 | 1; canPrevious: boolean; canNext: boolean; url: string; host: string; pane: string; session: Session | null; online: boolean; wide: boolean; onback: () => void; onnavigate: (direction: -1 | 1) => void; registerClose: (key: string, close: (keepSize?: boolean) => void) => () => void; vkbOpen?: boolean; vkbControl?: boolean; onvkbcontrol?: (next: boolean) => void; onvkbopen?: () => void; onvkbflush?: () => void; registerVkb?: (key: string, handler: VkbHandler) => () => void; termFontSize?: number; termLineHeight?: number; routeFile?: FileRoute | null; routeDrawer?: DrawerRoute | null; onfilechange?: (file: FileRoute | null, replace?: boolean) => void; ondrawerchange?: (drawer: DrawerRoute | null, replace?: boolean) => void }
-  let { rotationOffset, connectionNotice, preview, parked = false, sliding, slideOffset, slideDragging, onswipe, onarrived, entryDirection, canPrevious, canNext, url, host, pane, session, online, wide, onback, onnavigate, registerClose, vkbOpen = false, vkbControl = false, onvkbcontrol, onvkbopen, onvkbflush, registerVkb, termFontSize = 12, termLineHeight = 1, routeFile = null, routeDrawer = null, onfilechange, ondrawerchange }: Props = $props();
+  interface Props { rotationOffset?:number|undefined; connectionNotice: string; preview: boolean; parked?: boolean; sliding: boolean; slideOffset: number; slideDragging: boolean; onswipe: (offset:number,width:number,dragging:boolean) => void; onarrived: () => void; entryDirection: -1 | 0 | 1; canPrevious: boolean; canNext: boolean; url: string; host: string; pane: string; session: Session | null; online: boolean; wide: boolean; onback: () => void; onnavigate: (direction: -1 | 1) => void; registerClose: (key: string, close: (keepSize?: boolean) => void) => () => void; /** A document that is only read has taken the terminal's place. */ onreading?: (reading: boolean) => void; vkbOpen?: boolean; vkbControl?: boolean; onvkbcontrol?: (next: boolean) => void; onvkbopen?: () => void; onvkbflush?: () => void; registerVkb?: (key: string, handler: VkbHandler) => () => void; termFontSize?: number; termLineHeight?: number; routeFile?: FileRoute | null; routeDrawer?: DrawerRoute | null; onfilechange?: (file: FileRoute | null, replace?: boolean) => void; ondrawerchange?: (drawer: DrawerRoute | null, replace?: boolean) => void }
+  let { rotationOffset, connectionNotice, preview, parked = false, sliding, slideOffset, slideDragging, onswipe, onarrived, entryDirection, canPrevious, canNext, url, host, pane, session, online, wide, onback, onnavigate, registerClose, vkbOpen = false, vkbControl = false, onvkbcontrol, onvkbopen, onvkbflush, onreading, registerVkb, termFontSize = 12, termLineHeight = 1, routeFile = null, routeDrawer = null, onfilechange, ondrawerchange }: Props = $props();
   // Fit the active real PTY to the available surface using native font metrics and adaptive columns.
   let showContext = $state(true), dragX = $state(0), swiping = $state(false);
   const faceOffset=$derived(rotationOffset??(sliding?slideOffset:dragX));
@@ -214,6 +215,18 @@
   $effect(() => { const size = termFontSize, line = termLineHeight; if (!view) return; if (parked) { needsLayout = true; return; } view.setTypography(size, line); paint(); clearTimeout(sizeTimer); sizeTimer = setTimeout(applyViewport, 100); });
   $effect(() => { if (!remote) controller?.cancel(); });
   $effect(() => { if (online || status === 'live') keyboard?.flush(); });
+  function openFromChip(path: string, chip?: HTMLElement): void {
+    void panel.openRecentFile(path, (change) => { growFile(page, chip, change); });
+  }
+  // Each change comes a moment later, when the reader may have closed it or gone on.
+  function closeFile(): void {
+    const path = panel.shown?.path;
+    shrinkFile(page, path ?? '', () => { if (panel.shown?.path === path) panel.close(); });
+  }
+  function closeDrawer(): void {
+    const route = routeDrawer;
+    shrinkFile(page, route?.diff ?? '', () => { if (route && routeDrawer === route) ondrawerchange?.(null); });
+  }
   function openFiles(): void {
     onvkbflush?.(); if (panel.shown && !panel.shown.path) panel.close(false); ondrawerchange?.(resumeRoute(url, pane));
   }
@@ -226,6 +239,14 @@
   $effect(() => { if (!routeDrawer) untrack(() => { panel.forget(); }); });
   $effect(() => {
     if (!parked && !preview && panel.editing && virtualKeyboard) onvkbopen?.();
+  });
+  // On its way, a file is taken to be read only if it was asked for that way: the keyboard must not come and go.
+  const readsFile = $derived(panel.shown !== null && !panel.editing && (panel.shown.status !== 'loading' || panel.preview === true));
+  const reading = $derived(!parked && !preview && (!wide || panelFull) && (readsFile || (!panel.shown && routeDrawer !== null)));
+  $effect(() => {
+    if (!reading) return;
+    onreading?.(true);
+    return () => { onreading?.(false); };
   });
   $effect(() => { void painted; const live = remote; untrack(copier.refresh); links.repainted(live); });
   // Draw composing text at the terminal caret when focused and a caret is visible.
@@ -458,7 +479,7 @@
   {/if}
   </div>
   {#if session && !preview}
-    <RecentLinksRail {parked} links={session.recentLinks} scopeKey={`${host}|${session.cwd || pane}`} aboveVkb={vkbOpen} onfiles={openFiles} onopenfile={(path) => { void panel.openRecentFile(path); }} oninserttext={(text) => { onvkbflush?.(); keyboard?.text(text); textarea?.focus({ preventScroll: true }); }} />
+    <RecentLinksRail {parked} links={session.recentLinks} scopeKey={`${host}|${session.cwd || pane}`} aboveVkb={vkbOpen} onfiles={openFiles} onopenfile={openFromChip} oninserttext={(text) => { onvkbflush?.(); keyboard?.text(text); textarea?.focus({ preventScroll: true }); }} />
   {/if}
   {#if !virtualKeyboard}
     <DetailToolbar {enabled} {preview} copyMode={snapshot?.mode === 'copy-mode'} live={status === 'live'} {control} {textarea} shifted={() => keyboard?.shifted() ?? false} {onback} onfollow={() => { controller?.follow(); }} ontext={() => { void panel.showScreenText(); }} onpaste={() => { void pasteClipboard(); }} ontogglecontrol={() => { control = !control; }} onkey={(k) => keyboard?.key(k) ?? Promise.resolve(false)} {onvkbflush} />
@@ -468,8 +489,8 @@
   {#if sidePanelOpen}<button type="button" class="right-split-handle" aria-label="Resize side panel" title="Drag to resize, double-click to reset" use:bindRightSplit ondblclick={resetRightSplit}></button>{/if}
   {#if hasSideContent}
     <aside data-theme="app" class="side-panel" class:overlay={!wide} class:full={panelFull && sidePanelOpen} style:--right-w={wide ? `${rightPct}%` : undefined}>
-      {#if routeDrawer && !preview && !panel.shown}<FileDrawer full={panelFull} onfull={wide ? setPanelFull : undefined} {url} {pane} route={routeDrawer} {vkbOpen} onroute={(next, replace) => { ondrawerchange?.(next, replace); }} onopenfile={panel.openProjectFile} onclose={() => { ondrawerchange?.(null); }} />{/if}
-      {#if panel.shown}<Preview full={panelFull} onfull={wide ? setPanelFull : undefined} shown={panel.shown} hostUrl={url} {pane} cwd={session?.cwd ?? ''} active={!parked && !preview} {vkbOpen} initialPreview={panel.preview} onclose={() => { panel.close(); }} onsave={panel.save} onreload={panel.reload} onopenfile={panel.openProjectFile} oneditor={(h) => { panel.editor = h; }} oneditmode={(active) => { panel.editing = active; }} onpreviewchange={panel.previewChanged} {onvkbopen} onrefocus={() => { textarea?.focus({ preventScroll: true }); }} />{/if}
+      {#if routeDrawer && !preview && !panel.shown}<FileDrawer full={panelFull} onfull={wide ? setPanelFull : undefined} {url} {pane} cwd={session?.cwd ?? ''} route={routeDrawer} {vkbOpen} onroute={(next, replace) => { ondrawerchange?.(next, replace); }} onopenfile={panel.openProjectFile} onclose={closeDrawer} />{/if}
+      {#if panel.shown}<Preview full={panelFull} onfull={wide ? setPanelFull : undefined} shown={panel.shown} hostUrl={url} {pane} cwd={session?.cwd ?? ''} active={!parked && !preview} {vkbOpen} initialPreview={panel.preview} onclose={closeFile} onbrowse={panel.browse} onsave={panel.save} onreload={panel.reload} onopenfile={panel.openProjectFile} oneditor={(h) => { panel.editor = h; }} oneditmode={(active) => { panel.editing = active; }} onpreviewchange={panel.previewChanged} {onvkbopen} onrefocus={() => { textarea?.focus({ preventScroll: true }); }} />{/if}
     </aside>
   {/if}
   </div>

@@ -260,9 +260,12 @@ test('nothing is typed into a terminal that lies under the file browser of a pho
   await until('the keyboard', () => page.key('a'));
   history.pushState({ detail: true }, '', '/t/mac/1?drawer=files');
   dispatchEvent(new PopStateEvent('popstate'));
-  await until('the file browser', () => page.find('.side-panel'));
+  await until('the file browser alone', () => page.find('.side-panel') && !page.key('a'));
+  const search = (await until('the search', () => page.find('.search-bar input'))) as HTMLInputElement;
+  search.focus();
   await page.tap('z', 'Enter');
   await pause(50);
+  assert.equal(search.value, 'z');
   assert.equal(mac.typed('%1'), '');
 });
 
