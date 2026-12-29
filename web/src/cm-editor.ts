@@ -36,7 +36,7 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
-import { EditorState, type Extension } from '@codemirror/state';
+import { EditorState, type Extension, type StateEffect } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -54,6 +54,8 @@ import {
 import { tags as t } from '@lezer/highlight';
 import { loadLanguage } from './cm-languages';
 
+export type Place = StateEffect<unknown>;
+
 export interface EditorOptions {
   parent: HTMLElement;
   doc: string;
@@ -61,6 +63,8 @@ export interface EditorOptions {
   wrap: boolean;
   touch: boolean;
   line?: number;
+  /** Where another editor of the same text was, rather than `line`. */
+  place?: Place | undefined;
   readOnly?: boolean;
   onChange: (doc: string) => void;
   onSave: () => void;
@@ -76,6 +80,8 @@ export interface EditorHandle {
   getValue: () => string;
   setValue: (doc: string) => void;
   goTo: (line: number) => void;
+  /** What it is scrolled to. */
+  place: () => Place;
   focus: () => void;
   destroy: () => void;
 }
@@ -406,8 +412,9 @@ class CodeEditorController {
     this.view = new EditorView({
       state: EditorState.create({ doc: opts.doc, extensions }),
       parent: opts.parent,
+      ...(opts.place && { scrollTo: opts.place }),
     });
-    if (opts.line) scrollToTargetLine(this.view, opts.line);
+    if (opts.line && !opts.place) scrollToTargetLine(this.view, opts.line);
   }
 
   private replaceRange(from: number, to: number, value: string): void {
@@ -490,6 +497,7 @@ class CodeEditorController {
       goTo: (line) => {
         scrollToTargetLine(this.view, line);
       },
+      place: () => this.view.scrollSnapshot(),
       focus: () => {
         this.view.focus();
       },

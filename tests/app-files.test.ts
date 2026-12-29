@@ -580,6 +580,30 @@ test('on a phone the keyboard is away while a document is read', async () => {
   await until('the keyboard of the terminal', keyboard);
 });
 
+test('on a tablet a file that fills the window is read without the keyboard, until it is edited', async () => {
+  page = new Page({ hosts: { mac: [session('%1', { cwd: '/repo' })] }, path: '/t/mac/1', tablet: true });
+  mac = page.hosts['mac']!;
+  mac.answers['/api/file'] = (_, query) =>
+    query.has('meta')
+      ? { exists: true, path: '/repo/tablet.rs', size: 5, kind: 'text', mime: 'text/plain', previewable: true }
+      : new Response('// rs', { headers: { ETag: '"1"' } });
+  mac.sessions = [session('%1', { cwd: '/repo', recent_links: [{ kind: 'file', target: '/repo/tablet.rs' }] })];
+  const keyboard = (): boolean => page.find('.vkb-dock') !== null;
+  await until('the keyboard', keyboard);
+  (await until('the chip', () => page.find('.recent-link-chip'))).click();
+  await until('the file', () => page.find('.cm-content')?.getAttribute('contenteditable') === 'false');
+  assert.ok(keyboard());
+  await page.tap('z');
+  await until('the key in the terminal', () => mac.typed('%1') === 'z');
+  await page.click('Full screen');
+  await until('no keyboard', () => !keyboard());
+  await page.click('Edit');
+  await until('the keyboard to write with', keyboard);
+  await until('the editor', () => page.find('.cm-content')?.getAttribute('contenteditable') === 'true');
+  await page.click('Read');
+  await until('reading again', () => !keyboard());
+});
+
 test('beside a terminal, a document leaves its keyboard alone', async () => {
   page = new Page({ hosts: { mac: [session('%1', { cwd: '/repo' })] }, path: '/t/mac/1', tablet: true });
   mac = page.hosts['mac']!;
