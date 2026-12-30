@@ -1,4 +1,4 @@
-import type { Held, Peer, Session } from './protocol';
+import type { Peer, Session } from './protocol';
 /** What the list is divided by. The sessions are the same either way. */
 export type Grouping = 'machine' | 'project';
 function paneOrder(a: Session, b: Session): number {
@@ -57,8 +57,6 @@ export interface TreeGroup<T> {
   /** The machine this group is, or nothing if it is a project. */
   host: Peer | null;
   hasLive: boolean;
-  /** Messages kept here for agents that have ended. */
-  held: number;
   sessions: { name: string; windows: { index: string; name: string; children: T[] }[] }[];
 }
 
@@ -98,7 +96,7 @@ export function groupMachines<T extends { h: Peer; s: Session; live: boolean }>(
               }),
           }))
       : [];
-    return { key: host.name, title: host.name, host, hasLive: liveHosts.has(host.name), held: 0, sessions };
+    return { key: host.name, title: host.name, host, hasLive: liveHosts.has(host.name), sessions };
   });
 }
 
@@ -106,19 +104,14 @@ export function groupMachines<T extends { h: Peer; s: Session; live: boolean }>(
 export function groupProjects<T extends { h: Peer; s: Session; live: boolean }>(
   peers: readonly Peer[],
   rows: readonly T[],
-  held: readonly Held[] = [],
 ): TreeGroup<T>[] {
   const projects = new Map<string, T[]>();
   for (const row of treeOrder(rows, peers, 'project')) getOrCreate(projects, row.s.project, () => [] as T[]).push(row);
-  // Such an agent may have been the last of its project.
-  for (const { project } of held) getOrCreate(projects, project, () => [] as T[]);
-  const inOrder = [...projects].sort(([a], [b]) => projectOrder(a, b));
-  return inOrder.map(([project, children]) => ({
+  return [...projects].map(([project, children]) => ({
     key: `project:${project}`,
     title: project || 'No project',
     host: null,
     hasLive: children.some((row) => row.live),
-    held: held.reduce((sum, h) => sum + (h.project === project ? h.count : 0), 0),
     sessions: [{ name: '', windows: [{ index: '', name: '', children }] }],
   }));
 }

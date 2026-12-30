@@ -14,7 +14,7 @@ use crate::tmux::fake;
 
 const PEER: &str = "https://mac.tail.ts.net:7377";
 
-pub(super) const TRUSTED: [(&str, &str); 2] = [("Host", "localhost:7377"), ("X-Overlord", "1")];
+const TRUSTED: [(&str, &str); 2] = [("Host", "localhost:7377"), ("X-Overlord", "1")];
 
 pub(super) struct Daemon(pub(super) Http);
 
@@ -46,7 +46,7 @@ impl Answer {
     }
 }
 
-pub(super) fn request(method: Method, path: &str, headers: &[(&str, &str)], body: &'static str) -> Request {
+fn request(method: Method, path: &str, headers: &[(&str, &str)], body: &'static str) -> Request {
     // Not a loopback address: who owns the other end of one is looked up on Linux.
     let mut test = TestRequest::new()
         .with_method(method)
@@ -61,17 +61,15 @@ pub(super) fn request(method: Method, path: &str, headers: &[(&str, &str)], body
 
 impl Daemon {
     pub(super) fn new() -> Self {
-        Self::called("mac", "127.0.0.1:7377", vec![("mac".into(), PEER.into())], &[])
+        Self::called("mac", "127.0.0.1:7377", vec![("mac".into(), PEER.into())])
     }
 
-    /// One of several hosts, some of which cannot dial.
-    pub(super) fn called(name: &str, listen: &str, peers: Vec<(String, String)>, one_way: &[&str]) -> Self {
+    pub(super) fn called(name: &str, listen: &str, peers: Vec<(String, String)>) -> Self {
         fake::install(fake::Backend::Model(Box::new(fake::Fake::new())));
         let cfg = Config {
             listen: listen.into(),
             name: name.into(),
             peers,
-            one_way: one_way.iter().map(|host| host.to_string()).collect(),
         };
         Self(Http::new(
             cfg,
@@ -84,7 +82,7 @@ impl Daemon {
         self.0.handle(req);
     }
 
-    pub(super) fn ask(&self, mut req: Request) -> Answer {
+    fn ask(&self, mut req: Request) -> Answer {
         let (origin, refusal) = self.0.admit(&req);
         let resp = self.0.answer(&mut req, origin.as_deref(), refusal);
         Answer {

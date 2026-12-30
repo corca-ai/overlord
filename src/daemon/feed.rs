@@ -33,14 +33,6 @@ const DEFAULT_EVERY: u64 = 5000;
 const CLOSELY: Duration = Duration::from_secs(10);
 const MAX_VIEWERS: usize = 32;
 
-/// What a dashboard is told of this host.
-#[derive(PartialEq, Serialize)]
-struct Listing {
-    sessions: Vec<Value>,
-    /// Messages kept for agents that have ended.
-    held: Vec<Value>,
-}
-
 /// What a dashboard says of itself, as it opens its stream and as it renews it.
 pub(super) struct Asked {
     viewer: String,
@@ -76,7 +68,7 @@ struct Viewer {
     renewed: Instant,
     looked: Instant,
     due: Instant,
-    sent: Option<Arc<Listing>>,
+    sent: Option<Arc<[Value]>>,
 }
 
 #[derive(Default)]
@@ -222,27 +214,26 @@ impl Feed {
         }
     }
 
-    fn publish(&self, host: &str, listing: &Arc<Listing>, now: Instant) {
+    fn publish(&self, host: &str, sessions: &Arc<[Value]>, now: Instant) {
         #[derive(Serialize)]
         struct List<'a> {
             host: &'a str,
-            #[serde(flatten)]
-            listing: &'a Listing,
+            sessions: &'a [Value],
         }
         lock(&self.viewers).retain_mut(|v| {
             if v.due > now {
                 return true;
             }
             v.looked = now;
-            if v.sent.as_ref() == Some(listing) {
+            if v.sent.as_ref() == Some(sessions) {
                 v.due = now + v.every.max(QUIET);
                 return true;
             }
             // One change often brings another, such as the mark of an answer nobody has seen.
             v.due = now + v.every;
-            v.sent = Some(Arc::clone(listing));
+            v.sent = Some(Arc::clone(sessions));
             // A repeated list costs next to nothing: the stream is packed as a whole.
-            let list = List { host, listing };
+            let list = List { host, sessions };
             v.out.event("sessions", &list).is_ok()
         });
     }
@@ -258,12 +249,9 @@ impl Http {
         crate::quota::touch();
         // What was found a moment ago may be from before the change.
         self.invalidate_scan();
-        let listing = Arc::new(Listing {
-            sessions: self.local_session_values(),
-            held: self.inboxes.held(),
-        });
+        let sessions = self.local_session_values().into();
         lock(&self.feed.watch).set(self.watched_files());
-        self.feed.publish(&self.cfg.name, &listing, Instant::now());
+        self.feed.publish(&self.cfg.name, &sessions, Instant::now());
     }
 
     pub(super) fn api_sessions_keep(&self, url: &str) -> Resp {
@@ -310,11 +298,6 @@ mod tests {
         events
     }
 
-    fn listing(sessions: Vec<Value>) -> Arc<Listing> {
-        let held = Vec::new();
-        Arc::new(Listing { sessions, held })
-    }
-
     fn next(events: &Receiver<String>) -> Option<String> {
         events.recv_timeout(Duration::from_millis(300)).ok()
     }
@@ -325,7 +308,7 @@ mod tests {
         let events = join(&feed, "&every=5000&active=1");
         assert!(feed.wait(), "a person looks");
         let start = Instant::now();
-        let list = |state: &str| listing(vec![json!({"pane": "%0", "state": state})]);
+        let list = |state: &str| -> Arc<[Value]> { [json!({"pane": "%0", "state": state})].into() };
         feed.publish("mac", &list("working"), start);
         assert!(next(&events).unwrap().contains(r#""state":"working""#));
         feed.publish("mac", &list("working"), start + Duration::from_secs(5));
@@ -353,11 +336,11 @@ mod tests {
         let events = join(&feed, "&every=15000");
         assert!(!feed.wait(), "nobody is at it");
         let now = Instant::now();
-        feed.publish("mac", &listing(Vec::new()), now);
+        feed.publish("mac", &[].into(), now);
         next(&events).unwrap();
         assert!(feed.renew(&asked("&every=5000&active=1"), now));
         assert!(feed.wait());
-        feed.publish("mac", &listing(vec![json!({"pane": "%1"})]), Instant::now());
+        feed.publish("mac", &[json!({"pane": "%1"})].into(), Instant::now());
         assert!(next(&events).is_some());
     }
 
@@ -369,7 +352,7 @@ mod tests {
         let _events = join(&feed, "&every=5000");
         feed.wait();
         let start = Instant::now();
-        feed.publish("mac", &listing(Vec::new()), start);
+        feed.publish("mac", &[].into(), start);
         std::fs::write(&file, "idle").unwrap();
         feed.wait();
         let took = start.elapsed();

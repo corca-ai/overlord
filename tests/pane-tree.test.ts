@@ -258,23 +258,20 @@ test('in a sidebar too narrow for a drawing the pane under the pointer is the ta
   assert.equal(drop('%1', 'a:0', 215), 'after %3');
 });
 
-test('messages held for an ended agent show under its project, even if it was the last one there', () => {
-  const held = [
-    { project: 'shop', count: 2 },
-    { project: '', count: 1 },
-    { project: 'shop', count: 1 },
-  ];
-  const groups = groupProjects([], [], held).map((g) => [g.title, g.held]);
-  assert.deepEqual(groups, [
-    ['shop', 3],
-    ['No project', 1],
-  ]);
+test('projects stand in the order of their names, and what has none comes last', () => {
   const h = { name: 'host-a', url: '' };
   const agent = { target: 'a:0.0', agent: 'codex', cwd: '/', state: 'idle' };
   const at = (project: string) => {
     const { sessions } = parseSessions({ sessions: [{ ...agent, pane: `%${project}`, project }] });
     return { h, live: true, s: sessions[0]! };
   };
-  const order = groupProjects([h], [at('zoo'), at('')], held).map((g) => g.title);
-  assert.deepEqual(order, ['shop', 'zoo', 'No project'], 'in its place among those with agents');
+  const groups = groupProjects([h], ['zoo', '', 'shop', 'zoo'].map(at));
+  assert.deepEqual(
+    groups.map((g) => [g.title, g.sessions[0]!.windows[0]!.children.length]),
+    [
+      ['shop', 1],
+      ['zoo', 2],
+      ['No project', 1],
+    ],
+  );
 });

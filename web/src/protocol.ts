@@ -64,21 +64,10 @@ export interface Session {
   /** What its agent is called on its host, and the project it was put to. */
   name: string;
   project: string;
-  /** Another pane of that host has the same name. */
-  nameDuplicate: boolean;
   labelProblem: string;
-  /** Messages of other agents it has not read, and whether it waits for some. */
-  unread: number;
-  waiting: boolean;
-}
-/** Messages kept for an agent that has ended, until its conversation goes on. */
-export interface Held {
-  project: string;
-  count: number;
 }
 export interface Sessions {
   sessions: Session[];
-  held: Held[];
 }
 export interface TailPeer {
   online: boolean | null;
@@ -231,16 +220,11 @@ function parseState(r: Record<string, unknown>): Pick<Session, 'state' | 'state_
     unseen: r['unseen'] === true,
   };
 }
-function parseLabel(
-  r: Record<string, unknown>,
-): Pick<Session, 'name' | 'project' | 'nameDuplicate' | 'labelProblem' | 'unread' | 'waiting'> {
+function parseLabel(r: Record<string, unknown>): Pick<Session, 'name' | 'project' | 'labelProblem'> {
   return {
     name: optionalText(r['name']),
     project: optionalText(r['project']),
-    nameDuplicate: field(r, 'name_duplicate', 'nameDuplicate') === true,
     labelProblem: optionalText(field(r, 'label_problem', 'labelProblem')),
-    unread: r['unread'] == null ? 0 : number(r['unread']),
-    waiting: r['waiting'] === true,
   };
 }
 function parseSession(item: unknown): Session {
@@ -273,12 +257,7 @@ function parseSession(item: unknown): Session {
   };
 }
 export function parseSessions(v: unknown): Sessions {
-  const r = record(v);
-  const held = array(r['held'] ?? []).map((item) => {
-    const h = record(item);
-    return { project: optionalText(h['project']), count: number(h['count']) };
-  });
-  return { sessions: array(r['sessions']).map(parseSession), held };
+  return { sessions: array(record(v)['sessions']).map(parseSession) };
 }
 export function parsePeers(v: unknown): Peer[] {
   const r = record(v);
@@ -317,8 +296,6 @@ export function isTransientError(e: unknown): boolean {
 /** The host has forgotten the viewer that asked, which the screen notices a little later. */
 export const isViewerLost = (e: unknown): boolean => e instanceof ApiError && e.status === 409;
 /** It stopped for its user. */
-/** Its messages lie there: it is idle, and nothing will make it look. */
-export const missesMail = (s: Session): boolean => s.unread > 0 && s.state === 'idle' && !s.waiting;
 export const needsUser = (s: Session): boolean => s.state === 'needs_you' || s.pendingQuestions > 0;
 export async function responseJSON(r: Response): Promise<unknown> {
   if (r.ok) return (await r.json()) as unknown;

@@ -16,8 +16,6 @@ mod seen;
 mod subproc;
 mod tailnet;
 mod team_api;
-mod team_caller;
-mod team_link;
 mod uploads;
 mod voice;
 
@@ -37,14 +35,11 @@ use seen::{IdleSettle, load_seen};
 
 pub use scan::print_scan;
 pub(crate) use subproc::output_within;
-pub use team_link::one_way_hosts;
 
 pub struct Config {
     pub listen: String,
     pub name: String,
     pub peers: Vec<(String, String)>, // (name, base url)
-    /// Hosts that cannot dial the others.
-    pub one_way: Vec<String>,
 }
 
 impl Config {
@@ -78,9 +73,6 @@ struct Http {
     /// Dashboards that are told of session changes as they happen.
     feed: feed::Feed,
     quotas: crate::quota::Cache,
-    /// What agents wrote to those of this host.
-    inboxes: crate::team::Inboxes,
-    links: team_link::Links,
     tailnet_cache: Mutex<Option<(Instant, Value)>>,
     allowed_hosts: HashSet<String>,
     allowed_origins: HashSet<String>,
@@ -154,8 +146,6 @@ impl Http {
             prefix: Mutex::new(HashMap::new()),
             feed: feed::Feed::default(),
             quotas,
-            inboxes: crate::team::Inboxes::load(),
-            links: team_link::Links::default(),
             tailnet_cache: Mutex::new(None),
             allowed_hosts,
             allowed_origins,
@@ -197,19 +187,6 @@ fn spawn_feed(http: Arc<Http>) {
         }
     }) {
         eprintln!("overlord: feed: {e}");
-    }
-}
-
-/// Looks after unread messages; it sleeps while there are none and nobody's time to wait runs out.
-fn spawn_postman(http: Arc<Http>) {
-    let postman = std::thread::Builder::new().name("postman".into());
-    if let Err(e) = postman.spawn(move || {
-        loop {
-            http.inboxes.until_next_look();
-            http.follow_agents(&http.cached_scan());
-        }
-    }) {
-        eprintln!("overlord: postman: {e}");
     }
 }
 
@@ -266,7 +243,5 @@ pub fn run(cfg: Config) {
         Arc::new(move || push_http.local_session_values()),
     );
     spawn_feed(Arc::clone(&http));
-    spawn_postman(Arc::clone(&http));
-    team_link::start(&http);
     spawn_workers(Arc::new(server), http);
 }

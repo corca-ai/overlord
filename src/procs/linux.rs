@@ -34,11 +34,6 @@ pub fn start_secs(pid: i32) -> Option<u64> {
     Some(boot_secs()? + ticks.checked_div(per_sec)?)
 }
 
-pub fn parent(pid: i32) -> Option<i32> {
-    let stat = std::fs::read_to_string(proc_file(pid, "stat")).ok()?;
-    stat_fields(&stat).nth(1)?.parse().ok()
-}
-
 /// Children by scanning every process's parent pid, for kernels without `CONFIG_PROC_CHILDREN`.
 fn children_by_ppid(pid: i32) -> Vec<i32> {
     let parent = pid.to_string();
@@ -124,32 +119,6 @@ pub fn opened_besides(pid: i32, pred: impl Fn(&Path) -> bool) -> bool {
         .filter(|fd| besides(&fd.file_name()))
         .filter_map(|fd| link_path(&fd.path()))
         .any(|path| pred(&path))
-}
-
-/// Inodes of the sockets that listen on this port of 127.0.0.1.
-fn listeners(table: &str, port: u16) -> Vec<String> {
-    let address = format!("{:08X}:{port:04X}", u32::from_ne_bytes([127, 0, 0, 1]));
-    let inode = |line: &str| {
-        let fields: Vec<&str> = line.split_ascii_whitespace().collect();
-        let listens = fields.len() > 9 && fields[1] == address && fields[3] == "0A";
-        listens.then(|| format!("socket:[{}]", fields[9]))
-    };
-    table.lines().filter_map(inode).collect()
-}
-
-/// Whether the process listens on this port of 127.0.0.1.
-pub fn listens_on(pid: i32, port: u16) -> bool {
-    let table = std::fs::read_to_string(proc_file(pid, "net/tcp")).unwrap_or_default();
-    let sockets = listeners(&table, port);
-    let is_one = |link: PathBuf| link.to_str().is_some_and(|l| sockets.iter().any(|s| s == l));
-    !sockets.is_empty()
-        && std::fs::read_dir(proc_file(pid, "fd"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .take(16384)
-            .filter_map(|fd| std::fs::read_link(fd.path()).ok())
-            .any(is_one)
 }
 
 /// argv of a process, bounded like the kernel bounds a command line.

@@ -206,7 +206,7 @@
   {#if sideMode === 'full' || (grouping === 'project' && sideMode !== 'rail')}<div class="list-divider" aria-hidden="true"></div>{/if}
   <div id="list" bind:this={listEl}>
     <div id="rows">
-      <PaneTree {rows} peers={fleet.hosts} {knownHosts} {onlineHosts} now={fleet.now} {codexAccounts} selected={selected ? selected.host.name + selected.pane : ''} busy={fleet.moving} rail={sideMode === 'rail'} {grouping} held={fleet.hosts.flatMap((h) => fleet.sessions[h.name]?.held ?? [])}
+      <PaneTree {rows} peers={fleet.hosts} {knownHosts} {onlineHosts} now={fleet.now} {codexAccounts} selected={selected ? selected.host.name + selected.pane : ''} busy={fleet.moving} rail={sideMode === 'rail'} {grouping}
         onopen={(peer, pane) => { const host = fleet.byName(peer.name); if (host) pages.open(host, pane); }}
         onmove={(peer, source, target, mode) => fleet.move(peer, { source, target, mode })} oncreate={requestCreate}>
         {#snippet machineStats(peer)}

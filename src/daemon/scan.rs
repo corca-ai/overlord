@@ -21,8 +21,6 @@ pub(super) struct ScanCache {
     sessions: Arc<Vec<Session>>,
     /// They are from before tmux stopped to answer.
     outdated: bool,
-    #[cfg(test)]
-    pretended: Option<Arc<Vec<Session>>>,
 }
 
 fn git_branch(dir: &str) -> Option<String> {
@@ -227,7 +225,6 @@ fn label_sessions(sessions: &mut [Session]) {
     for s in sessions.iter_mut().filter(|s| s.pane.labelled) {
         s.label = crate::team::Label::of(&s.pane.id);
     }
-    crate::team::mark_duplicates(sessions.iter_mut().map(|s| &mut s.label));
 }
 
 /// Nothing if tmux does not answer.
@@ -289,12 +286,6 @@ impl Http {
         }
     }
 
-    /// These sessions are there, whatever tmux says.
-    #[cfg(test)]
-    pub(super) fn pretend(&self, sessions: Vec<Session>) {
-        lock(&self.scan_cache).pretended = Some(Arc::new(sessions));
-    }
-
     pub(super) fn invalidate_scan(&self) {
         let mut cache = lock(&self.scan_cache);
         cache.version = cache.version.wrapping_add(1);
@@ -325,10 +316,6 @@ impl Http {
     /// that every terminal has ended.
     pub(super) fn cached_scan(&self) -> Arc<Vec<Session>> {
         const TTL: Duration = Duration::from_millis(800);
-        #[cfg(test)]
-        if let Some(sessions) = &lock(&self.scan_cache).pretended {
-            return Arc::clone(sessions);
-        }
         if let Ok(cached) = self.fresh_cached_scan(TTL) {
             return cached;
         }
@@ -400,7 +387,6 @@ pub(super) fn session_json(s: &Session, seen: &HashMap<String, String>, settling
         "headless": s.headless,
         "name": s.label.name,
         "project": s.label.project,
-        "name_duplicate": s.label.duplicate,
         "label_problem": s.label.problem,
     });
     if let Value::Object(ref mut obj) = base {
