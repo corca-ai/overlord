@@ -16,7 +16,7 @@ fn a_list_shows_every_machine_with_its_agents_and_tells_which_could_not_be_asked
         { "host": "m4", "capacity": capacity, "agents": [
             { "pane": "%7", "agent": "codex", "name": "engine", "project": "tools", "state": "working" },
             { "pane": "%8", "agent": "claude", "name": null, "project": null, "state": "idle" },
-            { "pane": "%9", "agent": "pi", "name": "twin", "duplicate": true, "project": "shop", "state": "idle" },
+            { "pane": "%9", "agent": "pi", "name": null, "problem": "invalid name", "project": "shop", "state": "idle" },
         ] },
         { "host": "old", "agents": [] },
         { "host": "lap", "agents": null },
@@ -24,9 +24,9 @@ fn a_list_shows_every_machine_with_its_agents_and_tells_which_could_not_be_asked
     let (table, silent) = listing(&answer, NOW);
     let expected = "\
 m4: macOS arm64, 10 cores 42% busy, memory 16 of 32 GB free, disk 1.2 TB free
-  engine@m4  codex   tools  working
-  —          claude  —      idle     (no address: %8)
-  twin@m4    pi      shop   idle     (duplicate name: %9)
+  %7  engine  codex   tools  working
+  %8  —       claude  —      idle
+  %9  —       pi      shop   idle     (invalid name)
 
 old
   no agents

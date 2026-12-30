@@ -118,13 +118,9 @@ test('full daemon /api/sessions payload preserves every contract field across ca
     activity: 'Edit main.rs',
     name: 'engine',
     project: 'shop',
-    name_duplicate: true,
     label_problem: null,
-    unread: 2,
-    waiting: true,
   };
-  const parsed = parseSessions({ sessions: [daemonRow], held: [{ name: 'old', project: 'shop', count: 3 }] });
-  assert.deepEqual(parsed.held, [{ project: 'shop', count: 3 }]);
+  const parsed = parseSessions({ sessions: [daemonRow] });
   assert.equal(parsed.sessions[0]!.windowName, 'editor');
   assert.equal(parsed.sessions[0]!.tmuxSession, 'work');
   assert.equal(parsed.sessions[0]!.windowIndex, '1');
@@ -132,8 +128,6 @@ test('full daemon /api/sessions payload preserves every contract field across ca
   assert.deepEqual(parsed.sessions[0]!.position, { top: 10, left: 80 });
   assert.equal(parsed.sessions[0]!.activity, 'Edit main.rs');
   assert.deepEqual([parsed.sessions[0]!.name, parsed.sessions[0]!.project], ['engine', 'shop']);
-  assert.equal(parsed.sessions[0]!.nameDuplicate, true);
-  assert.deepEqual([parsed.sessions[0]!.unread, parsed.sessions[0]!.waiting], [2, true]);
   assert.deepEqual(parseSessions(JSON.parse(JSON.stringify(parsed))), parsed);
 });
 

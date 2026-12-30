@@ -74,13 +74,11 @@ fn short_hostname() -> String {
 }
 
 const USAGE: &str = "\
-Overlord shows the coding agents in tmux on all your machines in one web page, and lets them work together.
+Overlord shows the coding agents in tmux on all your machines in one web page.
 
-Agents working together
-  overlord collab                                 how to: agents read this first
+Agents of all machines
   overlord list                                   machines, their load, agents and account usage
-  overlord send NAME@HOST 'message'               leave an agent a message
-  overlord wait [--timeout 30m]                   read messages, or wait for one
+  tmux set -p -t PANE @overlord_project PROJECT   group the pane by project in the page and the list
 
 Managing Overlord
   overlord daemon [--listen 127.0.0.1:7377] [--name NAME] [--peer NAME=URL]...
@@ -98,7 +96,6 @@ fn parse_daemon_config(rest: &[String]) -> daemon::Config {
         listen: "127.0.0.1:7377".into(),
         name: short_hostname(),
         peers: Vec::new(),
-        one_way: daemon::one_way_hosts(),
     };
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -150,10 +147,7 @@ fn main() {
         Some("quota-statusline") => quota_statusline::run_statusline(),
         Some("scan") => daemon::print_scan(),
         Some("list") if rest.is_empty() => std::process::exit(team::cli::list()),
-        Some("send") => std::process::exit(team::cli::send(&rest)),
-        Some("wait") => std::process::exit(team::cli::wait(&rest)),
         Some("version" | "--version" | "-V") => println!("overlord {}", env!("CARGO_PKG_VERSION")),
-        Some("collab") => team::cli::collab(),
         None | Some("help" | "--help" | "-h") => println!("{USAGE}"),
         _ => die(USAGE),
     }

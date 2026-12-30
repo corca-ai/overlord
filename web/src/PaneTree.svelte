@@ -2,8 +2,8 @@
   import { tick, onDestroy, onMount, untrack, type Snippet } from 'svelte';
   import { cubicOut } from 'svelte/easing';
   import type { TransitionConfig } from 'svelte/transition';
-  import { missesMail, type Held, type Peer, type Session } from './protocol';
-  import { agentLine, base, mailNote, requestLine, rowName, rowPlace, taskTime } from './format';
+  import type { Peer, Session } from './protocol';
+  import { agentLine, base, requestLine, rowName, rowPlace, taskTime } from './format';
   import AgentIcon from './AgentIcon.svelte';
   import FlipLine from './FlipLine.svelte';
   import { MOVE_MS } from './swipe-motion';
@@ -16,17 +16,17 @@
   import { prefersReducedMotion } from './dom-guards';
   interface Row { h: Peer; s: Session; live: boolean }
   interface Props {
-    machineStats?: Snippet<[Peer]>; machineStatus?: Snippet<[Peer]>; rows: Row[]; peers: Peer[]; knownHosts: ReadonlySet<string>; onlineHosts: ReadonlySet<string>; now: number; codexAccounts?: Readonly<Record<string,number>>; selected: string; busy: boolean; rail?: boolean; grouping?: Grouping; held?: Held[];
+    machineStats?: Snippet<[Peer]>; machineStatus?: Snippet<[Peer]>; rows: Row[]; peers: Peer[]; knownHosts: ReadonlySet<string>; onlineHosts: ReadonlySet<string>; now: number; codexAccounts?: Readonly<Record<string,number>>; selected: string; busy: boolean; rail?: boolean; grouping?: Grouping;
     onopen: (host: Peer, pane: string) => void;
     oncreate: (host: Peer, kind: 'window' | 'pane', basis: Session | null) => void;
     onmove: (host: Peer, source: string, target: string, mode: DropMode) => Promise<boolean>;
   }
-  let { machineStats, machineStatus, rows, peers, knownHosts, onlineHosts, now, codexAccounts = {}, selected, busy, rail = false, grouping = 'machine', held = [], onopen, onmove, oncreate }: Props = $props();
+  let { machineStats, machineStatus, rows, peers, knownHosts, onlineHosts, now, codexAccounts = {}, selected, busy, rail = false, grouping = 'machine', onopen, onmove, oncreate }: Props = $props();
   let revealed = $state<string | null>(null);
   function create(host: Peer, kind: 'window' | 'pane', basis: Session | null): void { revealed = null; oncreate(host, kind, basis); }
   let frozenRows = $state<Row[] | null>(null);
   const byProject = $derived(grouping === 'project');
-  const groups = $derived(byProject ? groupProjects(peers, rows, held) : groupMachines(peers, frozenRows ?? rows));
+  const groups = $derived(byProject ? groupProjects(peers, rows) : groupMachines(peers, frozenRows ?? rows));
   let source = $state<Row | null>(null), phase = $state<'idle' | 'armed' | 'dragging' | 'settling'>('idle');
   let x = $state(0), y = $state(0), preview = $state<DropTarget | null>(null), returning = $state(false);
   let tree: HTMLDivElement;
@@ -454,7 +454,7 @@
       {/snippet}
       <div class="machine"><h2><button aria-label={`Actions for ${host.name}`} aria-expanded={!rail && revealed === host.name} onclick={() => { if (!rail && onlineHosts.has(host.name)) revealed = revealed === host.name ? null : host.name; }}>{host.name}</button></h2>{#if machineStats}<div class="machine-stats">{@render machineStats(host)}</div>{/if}{#if machineStatus}<div class="machine-status">{@render machineStatus(host)}</div>{/if}</div>
     </SwipeRow>
-    {:else}<div class="machine project"><h2>{group.title}</h2>{#if group.held && !rail}<span class="held" title="Unread messages of agents that have ended. Whoever goes on with their conversation gets them; after 30 days they are deleted.">{group.held} held</span>{/if}</div>{/if}
+    {:else}<div class="machine project"><h2>{group.title}</h2></div>{/if}
     {#each group.sessions as session (session.name)}
       {@const sessionDragging = hostDragging && source !== null && source.s.tmuxSession === session.name}
       {@const sim = sessionDragging && source ? simulateLayout(sessionLayout(session), source.s.pane, preview, rowHeight) : null}
@@ -489,7 +489,7 @@
                 onlostpointercapture={() => { if (contact && !contact.touch) void cancel(); }}
                 title={rail ? undefined : byProject ? 'Swipe left or right-click for actions' : 'Swipe left or right-click for actions · Hold to drag · Shift+Enter to select for swap'} draggable="false">
                 <span class="ag {row.s.agent}"><AgentIcon agent={row.s.agent} account={row.s.agent==='codex'?codexAccounts[row.h.name]:undefined} working={row.live && row.s.agent !== 'shell' && row.s.state === 'working' && row.s.pendingQuestions === 0} /><span class="st" title={rail ? undefined : (row.s.task ? (row.s.task.finished_at === null ? 'Elapsed time' : 'Last task duration') : 'Task timing unavailable')}>{row.live ? taskTime(row.s.task,now) : ''}</span></span>
-                <span class="main"><span class="proj" class:problem={place.note !== ''} title={place.note || row.s.cwd}>{place.main}</span><span class="br" title={byProject ? row.s.cwd : row.s.branch}>{place.sub}</span>{#if row.s.unread}<span class="mail" class:stuck={row.live && missesMail(row.s)} title={mailNote(row.s)}>{row.s.unread} new</span>{/if}</span>
+                <span class="main"><span class="proj" class:problem={place.note !== ''} title={place.note || row.s.cwd}>{place.main}</span><span class="br" title={byProject ? row.s.cwd : row.s.branch}>{place.sub}</span></span>
                 <span class="messages">
                   <FlipLine class="request-preview" title={row.s.latestRequest || row.s.message || row.s.tool} text={requestLine(row.s)} />
                   <FlipLine class="response-preview" ticker title={previewLine.title} text={previewLine.text} />
@@ -535,8 +535,6 @@
   .machine h2 button:focus-visible { color:var(--work); outline:none; }
   .machine h2 { grid-column:1 / 3; grid-row:1; margin:0; padding:0 var(--item-gap) 0 10px; text-align:left; font:inherit; font-size:calc(14px * var(--ui-scale, 1)); line-height:calc(18px * var(--ui-scale, 1)); min-width:0; overflow:hidden; text-overflow:clip; white-space:nowrap; -webkit-mask-image:linear-gradient(to right,var(--black) calc(100% - 12px),transparent); mask-image:linear-gradient(to right,var(--black) calc(100% - 12px),transparent); }
   .machine.project h2 { grid-column:1 / -1; }
-  .held { grid-column:3 / -1; grid-row:1; justify-self:end; padding-right:7px; color:var(--need); font-weight:400; font-size:calc(10px * var(--ui-scale, 1)); }
-  .mail { grid-area:2 / 2; padding-left:4px; font-size:calc(10px * var(--ui-scale, 1)); line-height:calc(14px * var(--ui-scale, 1)); color:var(--work); white-space:nowrap; } .mail.stuck { color:var(--need); font-weight:700; }
   .machine-stats { grid-column:3 / -1; grid-row:1; min-width:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) min(25%, calc(36px * var(--ui-scale, 1))); align-items:center; gap:var(--item-gap); padding-right:7px; }
   .machine-status { grid-column:1 / 3; grid-row:1; justify-self:end; padding:0 var(--item-gap) 0 6px; background:var(--host-bg,var(--row)); color:var(--dim); font-family:var(--mono); font-weight:400; font-size:calc(10px * var(--ui-scale, 1)); line-height:calc(18px * var(--ui-scale, 1)); letter-spacing:0; z-index:1; }
   .tree-pane.row { --row-bg:var(--bg); position:relative; grid-template-columns:subgrid; grid-template-rows:calc(14px * var(--ui-scale, 1)) calc(14px * var(--ui-scale, 1)); gap:0; min-width:0; min-height:calc(38px * var(--ui-scale, 1)); padding:6px 7px 6px 0; align-items:center; align-content:center; touch-action:pan-y; cursor:grab; transition:opacity var(--move) var(--glide); }

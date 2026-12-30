@@ -9,28 +9,20 @@ const DAY_MS: f64 = 86_400_000.0;
 /// A reading this old says little about now.
 const STALE_MS: u64 = 30 * 60_000;
 
-pub(super) fn text(v: &Value) -> Option<&str> {
+fn text(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
 }
 
-/// One agent as address, kind, project and state, and what stands in the way of its address.
-fn row(host: &str, agent: &Value) -> Vec<String> {
-    let address = text(&agent["name"]).map_or("—".into(), |name| format!("{name}@{host}"));
-    let pane = agent["pane"].as_str().unwrap_or("?");
-    let remark = match (text(&agent["problem"]), agent["duplicate"] == true, address == "—") {
-        (Some(problem), ..) => format!("({problem}: {pane})"),
-        (_, true, _) => format!("(duplicate name: {pane})"),
-        (_, _, true) => format!("(no address: {pane})"),
-        _ => String::new(),
-    };
-    let or = |v: &Value, other: &str| text(v).unwrap_or(other).to_string();
-    let kind = or(&agent["agent"], "agent");
+/// One agent as pane, name, kind, project and state, and what is wrong with what it was given.
+fn row(agent: &Value) -> Vec<String> {
+    let or = |key: &str, other: &str| text(&agent[key]).unwrap_or(other).to_string();
     vec![
-        address,
-        kind,
-        or(&agent["project"], "—"),
-        or(&agent["state"], "unknown"),
-        remark,
+        or("pane", "?"),
+        or("name", "—"),
+        or("agent", "agent"),
+        or("project", "—"),
+        or("state", "unknown"),
+        text(&agent["problem"]).map_or(String::new(), |problem| format!("({problem})")),
     ]
 }
 
@@ -197,7 +189,7 @@ pub(super) fn listing(answer: &Value, now: u64) -> (String, Vec<&str>) {
         if agents.is_empty() {
             lines.push("  no agents".into());
         }
-        lines.extend(table(&agents.iter().map(|a| row(name, a)).collect::<Vec<_>>()));
+        lines.extend(table(&agents.iter().map(row).collect::<Vec<_>>()));
         lines.push(String::new());
     }
     let accounts = accounts(answer);

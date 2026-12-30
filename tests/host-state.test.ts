@@ -41,10 +41,7 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     message: '',
     name: '',
     project: '',
-    nameDuplicate: false,
     labelProblem: '',
-    unread: 0,
-    waiting: false,
     ...overrides,
   };
 }
@@ -158,7 +155,7 @@ test('only a 304 can reuse an old session tag when the response lacks one', asyn
     globalThis.fetch = async () => new Response(null, { status: 304 });
     assert.deepEqual(await fetchHostSessions('', 'old', null), { data: null, etag: 'old' });
     globalThis.fetch = async () => Response.json({ sessions: [] });
-    assert.deepEqual(await fetchHostSessions('', 'old', null), { data: { sessions: [], held: [] }, etag: '' });
+    assert.deepEqual(await fetchHostSessions('', 'old', null), { data: { sessions: [] }, etag: '' });
   } finally {
     globalThis.fetch = original;
   }

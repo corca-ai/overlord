@@ -165,7 +165,7 @@ const TEAM = {
   mac: [
     session('%1', { name: 'engine', project: 'shop' }),
     session('%2'),
-    session('%3', { name: 'twin', project: 'tools', name_duplicate: true }),
+    session('%3', { name: 'twin', project: 'tools', label_problem: 'invalid name' }),
   ],
   mini: [session('%1', { name: 'research', project: 'shop', unseen: true })],
 };
@@ -193,7 +193,7 @@ test('the list divided by project shows who works on it, on whichever machine', 
   assert.deepEqual(page.rows(), ['mac|%1', 'mini|%1', 'mac|%3', 'mac|%2']);
   assert.match(page.row('mini|%1')!.textContent, /research@mini\s*project1/);
   assert.match(page.row('mac|%2')!.textContent, /project2\s*mac/, 'without a name it is called as before');
-  assert.match(page.row('mac|%3')!.querySelector('.problem')!.getAttribute('title')!, /called twin too/);
+  assert.match(page.row('mac|%3')!.querySelector('.problem')!.getAttribute('title')!, /invalid name/);
   assert.equal(loadGrouping(), 'project', 'the next page opens like this');
   await page.click('Group by project');
   assert.deepEqual(headings(), ['shop', 'tools', 'No project'], 'it is chosen, not toggled');
@@ -254,30 +254,4 @@ test('dividing the list anew keeps the open terminal, and a swipe follows the or
   assert.ok(page.row('mac|%1')!.classList.contains('sel'));
   page.swipe(300, 100);
   await until('its neighbour in the project', () => page.row('mini|%1')!.classList.contains('sel'));
-});
-
-test('unread messages are counted, and stand out where the agent will not look by itself', async () => {
-  page = new Page({
-    hosts: {
-      mac: [
-        session('%1', { name: 'engine', unread: 2 }),
-        session('%2', { unread: 1, waiting: true }),
-        session('%3', { unread: 1, state: 'working' }),
-        session('%4', { unread: 0 }),
-      ],
-    },
-  });
-  await until('all rows', () => page.rows().length === 4);
-  const mail = (id: string): HTMLElement | null => page.row(id)!.querySelector<HTMLElement>('.mail');
-  assert.deepEqual(
-    ['mac|%1', 'mac|%2', 'mac|%3', 'mac|%4'].map((id) => mail(id)?.textContent),
-    ['2 new', '1 new', '1 new', undefined],
-  );
-  assert.deepEqual(
-    ['mac|%1', 'mac|%2', 'mac|%3'].map((id) => mail(id)!.classList.contains('stuck')),
-    [true, false, false],
-  );
-  await page.click('mac|%1');
-  await pause(50);
-  assert.equal(mail('mac|%1')?.textContent, '2 new', 'that a person looks is not that the agent has read');
 });

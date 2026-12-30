@@ -12,7 +12,7 @@ use crate::fs_util::lock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-pub use sys::{argv, children, cwd, exe_path, listens_on, open_files_matching, opened_besides, parent, writes_to};
+pub use sys::{argv, children, cwd, exe_path, open_files_matching, opened_besides, writes_to};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
@@ -46,16 +46,6 @@ pub struct BsdInfo {
 
 pub fn bsd_info(pid: i32) -> Option<BsdInfo> {
     sys::start_secs(pid).map(|start_secs| BsdInfo { start_secs })
-}
-
-/// Whether there is such a process, be it one of another user.
-pub fn exists(pid: i32) -> bool {
-    if pid <= 0 {
-        return false;
-    }
-    // SAFETY: signal 0 is sent to nobody; it only asks.
-    let asked = unsafe { libc::kill(pid, 0) } == 0;
-    asked || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 fn basename(s: &str) -> &str {
@@ -254,23 +244,6 @@ mod tests {
         for (exe, args, expected) in cases {
             assert_eq!(classify(exe, &v(args)), *expected, "{exe} {args:?}");
         }
-    }
-    #[test]
-    fn a_listener_is_known_by_its_loopback_port() {
-        let me = std::process::id() as i32;
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(listens_on(me, port));
-        assert!(!listens_on(1, port) && !listens_on(i32::MAX, port));
-        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        assert!(
-            !listens_on(me, client.local_addr().unwrap().port()),
-            "connected, not listening"
-        );
-        drop((listener, client));
-        assert!(!listens_on(me, port));
-        let v6 = std::net::TcpListener::bind("[::1]:0").unwrap();
-        assert!(!listens_on(me, v6.local_addr().unwrap().port()), "another address");
     }
     #[test]
     fn argv_survives_arguments_larger_than_the_usual_buffer() {

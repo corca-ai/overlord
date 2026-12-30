@@ -292,7 +292,6 @@ export class Fleet {
       host.lastRaw = '';
       host.etag = '';
       this.setSessions(host.name, {
-        held: this.sessions[host.name]?.held ?? [],
         sessions: sessions.map((s) => (s.pane === pane ? { ...s, unseen: false } : s)),
       });
     }
