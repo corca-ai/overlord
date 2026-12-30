@@ -87,7 +87,11 @@ export class Typist {
     return this.out.control() || this.fingers.ctrl.held;
   }
   readonly altActive = $derived(this.armedAlt || this.fingers.alt.held);
-  readonly rows = $derived(this.language === 'ko' ? KO_ROWS : EN_ROWS);
+  /** Ctrl and Alt go with Latin letters, so those are on the keys as long as one of them is active. */
+  get rows(): typeof EN_ROWS {
+    const latin = this.ctrlActive || this.altActive || this.chars.chorded;
+    return this.language === 'ko' && !latin ? KO_ROWS : EN_ROWS;
+  }
 
   private readonly keys: Resettable[] = [];
   private readonly common = {
