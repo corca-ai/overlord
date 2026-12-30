@@ -173,11 +173,39 @@ test('Alt goes before the next key, whichever it is, and to no other terminal', 
   assert.equal(typed, 'b');
 });
 
-test('Ctrl and Alt take the Latin letter of a Korean key', () => {
-  tap('Language', 'ㅎ', 'Ctrl', 'ㅊ', 'Alt', 'ㅠ');
+test('Ctrl and Alt put Latin letters on Korean keys, for as long as they are active', () => {
+  const first = (): string => typist.rows[0]![0]!.label;
+  tap('Language', 'ㅎ', 'Ctrl');
+  assert.equal(first(), 'q', 'armed');
+  tap('c');
+  assert.equal(first(), 'ㅂ', 'it went with one letter');
+  tap('Alt', 'b', 'Alt', 'Alt');
+  assert.equal(first(), 'ㅂ', 'taken back');
+  for (const name of ['Ctrl', 'Alt']) {
+    finger(2, 'down', name);
+    assert.equal(first(), 'q', 'held');
+    tap('w', 'e');
+    finger(2, 'up', name);
+    assert.equal(first(), 'ㅂ');
+  }
   within('Shift', 'ㅂ');
   tap('Language');
-  assert.equal(typed, 'ㅎ<C-c>\x1bbㅃ', 'and what was composed comes before');
+  assert.equal(typed, 'ㅎ<C-c>\x1bb<C-w><C-e>\x1bw\x1beㅃ', 'and what was composed comes before');
+});
+
+test('a letter pressed with a modifier goes with it, and stays Latin, though the modifier is let go first', () => {
+  const third = (): string => typist.rows[2]![2]!.label;
+  tap('Language');
+  for (const name of ['Ctrl', 'Alt']) {
+    finger(2, 'down', name);
+    finger(1, 'down', 'c');
+    finger(2, 'up', name);
+    assert.equal(third(), 'c');
+    finger(1, 'up', 'c');
+    assert.equal(third(), 'ㅊ');
+  }
+  tap('ㅊ', 'Language');
+  assert.equal(typed, '<C-c>\x1bcㅊ');
 });
 
 test('a modifier goes with the symbol that a key was swiped up to', () => {
@@ -187,7 +215,7 @@ test('a modifier goes with the symbol that a key was swiped up to', () => {
   assert.equal(typed, '\x1b', 'Ctrl+[');
   tap('Language');
   finger(2, 'down', 'Alt');
-  draw('ㅡ', [0, -15], [0, -30]);
+  draw('m', [0, -15], [0, -30]);
   finger(2, 'up', 'Alt');
   assert.equal(typed, '\x1b\x1b.');
 });

@@ -45,6 +45,8 @@ const RESTING: CharVisualState = {
 export class CharKeys {
   /** Which key looks pressed, and what is shown over it. */
   look = $state<CharVisualState>(RESTING);
+  /** A letter under a finger goes with Ctrl or Alt, though that may be let go already. */
+  chorded = $state(false);
   pagers: Partial<Record<'num' | 'math', Pager>> = {};
   readonly typist: Typist;
   private readonly arrows: ArrowPad;
@@ -56,7 +58,9 @@ export class CharKeys {
   }
 
   private show(): void {
-    const latest = [...this.active.values()].filter(isPendingChar).at(-1) ?? null;
+    const pending = [...this.active.values()].filter(isPendingChar),
+      latest = pending.at(-1);
+    this.chorded = pending.some(({ chordCtrl, chordAlt }) => chordCtrl || chordAlt);
     const isDown = latest?.axis === 'down' && latest.swipedUp;
     this.look = latest
       ? {
