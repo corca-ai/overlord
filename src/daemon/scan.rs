@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use super::http_util::{Resp, err};
+use super::http_util::{Resp, err, json_resp, query};
 use super::seen::stop_fingerprint;
 use super::{Http, States};
-use crate::file_state::Watched;
+use crate::file_state::{Watched, story};
 use crate::fs_util::{lock, write_atomic};
 use crate::{live, procs, tmux};
 
@@ -68,6 +68,7 @@ pub(super) struct Session {
     pub(super) task: Option<crate::file_state::Task>,
     pub(super) pending_questions: usize,
     pub(super) recent_links: Vec<crate::file_state::RecentLink>,
+    pub(super) transcript: Option<std::path::PathBuf>,
     pub(super) bell: u64,
     pub(super) label: crate::team::Label,
 }
@@ -127,6 +128,7 @@ fn build_session(pane: tmux::Pane, enabled: &BuiltinAgentFlags) -> Session {
         task: None,
         pending_questions: 0,
         recent_links: Vec::new(),
+        transcript: None,
         bell: 0,
         label: crate::team::Label::default(),
     }
@@ -246,6 +248,7 @@ pub(super) fn scan(states: &States, bells: &mut Bells) -> Option<Vec<Session>> {
         s.task = observed.task;
         s.pending_questions = observed.pending_questions;
         s.recent_links = crate::file_state::sanitize_links(&s.cwd, &observed.recent_links);
+        s.transcript = observed.transcript;
     }
     apply_external_agents(&mut sessions);
     label_sessions(&mut sessions);
@@ -297,6 +300,40 @@ impl Http {
         let sessions = self.cached_scan();
         let agents = sessions.iter().filter_map(|s| Some((s.pid, s.agent?)));
         lock(&self.states).watched(agents)
+    }
+
+    #[cfg(test)]
+    pub(super) fn found_for_tests(&self, transcript: std::path::PathBuf) {
+        let mut session = super::tests::test_session("%0", Some(procs::Agent::Codex), None, 0);
+        session.transcript = Some(transcript);
+        lock(&self.scan_cache).sessions = Arc::new(vec![session]);
+    }
+
+    /// Where the agent of a pane writes what it does. Whoever asks follows the sessions as well,
+    /// so the last scan will do, whatever its age.
+    fn transcript_of(&self, pane: &str) -> Option<std::path::PathBuf> {
+        let of = |sessions: &[Session]| sessions.iter().find(|s| s.pane.id == pane)?.transcript.clone();
+        let known = of(&lock(&self.scan_cache).sessions);
+        known.or_else(|| of(&self.cached_scan()))
+    }
+
+    /// What the agent of a pane said and did: the last of it, or what comes before or after a
+    /// place in it.
+    pub(super) fn api_log(&self, url: &str) -> Resp {
+        let q = query(url);
+        let place = |name| q.get(name).and_then(|at| at.parse().ok());
+        let from = match (place("after"), place("before")) {
+            (Some(at), _) => story::From::After(at),
+            (_, Some(at)) => story::From::Before(at),
+            _ => story::From::End,
+        };
+        let Some(path) = q.get("pane").and_then(|pane| self.transcript_of(pane)) else {
+            return err(404, "no log");
+        };
+        match story::read(&path, q.get("log").map_or("", String::as_str), from) {
+            Ok(page) => json_resp(200, &json!(page)),
+            Err(_) => err(404, "no log"),
+        }
     }
 
     fn fresh_cached_scan(&self, ttl: Duration) -> Result<Arc<Vec<Session>>, u64> {

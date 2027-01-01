@@ -1,5 +1,6 @@
 mod files;
 mod http;
+mod log;
 mod pages;
 mod socket;
 mod team;
@@ -151,6 +152,7 @@ pub(super) fn test_session(pane: &str, agent: Option<procs::Agent>, kind: Option
         task: None,
         pending_questions: 0,
         recent_links: Vec::new(),
+        transcript: None,
         bell: 0,
         label: crate::team::Label::default(),
     }

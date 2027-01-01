@@ -363,6 +363,27 @@ pub(super) fn extract_activity(v: &Value) -> Option<ActivityUpdate> {
     }
 }
 
+/// The tools that a record calls, each with its ID. Waiting is not worth a word.
+pub(super) fn tool_labels(v: &Value) -> Vec<(Option<String>, String)> {
+    let label = |id: &Value, update| match update {
+        Some(ActivityUpdate::Strong(text)) => Some((id.as_str().map(String::from), text)),
+        _ => None,
+    };
+    let p = &v["payload"];
+    if matches!(p["type"].as_str(), Some("custom_tool_call" | "function_call")) {
+        return label(&p["call_id"], extract_response_item_activity(p))
+            .into_iter()
+            .collect();
+    }
+    let blocks = v["message"]["content"].as_array().map_or(&[][..], Vec::as_slice);
+    let calls = blocks
+        .iter()
+        .filter(|b| matches!(b["type"].as_str(), Some("tool_use" | "toolCall")));
+    calls
+        .filter_map(|b| label(&b["id"], extract_assistant_block_activity(b)))
+        .collect()
+}
+
 pub(super) fn is_generic_activity(s: &str) -> bool {
     matches!(s, "Thinking…" | "Waiting…" | "Waiting for subagent…")
 }

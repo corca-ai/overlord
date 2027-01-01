@@ -10,6 +10,7 @@ pub(crate) mod links;
 mod log;
 mod parse;
 mod sessions;
+pub(crate) mod story;
 mod subagents;
 mod tracker;
 mod url_host;
@@ -81,4 +82,6 @@ pub struct Observation {
     pub task: Option<Task>,
     pub pending_questions: usize,
     pub recent_links: Vec<RecentLink>,
+    /// Where all this was read.
+    pub transcript: Option<std::path::PathBuf>,
 }

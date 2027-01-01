@@ -3,6 +3,7 @@
 mod db;
 mod log;
 mod proto;
+pub(crate) mod story;
 #[cfg(test)]
 mod tests;
 mod tool;
@@ -69,12 +70,18 @@ fn fetch_response(cache: &mut db::DbCache, home: Option<&Path>, id: Option<&str>
         .flatten()
 }
 
+fn transcript(home: &Path, id: &str) -> PathBuf {
+    home.join("brain")
+        .join(id)
+        .join(".system_generated/logs/transcript.jsonl")
+}
+
 fn fetch_activity(home: Option<&Path>, id: Option<&str>, show: bool) -> Option<String> {
     if !show {
         return None;
     }
     let (p, id) = home.zip(id)?;
-    tool::latest_activity(&p.join("brain").join(id).join(".system_generated/logs/transcript.jsonl"))
+    tool::latest_activity(&transcript(p, id))
 }
 
 fn fetch_links(cache: &mut db::DbCache, home: Option<&Path>, id: Option<&str>) -> Vec<crate::file_state::RecentLink> {
@@ -84,7 +91,7 @@ fn fetch_links(cache: &mut db::DbCache, home: Option<&Path>, id: Option<&str>) -
     let msg_links = cache
         .recent_links(&p.join("conversations").join(format!("{id}.db")))
         .unwrap_or_default();
-    let tool_links = tool::recent_tool_links(&p.join("brain").join(id).join(".system_generated/logs/transcript.jsonl"));
+    let tool_links = tool::recent_tool_links(&transcript(p, id));
     // Older links first, then current-turn links (with message links ahead of tool links).
     let (tool_cur, tool_old): (Vec<_>, Vec<_>) = tool_links.into_iter().partition(|l| l.current_turn);
     let (msg_cur, msg_old): (Vec<_>, Vec<_>) = msg_links.into_iter().partition(|l| l.current_turn);
@@ -119,6 +126,7 @@ fn build_observation(log: &mut Log, cache: &mut db::DbCache, home: Option<&Path>
         latest_response,
         activity,
         recent_links,
+        transcript: home.zip(log.id.as_deref()).map(|(home, id)| transcript(home, id)),
         ..Observation::default()
     }
 }
