@@ -98,6 +98,7 @@ fn convert_observation(
         activity: raw.activity,
         pending_questions: raw.pending_questions,
         recent_links: raw.recent_links,
+        transcript: None,
     }
 }
 

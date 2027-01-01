@@ -297,6 +297,7 @@ impl Tracker {
             latest_response: log.and_then(|l| l.latest_response.clone()),
             activity,
             recent_links: log.map_or_else(Vec::new, |l| l.recent_links.clone()),
+            transcript: path.cloned(),
         }
     }
 
@@ -322,19 +323,19 @@ impl Tracker {
         if !apply_action_required(&mut self.codex_asked, *pid, title, &mut state) {
             reconcile_codex_title_state(&mut self.codex_titles, *pid, title, found, &mut state);
         }
-        let thread = found.and_then(|(_, log)| log.session_id.as_deref());
+        let (transcript, log) = found.unzip();
+        let thread = log.and_then(|log| log.session_id.as_deref());
         ask_codex(&mut self.codex_served, *pid, title, thread, &mut state);
-        let log = found.map(|(_, l)| l);
         let pending_questions = open_questions(log, state.as_ref(), *pid);
-        let task = claude_task(log, state.as_ref());
         Observation {
             activity: active_activity(log, state.as_ref(), pending_questions),
+            task: claude_task(log, state.as_ref()),
             state,
-            task,
             pending_questions,
             latest_request: log.and_then(|l| l.latest_request.clone()),
             latest_response: log.and_then(|l| l.latest_response.clone()),
             recent_links: log.map_or_else(Vec::new, |l| l.recent_links.clone()),
+            transcript: transcript.cloned(),
         }
     }
 
@@ -393,6 +394,7 @@ impl Tracker {
             latest_request: bridge.map_or_else(|| log.latest_request.clone(), |b| b.request.clone()),
             latest_response,
             recent_links: log.recent_links.clone(),
+            transcript: Some(path.to_path_buf()),
         }
     }
 

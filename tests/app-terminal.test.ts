@@ -13,7 +13,11 @@ afterEach(async () => {
 
 /** The terminal of the pane `%1`, once it shows the pane. */
 async function open(more: Partial<PageOptions> = {}): Promise<void> {
-  page = new Page({ hosts: { mac: [session('%1'), session('%2', { unseen: true })] }, path: '/t/mac/1', ...more });
+  page = new Page({
+    hosts: { mac: [session('%1'), session('%2', { unseen: true })] },
+    path: '/t/mac/1',
+    ...more,
+  });
   mac = page.hosts['mac']!;
   await until('the screen', () => page.screen().includes('screen of %1') && page.find('#screen.remote'));
 }
@@ -195,12 +199,36 @@ test('an agent that prints elsewhere is told by its own log, until its terminal 
     activity: 'Reading on',
     latest_response: 'Half is **done**',
   };
-  page = new Page({ hosts: { mac: [session('%1', more), session('%2')] }, path: '/t/mac/1', feeds: true });
+  page = new Page({
+    hosts: { mac: [session('%1', more), session('%2')] },
+    path: '/t/mac/1',
+    feeds: true,
+  });
   mac = page.hosts['mac']!;
   mac.text.set('%1', '');
+  let logged = false;
   const note = (): string => page.terminal()?.querySelector('.headless')?.textContent ?? '';
+  mac.answers['/api/log'] = (_, query) => {
+    if (!logged) return new Refusal(404, 'no log');
+    const after = Number(query.get('after') ?? 0);
+    const entries = [
+      { pos: 0, kind: 'text', text: 'All of **it**' },
+      { pos: 9, kind: 'tool', text: 'Run: ls', id: 'a' },
+    ];
+    return {
+      log: '7',
+      start: after,
+      end: 20,
+      entries: entries.filter((e) => e.pos >= after),
+      failed: ['a'],
+    };
+  };
   await until('the note', () => note().includes('Running without a screen'));
   for (const words of ['Compare them', 'Half is done', '⋯ Reading on']) assert.ok(note().includes(words), note());
+  logged = true;
+  mac.update([session('%1', { ...more, activity: 'Writing' }), session('%2')]);
+  await until('the log', () => note().includes('All of it') && note().includes('Run: ls failed'));
+  assert.ok(!note().includes('Compare them'));
   mac.show('%1', 'piped through tee');
   await until('the screen instead', () => !note());
   mac.show('%1', ' \n ');
@@ -235,7 +263,11 @@ function watchChips(): { glided: string[]; stop: () => void } {
   };
   HTMLElement.prototype.animate = function (this: HTMLElement) {
     if (this.classList.contains('recent-link-chip')) glided.push(this.title);
-    return { cancel() {}, currentTime: 0, onfinish: null } as unknown as Animation;
+    return {
+      cancel() {},
+      currentTime: 0,
+      onfinish: null,
+    } as unknown as Animation;
   };
   return {
     glided,
@@ -255,7 +287,9 @@ test('file chips glide in their row, but not because their terminal turns', asyn
   await open({
     desktop: true,
     motion: true,
-    hosts: { mac: [session('%1', links('a', 'b')), session('%2', links('c', 'd'))] },
+    hosts: {
+      mac: [session('%1', links('a', 'b')), session('%2', links('c', 'd'))],
+    },
   });
   await until('the chips', () => document.querySelectorAll('.recent-link-chip').length === 2);
   const chips = watchChips();
@@ -275,7 +309,11 @@ test('file chips glide in their row, but not because their terminal turns', asyn
 });
 
 test('an Enter that is still on its way reaches the terminal that was left', async () => {
-  page = new Page({ hosts: { mac: [session('%1'), session('%2')] }, path: '/t/mac/1', desktop: true });
+  page = new Page({
+    hosts: { mac: [session('%1'), session('%2')] },
+    path: '/t/mac/1',
+    desktop: true,
+  });
   const mac = page.hosts['mac']!;
   await until('the terminal', () => page.screen().includes('screen of %1'));
   const field = await until('the input', () => page.terminal()!.querySelector('textarea'));

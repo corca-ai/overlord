@@ -17,7 +17,7 @@
   import { KnownFiles, ScreenLinks } from './file-links.svelte.ts';
   import { FilePanel } from './file-panel.svelte.ts';
   import { growFile, shrinkFile } from './grow';
-  import HeadlessNote from './HeadlessNote.svelte';
+  import HeadlessLog from './HeadlessLog.svelte';
   import Preview from './Preview.svelte';
   import FileDrawer from './FileDrawer.svelte';
   import type { DrawerRoute, FileRoute } from './route'; import { resumeRoute } from './drawer-memory';
@@ -240,7 +240,11 @@
   $effect(() => {
     if (!parked && !preview && panel.editing && virtualKeyboard) onvkbopen?.();
   });
-  const reading = $derived(!parked && !preview && (!wide || panelFull) && (panel.read || (!panel.shown && routeDrawer !== null)));
+  /** The agent's log stands in for an empty terminal. It takes no input, save a key that is to stop it. */
+  const logged = $derived(session?.headless === true && snapshot !== null && !plainText.trim());
+  let typing = $state(false);
+  $effect(() => { if (parked || !logged) typing = false; });
+  const reading = $derived(!parked && !preview && ((logged && !typing && !panel.editing) || ((!wide || panelFull) && (panel.read || (!panel.shown && routeDrawer !== null)))));
   $effect(() => {
     if (!reading) return;
     onreading?.(true);
@@ -470,7 +474,7 @@
     <div id="term" bind:this={root} hidden={!view}><canvas bind:this={canvas} aria-hidden="true"></canvas>{#each (links.hovered && view?.linkBoxes(links.hovered)) || [] as box}<div class="link-underline" style:left={box.left + 'px'} style:top={box.top + 'px'} style:width={box.width + 'px'} style:height={box.height + 'px'}></div>{/each}{#each marks as mark}<div class="selected-text" style:left={mark.left + 'px'} style:top={mark.top + 'px'} style:width={mark.width + 'px'} style:height={mark.height + 'px'}></div>{/each}</div>
     {#if !view}<pre id="plain" style:white-space={wrap ? 'pre-wrap' : 'pre'}>{plainText}</pre>{/if}
   </div>
-  {#if session?.headless && snapshot && !plainText.trim()}<HeadlessNote {session} />{/if}
+  {#if session && logged}<HeadlessLog {url} {pane} {session} active={!parked && !preview} onkeyboard={virtualKeyboard && !vkbOpen ? () => { typing = true; onvkbopen?.(); } : undefined} />{/if}
   <textarea id="terminal-input" aria-label="Terminal input" bind:this={textarea} use:bindKeyboard rows="1" inputmode={virtualKeyboard ? 'none' : undefined} enterkeyhint="enter" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false} disabled={!enabled || preview} onclick={() => { if (virtualKeyboard && !vkbOpen && enabled && !preview) onvkbopen?.(); }}></textarea>
   {#if terminalFocused && compositionText && !preeditInline}
     <div class="ime-fallback" aria-hidden="true"><span>{compositionText}</span></div>

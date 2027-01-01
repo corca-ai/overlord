@@ -66,7 +66,7 @@ fn labeled_arg(label: &str, args: &serde_json::Value, key: &str) -> Option<Strin
     Some(crate::file_state::format_activity(label, val.as_deref()))
 }
 
-fn format_agy_tool(name: &str, args: &serde_json::Value) -> Option<String> {
+pub(super) fn format_agy_tool(name: &str, args: &serde_json::Value) -> Option<String> {
     match name {
         "ask_question" => format_ask_question(args),
         "update_steps" => format_update_steps(args),

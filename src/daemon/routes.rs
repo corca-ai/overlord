@@ -276,6 +276,7 @@ impl Http {
             "/api/sessions" => self.api_sessions_get(req, url),
             "/api/sessions/keep" => self.api_sessions_keep(url),
             "/api/screen" => self.api_screen(url),
+            "/api/log" => self.api_log(url),
             "/api/team" => self.api_team(url),
             p if p.starts_with("/view/") => self.serve_view(p),
             p if p.starts_with("/ext/") => self.serve_ext(p),

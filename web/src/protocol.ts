@@ -86,7 +86,7 @@ export function number(v: unknown): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error('invalid number');
   return v;
 }
-function optionalText(v: unknown): string {
+export function optionalText(v: unknown): string {
   return v == null ? '' : text(v);
 }
 function requestPreview(value: unknown): string {
